@@ -15,6 +15,94 @@ enum CapsuleMode: Hashable {
     case chat, trajectory
 }
 
+/// 一轮是**谁**叫起来的（2026-11-30）。
+///
+/// **唯一用途 = 跑完了要不要出声。** 不参与审批、围栏、记账中的任何判断。
+///
+/// ⚠️ 为什么在 `beginTurn` 记一笔，而不是等 `.streamEnded` 那一刻去推断：
+///    收尾时各种 fire 的登记表其实还没清（`finish*` 在 `done` 之后才跑），靠推断也能得到
+///    答案 —— 但那是**猜**。以后多一种 fire、或者哪种 fire 换了入口，推断就会静默改判，
+///    而"多响了一句"这种错没人会去查。按**发起时的参数**记，是唯一有确定答案的地方。
+enum TurnOrigin {
+    /// 人在输入框回车（含截图热键、侧问 —— 都是人当场发起的）。
+    case person
+    /// 助理日志会话里的对话轮（人在这场会话里问的那一句）。
+    case dialogue
+    /// 巡检轮（P19 定时巡检）。
+    case watch
+    /// agent 自己约的那几条时刻（2026-11-23）。
+    case followUp
+    /// P15.3 dream 提案。
+    case dream
+    /// 执行助理（P19 S6）。
+    case exec
+    /// 兜底：没被任何入口认领的轮次。**当无人值守处理** —— 宁可少说一句。
+    case background
+
+    /// 跑完了要不要说「Boss, all done.」
+    ///
+    /// **只有"人亲手问的那一句"才报完成**（2026-11-30 boss 拍板收窄到这一步）：
+    ///   · `person` 主对话 —— 你问了一句就去干别的了，这条是"回来收菜"的招呼；
+    ///   · `dialogue` 对话轮 —— 同上，只是发生在助理日志会话里。
+    ///
+    /// 其余一律静。**不是"助理不重要"，而是它们不欠你一句汇报**：
+    ///   · 巡检 / follow-up 是**定时或自主**跑起来的，不是你点的。巡检真有事要说，
+    ///     走的是 `waiting`（「等你拍板」）—— 那是**事件**，跟谁点的无关，所以不归这里管。
+    ///     巡检"这轮没发现事"更不值得把你叫过来。
+    ///   · dream 只出提案（人在收件箱看到）；
+    ///   · 执行助理走回写与回执；
+    ///   · `background` 兜底 —— 连谁叫起来的都不知道。
+    ///
+    /// ⚠️ 这几类的 `case` **仍然留着**（不并进 `background`），两个原因：
+    ///    ① 冒烟按**名字**断言，标签糊了红了看不出是哪一类出的问题；
+    ///    ② 它们的"别的出口"本身就是该记住的知识（写在这里比写在文档里活得久）。
+    var speaksWhenDone: Bool {
+        switch self {
+        case .person, .dialogue: true
+        case .watch, .followUp, .dream, .exec, .background: false
+        }
+    }
+
+    /// 由 `beginTurn` 的几个"只有 fire 才会传"的参数判定。抽成纯函数是为了能被冒烟直接断言
+    /// —— 这条规则最容易在加新 fire 时被静默改掉，而它错了只有耳朵能发现。
+    ///
+    /// ⚠️ 这个顺序**现在不影响响不响**（除了 `person` / `dialogue`，其余全静）。
+    ///    但它仍然要**准**：冒烟是按名字断言的，「执行轮=静」和「巡检轮=静」都得是真的，
+    ///    否则红了看不出是哪一类塌了。执行轮**同时**带 `extraSystemPrompt`
+    ///    （`WatchExecService.executionSystemPrompt`）和 `executionGuard`
+    ///    ⇒ `exec` 必须排在 `watch` 之前认，否则执行轮会被贴上"巡检"的标签。
+    static func resolve(dream: Bool, exec: Bool, followUp: Bool,
+                        watch: Bool, dialogue: Bool) -> TurnOrigin {
+        if dream { return .dream }
+        if exec { return .exec }
+        if followUp { return .followUp }
+        if watch { return .watch }
+        if dialogue { return .dialogue }
+        return .person
+    }
+
+    /// 「干完了」到底响不响 —— **两个正交维度串联**（2026-11-30 boss 定）。
+    ///
+    /// ① **来源**（`speaksWhenDone`）：这一轮**值不值得报**。你亲手问的才报，
+    ///    定时/自主轮跑起来的不欠你汇报。
+    /// ② **在场**（`foreground`）：你**有没有别的通道**。App 在前台 = 你正看着那个窗口
+    ///    = 屏幕上已经写着结论 ⇒ 说了是复述；不在前台 = 你在干别的/离开了
+    ///    ⇒ 声音是唯一通道。
+    ///
+    /// 抽成纯函数是为了能被冒烟**两个分支都断言**：`appIsForeground` 在无 Bundle 的
+    /// CLI 里恒 `false`（见它的 `guard`），判据要是直接写进调用处，"前台 ⇒ 不说"
+    /// 那一半就**一次都跑不到** —— 又一道假门。
+    ///
+    /// ⚠️ 20 秒门槛仍然在：短问答人还盯着屏幕，说一声只是噪音。
+    static func shouldSpeakDone(origin: TurnOrigin, elapsed: TimeInterval?,
+                                foreground: Bool, remote: Bool,
+                                alreadySaidWaiting: Bool) -> Bool {
+        guard let elapsed, elapsed >= 20, origin.speaksWhenDone,
+              !remote, !alreadySaidWaiting else { return false }
+        return !foreground
+    }
+}
+
 @MainActor
 final class ChatStore: ObservableObject {
 
@@ -216,6 +304,11 @@ final class ChatStore: ObservableObject {
     }
     /// 在途回合起点 (耗时显示/完成通知; beginTurn 记, 结束/停止/删除时清)。
     private var turnStartAt: [UUID: Date] = [:]
+    /// 在途回合是**谁叫起来的**（`beginTurn` 记，结束/停止时销）。只服务于"跑完了要不要出声"。
+    private var turnOrigins: [UUID: TurnOrigin] = [:]
+    /// 这一轮已经因为"巡检出方案"说过 `waiting`。收尾时据此**不再补一句** `done` ——
+    /// 单节点 + `.interrupts`，后一句会把前一句掐掉半截（"Boss, all d—"）。
+    private var spokenFindingWaiting: Set<UUID> = []
     /// 诊断日志: 本轮已到的 chunk 数 (每 20 条汇总一行, 见 `handleTurnEvent`)。
     private var chunkSinceLog = 0
 
@@ -2233,9 +2326,11 @@ final class ChatStore: ObservableObject {
         // ⚠️ 2026-11-18: 这里原来还有一支 `turnReadOnly = true`（对话轮只读面）。
         //    连同整个只读分析面一起删了 —— 工具面现在只有一条来源 = 档位。
         var turnExtra = extraSystemPrompt
+        var isDialogueTurn = false
         if !ephemeral, turnExtra == nil,
            let chat = scheduler.beginDialogueTurn(sid: sid) {
             turnExtra = chat.prompt
+            isDialogueTurn = true   // 判定即登记，别在收尾时再猜一遍（见 `TurnOrigin`）
         }
         t.updateExtraSystemPrompt(turnExtra)
         // P19 S6: 执行守卫 —— **同一条纪律，无条件赋值**。不清它的后果比上面两个更隐蔽:
@@ -2279,6 +2374,13 @@ final class ChatStore: ObservableObject {
         // ⚠️ 起点必须在 `insert` **之前**落：`runningTurns.didSet` 会就地重算团队页状态，
         // 而「在跑」的起点读的就是这一格 —— 顺序反了那一拍算出来是"没在跑"（= 卡片不动），
         // 而下一次刷新要等到收口，整轮都停在空闲上（2026-11-25 实测）。
+        //
+        // 同一处记"谁叫起来的"（`TurnOrigin`）：都是 per-turn 的元数据，收尾时成对消费。
+        turnOrigins[sid] = .resolve(dream: dreamSpool != nil,
+                                    exec: executionGuard != nil,
+                                    followUp: followUpOwner != nil,
+                                    watch: extraSystemPrompt != nil,
+                                    dialogue: isDialogueTurn)
         turnStartAt[sid] = Date()   // P4.1: 回合计时起点
         runningTurns.insert(sid)
         // ⚠️ 这一行是整个白屏链条的**转折点**: 它让 `store.isStreaming` 变 true, 而它跑在
@@ -2360,6 +2462,8 @@ final class ChatStore: ObservableObject {
         runningTurns.remove(sid)
         liveTurns[sid] = nil
         turnStartAt[sid] = nil
+        turnOrigins[sid] = nil          // 手动停 ⇒ 这一轮不会走到 `.streamEnded`，账要在这里销
+        spokenFindingWaiting.remove(sid)
         approvalBlocked.remove(sid)   // P8-T26: 手动停 → 在途审批一并死掉
         if injectedTurnSid == sid { injectedTurnSid = nil }
         // P15.3: dream 的收口 —— "这次 fire 到此为止"的落点之一。
@@ -3242,6 +3346,11 @@ extension ChatStore: AgentTransportDelegate {
             // elapsed 取自 turnStartAt 且只能取一次 (手动停过的回合已被清 → 不通知)。
             let turnStart = turnStartAt[sid]   // P19 S7: 下面记 token 账要它（移除前先留一份）
             let elapsed = turnStartAt.removeValue(forKey: sid).map { Date().timeIntervalSince($0) }
+            // 这两格都**必须现在取**，下面那些 `finish*` 会把它们的来源清掉：
+            //   · `turnOrigins` 是本函数自己在收尾时销的账；
+            //   · `remote.isRemoteTurn` 读的是 `remoteTurns`，而 `finishRemoteTurn(sid:)` 会删它。
+            let origin: TurnOrigin = turnOrigins.removeValue(forKey: sid) ?? .background
+            let wasRemoteTurn = remote.isRemoteTurn(sid)
             // P20 P3: 这一轮"到底说出话了没有" —— 回执能不能标掉的判据。
             // 只在 `elapsed != nil`（自然收尾）时才可能为真: 手动停那条路 `turnStartAt` 已被清，
             // 而"按了停止"不是成功收尾。
@@ -3278,15 +3387,8 @@ extension ChatStore: AgentTransportDelegate {
                         notifyCompletion(sid: sid, title: title, elapsed: elapsed, projection: proj)
                     }
                 }
-                // 语音（2026-11-28）：**只有够长的回合才说话**。
-                //
-                // 门槛比通知那条（1 秒）高得多，是有意的：20 秒以下的回合，人还在屏幕前盯着，
-                // 说一声「完成了」只是噪音；更糟的是连续问几个问题会连响几次
-                // —— 那是"语音"最快被关掉的方式，而关掉之后连真正该报的那次也一起没了。
-                //
-                // 也**不判前台**：通知是"提醒你在别处"，看前台；语音是"汇报我干完了"，
-                // 你在不在都一样该说 —— 不然设置里那个开关在前台永远试不出效果。
-                if elapsed >= 20 { Sfx.shared.speak(.done) }
+                // 语音 **不在这里**（2026-11-30 挪走）—— 它要排在下面所有 `finish*` 之后，
+                // 见那段注释。这里只留"耗时 ≥ 1 秒"的界面/通知那条线（两者门槛本来就不同）。
             }
             liveTurns[sid] = nil   // 产出已落库, 镜像即弃 (库为准)
             if injectedTurnSid == sid { injectedTurnSid = nil }
@@ -3308,16 +3410,57 @@ extension ChatStore: AgentTransportDelegate {
             // 分两处而不是抽一个"回合结束"统一入口: 现在没有这样一个入口, 而造一个
             // 要动整条事件分发的形状（那远超"记一行流水"该动的范围）。
             TimelineJournal.recordSession(store: self, sessionId: sid)
+
+            // ── 语音：报一声「干完了」（2026-11-30 boss 定的边界）──────────────────
+            //
+            // **只有"人亲手问的那一句"出声**（判据在 `TurnOrigin.speaksWhenDone`）：
+            //   主对话 · 对话轮
+            // 巡检 / follow-up / dream / 执行助理一律静 —— 它们不是你点的，不欠你一句汇报。
+            // 巡检真有事要说走的是 `waiting`（在 `notifyWatchFinding` 里发），那是**事件**。
+            //
+            // ⚠️ 位置必须在**所有 `finish*` 之后**。巡检这一轮如果出了要你拍板的方案，
+            //    `finishWatchFireIfNeeded` → `notifyWatchFinding` 会说「waiting on you」，
+            //    而语音只有**一个**节点 + `.interrupts`：后一句把前一句当场掐掉半截
+            //    （"Boss, all d—"）。所以先让"等你"说，它说过了就不再补"干完了"。
+            //
+            // ⚠️ `askingYou` 现在是**双保险**：巡检的 `done` 因为 `speaksWhenDone` 已经是静，
+            //    这一条件本身挡得住。但将来若恢复哪一类助理轮的 `done`，它就是唯一挡住
+            //    "半句话"的东西 —— 别因为"看起来永远为 false"删掉它。
+            //
+            // **判前台**（2026-11-30 boss 定，推翻了 11-28 的"你在不在都该说"）：
+            //    收尾这一刻 App 在前台 = 你正看着那个窗口 = 屏幕上已经写着结论 ⇒ 不说；
+            //    不在前台 = 你在干别的 / 离开了 ⇒ 声音是唯一通道 ⇒ 说。
+            //    ⚠️ 11-28 当初不判前台的真实理由是"不然设置里的开关在前台永远试不出效果" ——
+            //    那个理由已经消失（`previewSpeech` 与逐条「试听」在 11-30 撤掉了，
+            //    音量仍可用启动页那句验证）。
+            //    判据全在 `TurnOrigin.shouldSpeakDone`（纯函数，冒烟两个分支都断言）。
+            let askingYou = spokenFindingWaiting.remove(sid) != nil
+            if TurnOrigin.shouldSpeakDone(origin: origin, elapsed: elapsed,
+                                          foreground: appIsForeground,
+                                          remote: wasRemoteTurn,
+                                          alreadySaidWaiting: askingYou) {
+                Sfx.shared.speak(.done)
+            }
         }
     }
 
     // MARK: - NSApp 活跃判定
-    // ⚠️ 只剩**一条**路径了：通知 / mini 台闪显。
+    // **两条路径**：① 通知 / mini 台闪显（"提醒你在别处"）② 语音「干完了」的在场闸门
+    // （"屏幕上有没有"）。两者读法相同 —— "人在不在这个窗口前"。
     //    P9-#15 曾把两个双胞胎(`appIsForeground` / `appIsActive`, 冒烟兜底方向相反)合并成带
     //    参数的单一实现 —— 因为"在场判定"(离开摘要)与"前台判定"(通知)是同一句读法的两种兜底。
-    //    离开摘要撤下后只剩后者 ⇒ 参数与双兜底一起去掉, 别再长回来。
+    //    离开摘要撤下后参数与双兜底一起去掉；2026-11-30 语音成为第二个消费者，
+    //    **复用这一个属性、不要新写一份**。
+    //
+    // ⚠️ 语义边界：它判的是「App 是不是活跃 App」，**不是**「窗口看不看得见」。
+    //    已知偏差：App 在副屏可见但不是活跃 ⇒ 判成"不在前台" ⇒ 语音多响一句
+    //    （少数派布局，且那时你已经知道跑完了，听见只是确认）。要更准得上
+    //    `NSWindow.occlusionState`，那要拿主窗口引用 —— 不值得为副屏派加这个依赖。
 
-    /// App 是否前台激活 (通知 / mini 台闪显判定; 冒烟与 CLI 无 Bundle.main ⇒ 视为非前台, no-op)。
+    /// App 是否前台激活 (通知 / mini 台闪显 / 语音在场闸门; 冒烟与 CLI 无 Bundle.main ⇒ 视为非前台)。
+    /// ⚠️ 那个 `false` 兜底对语音的含义是"当作你不在看 ⇒ 该响"，方向是对的；
+    ///    但它同时意味着判据的**前台分支在冒烟里永远走不到** ⇒ 所以判定逻辑必须留在
+    ///    `TurnOrigin.shouldSpeakDone` 这个纯函数里被直接断言，别在这里写条件。
     private var appIsForeground: Bool {
         guard Bundle.main.bundleIdentifier != nil else { return false }
         return NSApp.isActive
@@ -3344,7 +3487,12 @@ extension ChatStore: AgentTransportDelegate {
         // `plan` 为空 = "只有结论"，那不需要你做什么，报一句"等你"是假警报。
         // ⚠️ 放在 `completionNotificationsEnabled` 之前：那个开关管的是**系统通知**，
         //    语音有自己的一套（`voiceEnabled` + 勾选），两件事不该互相牵连。
-        if !f.plan.isEmpty { Sfx.shared.speak(.waiting) }
+        // ⚠️ 记一笔 `spokenFindingWaiting`：这一轮收尾时**不许再补**「干完了」——
+        //    单节点 + `.interrupts`，补的那句会把「等你拍板」掐掉（"Boss, all d—"）。
+        if !f.plan.isEmpty {
+            Sfx.shared.speak(.waiting)
+            spokenFindingWaiting.insert(f.sessionId)
+        }
         guard completionNotificationsEnabled else { return }
         let tail = f.plan.isEmpty ? L("只有结论") : String(format: L("方案 %lld 步"), f.plan.count)
         Task { await CompletionNotifier.shared.postFinding(

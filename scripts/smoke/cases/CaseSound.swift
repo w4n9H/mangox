@@ -10,7 +10,7 @@
 //     亮度/拖音只是代理量 —— v1 那版代理量全绿、耳朵一票否决（低频占 90% ⇒ "敲木头"）。
 //     而音频文件走 bundle，CLI 直编时读不到，只能靠实机听 + 看包内容。
 //
-//  五条 check 的分法（一条 = 一个独立失败模式）：
+//  九条 check 的分法（一条 = 一个独立失败模式）：
 //    ① 四轴退化成同一把键盘（参数抄错 / 只改音量不改音色）
 //    ② 一次击键只剩一下（少了 keyUp 那一记 —— 红轴「咚…哒」的「哒」）
 //    ③ 启动页永远说同一句（首次/再来的判据失效：装熟，或用一年还在"欢迎你"）
@@ -18,6 +18,8 @@
 //    ⑤ 老库的启动音开关在升级后静默消失
 //    ⑥ 变体轮播退化（只有一个文件时说不出话 / 每次同一句 / 一组混进另一组）
 //    ⑦ 台词清单与包里的音频对不上（漏文件 = 某个变体永远听不到；多文件 = 白占包体）
+//    ⑧ 「干完了」说给了不该听的轮次（助理跑完在空房间里说话 / 来源标签贴错，红了没法定位）
+//    ⑨ 「干完了」在你还盯着屏幕时也开口（前台闸门缺失 / 判据写在调用处 ⇒ 前台分支永不执行）
 //
 
 import Foundation
@@ -153,6 +155,56 @@ extension SmokeMain {
               "台词清单 = 包里音频："
               + pairs.map { "\($0.0) \($0.1)/\($0.2)" }.joined(separator: " · ")
               + "（格式 文件数/台词数，须相等且 > 0；共 \(wavs.count) 个 wav）")
+
+        // ⑧ 「干完了」的边界（2026-11-30 boss 定，两次收窄后的终态）：
+        //    **只有"人亲手问的那一句"出声** —— 主对话 / 对话轮。
+        //    失败模式有两面：
+        //      · 助理跑完在空房间里念一句（巡检 "这轮没事" / follow-up "到点了" 报完成）；
+        //      · 标签贴错 ⇒ 红了看不出是哪一类塌了（执行轮同时带 `extraSystemPrompt`
+        //        和 `executionGuard`，顺序错就显示成"巡检轮"）。
+        //    最后一行特意让"执行轮也带巡检注入段"同时成立来钉第二面。
+        let origins: [(String, TurnOrigin, Bool)] = [
+            ("主对话", .resolve(dream: false, exec: false, followUp: false, watch: false, dialogue: false), true),
+            ("对话轮", .resolve(dream: false, exec: false, followUp: false, watch: false, dialogue: true), true),
+            ("巡检轮", .resolve(dream: false, exec: false, followUp: false, watch: true, dialogue: false), false),
+            ("follow-up", .resolve(dream: false, exec: false, followUp: true, watch: false, dialogue: false), false),
+            ("dream", .resolve(dream: true, exec: false, followUp: false, watch: false, dialogue: false), false),
+            ("执行轮", .resolve(dream: false, exec: true, followUp: false, watch: true, dialogue: false), false),
+        ]
+        let originOK = origins.allSatisfy { $0.1.speaksWhenDone == $0.2 }
+        // 标签准确性（顺序错 = 打出来的名字指向另一类，红了没法定位）
+        let tagOK = TurnOrigin.resolve(dream: false, exec: true, followUp: false,
+                                       watch: true, dialogue: false) == .exec
+        check(originOK && tagOK,
+              "「干完了」只对人亲手问的那句出声："
+              + origins.map { "\($0.0)=\($0.1.speaksWhenDone ? "响" : "静")" }.joined(separator: " · ")
+              + "（须 主对话/对话轮 响，巡检/follow-up/dream/执行轮 静）"
+              + " · 执行轮+巡检注入段同时成立时认作 " + (tagOK ? "执行轮" : "巡检轮（错）"))
+
+        // ⑨ 「干完了」的**在场闸门**（2026-11-30 boss 新想到的判据）：
+        //    App 在前台 = 你正看着那个窗口 = 屏幕上已经写着结论 ⇒ 不说；
+        //    不在前台 = 你在干别的 / 离开了 ⇒ 声音是唯一通道 ⇒ 说。
+        //    ⚠️ 这条**必须是独立的 check**：`appIsForeground` 在无 Bundle 的 CLI 里恒 false，
+        //    判据要是写在调用处，"前台 ⇒ 不说"那一半一次都跑不到（假门）。这里直接喂参数。
+        func gate(_ o: TurnOrigin, _ e: TimeInterval?, fg: Bool = false,
+                  remote: Bool = false, said: Bool = false) -> Bool {
+            TurnOrigin.shouldSpeakDone(origin: o, elapsed: e, foreground: fg,
+                                       remote: remote, alreadySaidWaiting: said)
+        }
+        let gateRows: [(String, Bool, Bool)] = [
+            ("主对话·你切走了", gate(.person, 25), true),
+            ("主对话·你正在看", gate(.person, 25, fg: true), false),
+            ("主对话·才 15 秒", gate(.person, 15), false),
+            ("对话轮·你切走了", gate(.dialogue, 25), true),
+            ("巡检轮·你切走了", gate(.watch, 25), false),
+            ("手机发起的那轮", gate(.person, 25, remote: true), false),
+            ("刚说过「等你」", gate(.person, 25, said: true), false),
+        ]
+        let gateOK = gateRows.allSatisfy { $0.1 == $0.2 }
+        check(gateOK,
+              "「干完了」只在你不看着的那一刻出声："
+              + gateRows.map { "\($0.0)=\($0.1 ? "响" : "静")" }.joined(separator: " · ")
+              + "（须 前台静 / 后台响，来源·门槛·远程·已说等你 各自单独拦得住）")
 
         // 收尾：把单例还原成默认（全关），免得后面的 case 读到"语音开着"的残留态。
         s.restoreForSmoke(keyEnabled: false, axis: .red, volume: 30)

@@ -528,6 +528,16 @@ final class RemoteChannelService: ObservableObject {
         return RemoteAttachments.spoolPath(sid: sid)
     }
 
+    /// 这一轮是**从飞书/企微发起的**吗（2026-11-30）。
+    ///
+    /// 语音的「干完了」用它排除：人不在电脑前、也不在 App 里，而回复本来就会推回那个对话，
+    /// 再在空房间里说一句没人听 —— 而"完成"这个信号在人回来时用不着。
+    ///
+    /// ⚠️ 必须在 `finishRemoteTurn` **之前**问：那一句就是"认领即删"，问晚了永远是 false。
+    func isRemoteTurn(_ sid: UUID) -> Bool {
+        remoteTurns[sid] != nil || execReplies[sid] != nil
+    }
+
     // MARK: - 出口（唯一）· 已发消息记忆（2026-11-23）
 
     /// **所有往外发的话都从这里走** —— 它顺手把"模型说过什么"记进 `agent_sent`。
