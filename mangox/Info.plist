@@ -7,5 +7,11 @@
 	     Dock 放大即糊 (2026-09-14 实证), 故绕开 actool 走 CFBundleIconFile。 -->
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
+
+	<!-- P21: 语音输入。系统弹窗要一句人话 —— 写"需要麦克风权限"那种等于没写。
+	     录音在识别完成后立即删除（判据见 `SpeechInput` 文件头），所以这里敢把这句话写出来。
+	     ⚠️ 目前只有中文：`InfoPlist.strings` 还没建，英文界面下这句仍是中文。 -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>把你说的转成文字填进输入框。录音在识别完成后立即删除，不会留在磁盘上。</string>
 </dict>
 </plist>

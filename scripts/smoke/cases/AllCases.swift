@@ -68,6 +68,8 @@ extension SmokeMain {
             caseBoot,
             caseSound,
             caseSecretVault,
+            caseMiniMaxCapability,
+            caseSpeechInput,
         ]
     }
 

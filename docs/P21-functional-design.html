@@ -1,0 +1,842 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P21 — 进去一条声音，出来一张图：两个发起者</title>
+<!-- @style:begin · generated from docs/assets/design-doc.css — 请勿手改 -->
+<style>
+/* ============================================================================
+   design-doc.css —— MangoX 对齐文档统一样式
+   ----------------------------------------------------------------------------
+   ⚠️ 这是**唯一手改的样式源**。任何 docs/*.html 都不得自己写样式。
+      各文档里的 style 块由 scripts/docs/design_doc_css.py 从本文件生成：
+          python3 scripts/docs/design_doc_css.py --apply    # 同步
+          python3 scripts/docs/design_doc_css.py --check    # 不同步就退码 1
+      改完样式必须重跑 --apply，否则文档里的副本是旧的。
+
+   为什么不用外链：预览面板只服务单个文件（同级路径返回 403），
+   外链样式在面板里会静默失效 ⇒ 必须内联。单一来源靠脚本保证，不靠链接。
+
+   主题：跟随系统（prefers-color-scheme），两套色板都在 :root 里。
+   字号：正文 14px；标题 30 / 19 / 14；说明 12~13px。**不要小于 11px。**
+
+   —— 类名清单（骨架 = .wrap + 章节 h2，其余按需） ——
+   骨架   .wrap .eyebrow h1(.small) .metaline .tag h2(.n .en) h3
+   文本   .lead p code pre(.c .k) .foot ul.tight .kv .cite
+   强调块 .call(.lbl)  变体：.call.ok / .call.warn / .call.bad
+          .tldr > .tl(> .tln)
+   状态   .chip  变体：.c-ok .c-bad .c-warn .c-info .c-acc .c-mute
+   卡片   .grid(.g2 .g3) > .v(> .face > span)
+   对照   .flow > .lyr(.name .code .st)  + .arrowdown
+   条形   .bars > .bar(.on) > .track > .fill / .bv   + .barnote
+   表格   .tbl / .tw  > table > th/td(.num .sub)
+   待办   .todos > .todo(.blocked) > .tn / .tbody > .tt .td   + .cite
+   折叠   details.fold > summary
+   ============================================================================ */
+
+:root{
+  --bg:#fbfbf9; --card:#ffffff; --soft:#f4f4f0;
+  --fg:#1b1b19; --mute:#6a6a64; --faint:#9c9c95;
+  --line:#e5e4df; --line2:#d2d1cb;
+  --ok:#0f6e56; --okbg:#e3f5ee; --okbd:#9fe1cb;
+  --bad:#a32d2d; --badbg:#fcebeb; --badbd:#f7c1c1;
+  --warn:#82500b; --warnbg:#faeeda; --warnbd:#fac775;
+  --info:#185fa5; --infobg:#e8f1fb; --infobd:#b5d4f4;
+  --acc:#4a41b0; --accbg:#eeedfe; --accbd:#cecbf6;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#141417; --card:#1d1d21; --soft:#232328;
+    --fg:#ececea; --mute:#a2a29b; --faint:#74746e;
+    --line:#2e2e33; --line2:#414148;
+    --ok:#8adcbc; --okbg:#0e2f27; --okbd:#1d6e57;
+    --bad:#f4a4a4; --badbg:#361818; --badbd:#8f3b3b;
+    --warn:#f2c47f; --warnbg:#332610; --warnbd:#8a5f19;
+    --info:#9bc9f2; --infobg:#132539; --infobd:#255f94;
+    --acc:#b6b1f4; --accbg:#231f3e; --accbd:#4a41b0;
+  }
+}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+}
+.wrap{max-width:1060px;margin:0 auto;padding:44px 28px 72px}
+
+/* ---------- 页头 ---------- */
+.eyebrow{font:500 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+h1{font-size:30px;line-height:1.25;font-weight:600;margin:12px 0 10px;letter-spacing:-.01em}
+h1 small{display:block;font-size:15px;font-weight:400;color:var(--mute);margin-top:8px;letter-spacing:0}
+.metaline{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tag{font:12px/1 var(--mono);padding:6px 10px;border:1px solid var(--line2);border-radius:999px;color:var(--mute);background:var(--card)}
+.tag b{color:var(--fg);font-weight:500}
+
+/* ---------- 章节 ---------- */
+h2{font-size:19px;font-weight:600;margin:52px 0 4px;padding-bottom:10px;border-bottom:1px solid var(--line);letter-spacing:-.01em}
+h2 .n{font:500 12px/1 var(--mono);color:var(--faint);margin-right:10px;vertical-align:2px}
+h2 .en{font:400 11px/1 var(--mono);color:var(--faint);letter-spacing:.06em;margin-left:10px;vertical-align:2px}
+h3{font-size:14px;font-weight:600;margin:28px 0 10px;color:var(--fg)}
+
+/* ---------- 文本 ---------- */
+p{margin:12px 0}
+.lead{color:var(--mute);font-size:13px;margin:8px 0 0}
+.lead.gap{margin-top:14px}
+code{font:12.5px/1.5 var(--mono);background:var(--soft);padding:2px 5px;border-radius:5px;color:var(--fg)}
+pre{font:12.5px/1.7 var(--mono);background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--accbd);
+    padding:14px 16px;border-radius:10px;overflow-x:auto;margin:12px 0;color:var(--fg)}
+pre .c{color:var(--faint)}
+pre .k{color:var(--acc)}
+.foot{color:var(--faint);font-size:12px;margin-top:44px;padding-top:18px;border-top:1px solid var(--line);font-family:var(--mono)}
+ul.tight{margin:12px 0;padding-left:20px}
+ul.tight li{margin:7px 0;font-size:13.5px}
+ul.tight li b{font-weight:600}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:6px 14px;font-size:13px;margin:14px 0}
+.kv dt{color:var(--faint);font-family:var(--mono);font-size:11.5px;padding-top:2px}
+.kv dd{margin:0}
+.cite{font:11.5px/1.5 var(--mono);color:var(--faint);white-space:nowrap}
+hr{border:none;border-top:1px solid var(--line);margin:40px 0}
+
+/* ---------- 强调块 ---------- */
+.call{border:1px solid var(--accbd);background:var(--accbg);border-radius:12px;padding:16px 18px;margin:20px 0}
+.call .lbl{font:500 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--acc);margin-bottom:8px}
+.call p{margin:0;font-size:14px}
+.call+.call{margin-top:10px}
+.call.ok{border-color:var(--okbd);background:var(--okbg)}   .call.ok .lbl{color:var(--ok)}
+.call.warn{border-color:var(--warnbd);background:var(--warnbg)} .call.warn .lbl{color:var(--warn)}
+.call.bad{border-color:var(--badbd);background:var(--badbg)}   .call.bad .lbl{color:var(--bad)}
+
+.tldr{display:flex;flex-direction:column;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:10px 0 0}
+.tldr .tl{display:flex;gap:12px;align-items:flex-start;background:var(--card);padding:12px 16px;font-size:13.5px}
+.tldr .tl .tln{flex:none;color:var(--acc);font:500 13px/1.6 var(--mono)}
+.tldr .tl b{font-weight:600}
+
+/* ---------- 状态 chip ---------- */
+.chip{display:inline-block;font-size:11.5px;font-weight:500;padding:4px 9px;border-radius:999px;border:1px solid;white-space:nowrap}
+.c-ok{color:var(--ok);background:var(--okbg);border-color:var(--okbd)}
+.c-bad{color:var(--bad);background:var(--badbg);border-color:var(--badbd)}
+.c-warn{color:var(--warn);background:var(--warnbg);border-color:var(--warnbd)}
+.c-info{color:var(--info);background:var(--infobg);border-color:var(--infobd)}
+.c-acc{color:var(--acc);background:var(--accbg);border-color:var(--accbd)}
+.c-mute{color:var(--mute);background:var(--soft);border-color:var(--line2)}
+
+/* ---------- 卡片 ---------- */
+.grid{display:grid;gap:10px;margin:18px 0}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.v{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.v.top{align-items:flex-start}
+.v .face{flex:1;font-size:13px;min-width:0}
+.v .face>span{display:block;font-size:11.5px;color:var(--faint);margin-top:2px;font-family:var(--mono)}
+
+/* ---------- 对照（层 / 开关 / 流程） ---------- */
+.flow{display:flex;flex-direction:column;gap:8px;margin:18px 0}
+.lyr{display:flex;align-items:center;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:13px 16px}
+.lyr .name{flex:none;width:112px;font-size:13px;font-weight:600}
+.lyr .code{flex:1;font-family:var(--mono);font-size:12px;color:var(--mute);min-width:0}
+.lyr .st{flex:none}
+.lyr.off{border-style:dashed}
+.arrowdown{text-align:center;color:var(--faint);font-size:15px;line-height:1;margin:-2px 0}
+
+/* ---------- 条形对比 ---------- */
+.bars{margin:18px 0;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.bar{display:grid;grid-template-columns:150px 1fr 76px;align-items:center;gap:12px;margin-bottom:10px}
+.bar:last-child{margin-bottom:0}
+.bar .bn{font:12px/1.4 var(--mono);color:var(--mute)}
+.bar .track{height:26px;background:var(--soft);border-radius:6px;overflow:hidden}
+.bar .fill{height:100%;border-radius:6px;background:var(--line2);transition:width .6s ease}
+.bar.on .fill{background:var(--okbd);border:1px solid var(--ok)}
+.bar .bv{font:12px/1 var(--mono);color:var(--mute);text-align:right}
+.bar.on .bv{color:var(--ok);font-weight:500}
+.barnote{font-size:12px;color:var(--faint);margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+
+/* ---------- 表格 ---------- */
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13px}
+th{text-align:left;font-weight:500;color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;
+   padding:10px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:var(--soft)}
+td.mono,th.mono{font-family:var(--mono);font-size:12px}
+td .sub{display:block;color:var(--faint);font-size:12px;margin-top:3px;font-family:var(--mono)}
+.num{text-align:right;font-family:var(--mono);font-size:12px}
+.tbl{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.tbl table{margin:0}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.tw table{margin:0;min-width:640px}
+/* 定义式表格：首列窄、键名不折行（契约 / 术语 / 字段表） */
+table.def th:first-child{width:150px}
+table.def th{white-space:nowrap}
+
+/* ---------- 待办与跟进 ---------- */
+.todos{margin:18px 0}
+.todo{display:flex;gap:14px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:8px}
+.todo .tn{flex:none;width:26px;height:22px;border-radius:6px;background:var(--soft);border:1px solid var(--line2);
+  font:500 12px/20px var(--mono);text-align:center;color:var(--mute);margin-top:1px}
+.todo .tbody{flex:1;min-width:0}
+.todo .tt{font-size:13.5px;font-weight:600}
+.todo .td{font-size:12.5px;color:var(--mute);margin-top:4px}
+.todo .td b{color:var(--fg);font-weight:500}
+.todo.blocked{border-color:var(--warnbd);background:var(--warnbg)}
+.todo.done{border-color:var(--okbd);background:var(--okbg)}
+.todo.done .tt{color:var(--ok)}
+
+/* ---------- 折叠 ---------- */
+details.fold{margin:16px 0}
+details.fold>summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;
+  font:12px/1 var(--mono);color:var(--info);background:var(--infobg);border:1px solid var(--infobd);
+  border-radius:999px;padding:7px 13px;user-select:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"▸";font-size:10px;translate:0 1px}
+details.fold[open]>summary::before{content:"▾"}
+details.fold>summary:hover{border-color:var(--info)}
+details.fold[open]>summary{margin-bottom:4px}
+
+/* ---------- UI 原型 (mock) ----------
+   给「新页面长什么样」用的积木。**只在设计文档里用**, 不是产品样式。
+   为什么必须放这儿: lint ① 要求所有 class 都能在共享 CSS 里找到定义。 */
+.mocks{display:flex;flex-direction:column;gap:20px;margin:18px 0}
+.mock{background:var(--card);border:1px solid var(--line2);border-radius:12px;overflow:hidden}
+.mock .cap{font:500 11px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--faint);
+  padding:9px 14px;border-bottom:1px solid var(--line);background:var(--soft)}
+.mock .win{display:flex;min-height:112px}
+.mock .pane{flex:1;padding:12px 14px;min-width:0}
+.mock .pane.side{flex:none;width:154px;border-right:1px solid var(--line);background:var(--soft)}
+.mock .tbar{display:flex;align-items:center;gap:6px;padding:9px 12px;border-bottom:1px solid var(--line)}
+.mock .dot{width:9px;height:9px;border-radius:50%;background:var(--line2);flex:none}
+.mock .ttl{font-size:12px;font-weight:500;color:var(--mute);margin-left:6px}
+.mock .row{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:7px;font-size:12.5px}
+.mock .row.on{background:var(--accbg);color:var(--acc)}
+.mock .row .lab{flex:1;min-width:0}
+.mock .row .k{flex:none;color:var(--faint);font:11.5px/1.5 var(--mono)}
+.mock .row.on .k{color:var(--acc)}
+.mock .sep{height:1px;background:var(--line);margin:6px 0}
+.mock .mi{display:flex;gap:28px;justify-content:space-between;padding:5px 10px;border-radius:5px;font-size:12.5px}
+.mock .mi.hl{background:var(--accbg);color:var(--acc)}
+.mock .mi .k{color:var(--faint);font:11.5px/1.5 var(--mono)}
+.mock .mi.hl .k{color:var(--acc)}
+.mock .pill{display:inline-block;font:11px/1 var(--mono);padding:4px 8px;border-radius:999px;
+  border:1px solid var(--line2);background:var(--soft);color:var(--mute)}
+.mock .thumb{display:block;width:100%;height:74px;border:1px solid var(--line);border-radius:8px;
+  background:repeating-linear-gradient(45deg,var(--soft),var(--soft) 7px,transparent 7px,transparent 14px)}
+.mock .note{font-size:12px;color:var(--faint);padding:9px 14px;border-top:1px solid var(--line);background:var(--soft)}
+.mock .note b{color:var(--fg);font-weight:500}
+
+/* ---------- UI 原型 · 泳道（状态分列） ----------
+   列宽**固定**、容器横向滚：压窄列会让"名字 + 归属"两行都折行，
+   而两行都折行的卡片读起来是一团。 */
+.mock .lanes{flex:1;min-width:0;display:flex;gap:8px;overflow-x:auto;padding:12px 14px}
+.mock .lane{flex:none;width:150px}
+.mock .lane .lh{font:500 11px/1.4 var(--mono);color:var(--mute);letter-spacing:.04em;margin-bottom:8px}
+.mock .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px}
+.mock .card .cn{font-size:12.5px;font-weight:500;color:var(--fg)}
+.mock .card .cs{font-size:11.5px;color:var(--faint);margin-top:2px}
+.mock .card.own{border-left:3px solid var(--fg)}
+.mock .card.off{opacity:.55;border-style:dashed}
+.mock .card.warn{border-color:var(--warnbd)}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width:760px){
+  .g3,.g2{grid-template-columns:1fr}
+  .bar{grid-template-columns:1fr;gap:4px}
+  .bar .bv{text-align:left}
+  .lyr{flex-wrap:wrap;gap:8px}
+  .lyr .name{width:auto}
+}
+</style>
+<!-- @style:end -->
+</head>
+<body>
+<div class="wrap">
+
+<div class="eyebrow">P21 &nbsp;·&nbsp; 状态 <b>设计已定</b>&nbsp;·&nbsp; 单一来源 <b>本文件</b>&nbsp;·&nbsp; 2026-11-30</div>
+
+<h1>进去一条声音，出来一张图
+  <small>两件小事，<b>两个发起者</b> —— 这是全文唯一的骨架。<b>语音转文字由人发起</b>：它发生在模型<b>之前</b>，模型永远看不见 —— 按下麦克风 → 说话 → 文字 → 填进输入框 → 人改掉专名 → 回车，到"回车"这一步模型才第一次见到这段文字，而且<b>它看不出这是说的还是打的</b>。<b>生图由模型发起</b>：它发生在<b>工具面之内</b>，人永远看得见 —— 模型调 <code>generate_image</code>、花 0.143 元、出图、卡出现在对话区。<b>这个不对称决定了两件事长得完全不一样</b>：前者要一条录音链路 + 一道"绝不自动发送"的护栏（实测 12 句错 3 句，全错在专有名词上）；后者要一个工具 + 一个缓存键 + 一张卡。<b>第三块能力（音频生成）这次不做</b> —— 不是没想清楚，是想清楚之后判定<b>现在没有可用路径</b>：音乐 API 已对新用户下架（实测 <code>410</code> / <code>2153</code>），而剩下的"把字念成声"没有真实需求。整块沉到 §12 当未来计划，连同它的实测数据一起留着。<b>一个 MiniMax 底座，两件事共用一把 key、一套错误码翻译</b> —— 这把 key <b>独立于对话模型那把</b>：它住在 Keychain 的 <code>capability.minimax</code> 名下，在 <b>设置 → 音频</b> 里配，<b>不和 LLM 的 provider key 混用</b>（失效原因、额度、轮换周期都不一样，混成一份之后「为什么听不见了但对话正常」就查不清）。同理也不读 <code>auth.json</code> —— 那只是物化产物。⚠️ <b>img view 不许照抄 html view</b>：后者历史轮次必须退化成一行，因为屏外重建 <code>WKWebView</code> 会让滚动垮掉；前者必须<b>全量渲染</b>，因为 <code>NSImage</code> + 缩略缓存几乎不花钱，而「给你看的东西」被藏成文件名，等于这件事没做。</small>
+</h1>
+
+<div class="metaline">
+  <span class="tag">范围 <b>语音转文字 · 生图 · img view</b></span>
+  <span class="tag">语音输入 <b>点一下开始 / 再点结束</b></span>
+  <span class="tag">识别结果 <b>填输入框，不发送</b></span>
+  <span class="tag">生图 <b>显式工具，一次一张</b></span>
+  <span class="tag">img view <b>历史轮次不退化</b></span>
+  <span class="tag">依赖 <b>零第三方 · 不加库不引 JS</b></span>
+  <span class="tag">服务来源 <b>MiniMax · 页内写清</b></span>
+  <span class="tag">凭据 <b>独立一把 · 语音图像同页配置</b></span>
+  <span class="tag">音频生成 <b>不做 · §12 未来计划</b></span>
+  <span class="tag">执行 <b>4 批 · 一批一 commit · 停下等拍板</b></span>
+</div>
+
+<h2><span class="n">00</span>结论先行<span class="en">VERDICT</span></h2>
+
+<p><b>为什么骨架是「谁发起」而不是「有两个功能」。</b>把"语音转文字"和"生图"并列着看，很容易得出"两个都是 AI 能力，那就写两套调用"—— 那是把两件方向相反的事当成一对。真正的分界线在<b>谁按的第一下</b>：麦克风是<b>人</b>按的，所以它接在输入框上、产物是文字、终点是 <code>store.draft</code>；出图是<b>模型</b>决定的，所以它接在工具面上、产物是文件、终点是对话区的一张卡。<b>发起者一旦不同，能做的事、能失败的方式、该不该让人看见，全都不同。</b>三条硬约束把结构推了出来：</p>
+
+<div class="tw"><table>
+  <tr><th>约束</th><th>为什么</th><th>逼出了什么设计</th></tr>
+  <tr><td><b>① 录音只能由人按下才合法</b></td><td>麦克风权限、系统指示灯、以及"它是不是在偷听"这个疑虑，全都挂在<b>那一次点击</b>上。模型没有手，它不能替你按 —— 反过来，你也不会接受它在你没看着的时候自己开麦</td><td>语音输入<b>结构性不是工具</b>：它出现在输入框右边，模型既不能发起、也读不到"这话是说的"这件事</td></tr>
+  <tr><td><b>② 说话这件事等不起</b></td><td>实测（2026-11-30）短句往返 <b>628 ms</b>（复用连接后 400–630 ms），而 curl 会报 1.9 s —— 那 1.5 s 是 curl 自己的 TLS 伪影。⚠️ <b>这几个数都是 Python 量的，Swift 侧没测</b></td><td>ASR 复用<b>连接池</b>（长生命周期的 <code>URLSession</code>，<b>零依赖</b>）；<b>预算不写死在文档里</b> —— 先在 App 内量一次再写，现在的数只能当量级</td></tr>
+  <tr><td><b>③ 画一张要花钱</b></td><td>H3 1K <b>0.143 元/张</b>、image-01 <b>0.025 元/张</b>。模型如果自己决定连画十张，就是一块四</td><td>生图<b>必须是显式工具</b>，不能是"检测到'画个图'就自动调"。一次一张，每次调用在卡上都看得见</td></tr>
+</table></div>
+
+<p>⇒ 所以这不是"加两个功能"，而是<b>各开一头</b>：一头朝里（声音变成文字，进草稿），一头朝外（文字变成图，回对话）。两者唯一的共同点是<b>都在对话这一层收尾</b> —— 前者收在输入框，后者收在轮末那张卡。<b>音频生成本来想当第三头，这次砍掉</b>：音乐 API 已对新用户下架、剩下的语音合成没有真实需求，整块移到 §12。</p>
+
+<div class="call">
+  <div class="lbl">一句话</div>
+  <p><b>语音转文字</b>：输入框右下加一支麦克风，点一下开始录、再点结束，识别结果<b>插进光标处、不自动发送</b>（实测 12 句错 3 句，全在专名上）；时长上限 <b>60 秒</b>。<b>生图</b>：新工具 <code>generate_image(prompt, quality?)</code>，<code>quality</code> 两档（<code>best</code> = H3 1K 0.143 元 / <code>fast</code> = image-01 0.025 元），一次一张，结果落进会话附件目录、按 <code>sha256(prompt|quality|model)</code> 会话内去重。<b>img view</b>：与 <code>HtmlPreviewCard</code> 平级的产物卡，<b>所有轮次都真渲染</b>（最近一轮 400pt、历史 200pt），点击复用 <code>ImageFullSheet</code>，悬停出「保存到工作区 / 复制提示词 / 重新生成」。<b>音频生成不做</b>（§12）。</p>
+</div>
+
+<h2><span class="n">01</span>需求与边界<span class="en">REQUIREMENT</span></h2>
+
+<p><b>它替人做什么</b>。两件事，方向相反：</p>
+
+<ul class="tight">
+  <li><b>手不方便的时候能问（声音 → 文字）。</b>真实形状是：手上拿着东西、或者刚从一个电话里出来，脑子里有一句长话（"把渠道日活按厂商拆开，华为小米单独列，昨天的数据"）—— 打出来要二十秒，说出来三秒。</li>
+  <li><b>要一张图的时候不必离开对话（文字 → 图）。</b>写文档、做汇报、跟人解释一个布局，图比文字快。现在得切到浏览器、注册一个生图站、复制回来 —— 中间断了三次。</li>
+</ul>
+
+<p><b>曾经想做的第三件，砍掉了</b>：写 PPT / 剪视频时缺一段旁白或配乐，让 MangoX 直接生成。<b>需求是真的，但现在没有可用路径</b> —— 音乐 API 已对新用户下架，而"把字念成声"没人真的需要。整块连同实测数据沉到 §12，等入口重开或本地推理跑起来再说。</p>
+
+<p><b>谁受益</b>：①<b>一手拿东西一手敲键盘的人</b>；②<b>要把图塞进产物的人</b>（<code>HtmlPreviewCard</code> 已经把"写完就能看见"做掉了，图是同一件事的另一半）；③<b>说话比打字快的人</b> —— 长句、专名多、还要带上下文的问法。</p>
+
+<p><b>明确不做（含理由）</b>：</p>
+
+<ul class="tight">
+  <li><b>不引入任何第三方运行时或外部库 —— 这条是红线，比本页其它所有"不做"都硬。</b>录音用 <code>AVAudioRecorder</code>、识别与生图用 <code>URLSession</code> 发 HTTPS POST、WAV 用 <code>AVAudioFile</code>、图片解码用 <code>NSImage</code>，<b>全在系统框架里</b>。<b>不加 SPM 依赖、不引 WebSocket 库、不起 Node / JS 子进程</b>。<br><span class="sub">先例：飞书入口因为 Swift 侧没有现成的长连接 SDK，外挂了一支 <code>mangox/Resources/feishu-bridge.cjs</code>（约 370 KB 的打包产物）跑在 node 上 —— 那个缺口是真的（服务端要推事件，客户端就得一直挂着一条 WebSocket），代价也是真的：多一个进程要管生命周期、多一支脚本要靠门禁守着、多一层"装了但起不来"的失败面。<b>ASR 不欠这笔债</b>：它就是一次 HTTPS POST，没有长连接、没有服务端推送、没有 SDK。<b>取舍摆明：万一哪天"复用连接"真的只有引库才做得到，那就不复用 —— 每次重新握手我情愿。</b></span></li>
+  <li><b>不做实时字幕 / 边说边出字。</b>实测（2026-11-30）：33.5 秒音频开 <code>stream=true</code>，四个增量全挤在 <code>1.88 s → 2.28 s</code> 这 400 毫秒里一起涌出来 —— <b>它是伪流式</b>，服务端先整段处理完再分块灌。官方文档也写明「不支持音频侧流式输入，请客户端做 VAD」。为省 0.4 秒引入一整套 SSE 状态机，不划算。</li>
+  <li><b>不做语音唤醒（"Hey MangoX"）。</b>那要求麦克风<b>常开</b>并持续做端上 VAD。一个会看你屏幕、能动你 App 的程序，再挂一只常开的耳朵，代价和收益不成比例。</li>
+  <li><b>不做多轮语音对话。</b>语音只负责"输入一句话"，中间不插话、不追问。要追问回到键盘。</li>
+  <li><b>不做音频生成（整块）。</b>运行时播报没有需求；音乐 API 已下架（<code>410</code> / <code>2153</code>）；<code>generate_audio</code> 工具没有真实触发场景。三条都在 §12 展开，<b>这一版一行 Swift 都不写</b>。</li>
+  <li><b>不做热词 / 自定义词表。</b>实测三个候选参数：<code>prompt</code> 与 <code>hotwords</code> 被<b>静默忽略</b>（结果一字不差、连报错都没有），<code>vocabulary</code> 3/3 无效。接口不支持就是不支持 —— 这一条写在这里，免得以后有人再试一遍。</li>
+  <li><b>不做图片编辑 / inpainting / 改图。</b>生成 = 从零出图。要改就重新描述一遍再生成一张，两张都留着让人挑。</li>
+  <li><b>不做视频生成。</b>不在这一批的动机里。</li>
+  <li><b>不做跨会话的图片缓存。</b>缓存键带 <code>sessionID</code>。跨会话命中会让人遇到"我明明没生成过这张图"—— 那比多花一毛四更糟。</li>
+  <li><b>不做识别结果自动发送。</b>见 §04，9/12 这个数字就是理由。</li>
+  <li><b>不做"让模型改台词"。</b>13 句台词是产品语气的一部分（<code>VoiceCue</code> 里写明"台词是内容不是文案，不翻译"），模型无权改。</li>
+</ul>
+
+<h2><span class="n">02</span>实测依据<span class="en">EVIDENCE</span></h2>
+
+<p>下面每一条都是 <b>2026-11-30 在西屿那台机器上、用他自己的 key 真跑出来的</b>，不是文档抄的。凡是我推断的，单独标出来。<b>「语音合成」与「音乐生成」两小节不构成本版的实现范围</b> —— 它们是 §12 那份未来计划的依据，删掉就没有下次捡起来的锚点了。</p>
+
+<h3>语音识别（<code>POST /v1/speech_to_text</code>，<code>model=asr-1.0</code>）</h3>
+
+<div class="tw"><table>
+  <tr><th>项</th><th>实测值</th><th>对设计的作用</th></tr>
+  <tr><td>可用性</td><td><b>通</b>。文档写着要 M Plan 或按量付费，实际这个 <code>sk-cp-</code> 包月 key <b>没被拦</b></td><td>不需要先解决计划问题</td></tr>
+  <tr><td>延迟 · 短句 1.9 s</td><td><b>628 ms</b>（中位；连接完全复用后稳定在 <b>400–630 ms</b>）</td><td rowspan="3">1–10 秒的语音输入稳定在 <b>600 ms 左右</b>。这就是延迟预算</td></tr>
+  <tr><td>延迟 · 中句 5.9 s</td><td><b>617 ms</b></td></tr>
+  <tr><td>延迟 · 长句 33.5 s</td><td><b>1923 ms</b>（一次抖动到 5757 ms）</td></tr>
+  <tr><td>冷启动代价</td><td>建连 <b>796 ms</b>；复用后 <b>403–554 ms</b><br><span class="sub">Python <code>HTTPSConnection</code> 量的</span></td><td><b>连接复用能省约 0.3 秒</b>，占单次总时长一半上下。<b>但这是 Python 的数</b> —— <code>URLSession</code> 的池策略与 HTTP/2 都不一样，<b>Swift 侧没测过</b></td></tr>
+  <tr><td>准确率</td><td><b>9 / 12</b> 逐字全对（12 句真实 DevOps 场景，平均 630 ms）</td><td>见 §04「不自动发送」</td></tr>
+  <tr><td>错在哪</td><td><code>TiDB → tiktok</code>（语义变了）· <code>unicom_user_install_package → unicom user install package</code>（下划线丢）· <code>com.yfkj.elevation → com点Y F K J点elevation</code>（点号变"点"）</td><td><b>错的全部是专有名词 / 符号</b>，自然语言几乎不错</td></tr>
+  <tr><td>热词</td><td><code>prompt</code> / <code>hotwords</code> 静默忽略；<code>vocabulary</code> 3/3 无效</td><td>不做词表（§01）</td></tr>
+  <tr><td>语种</td><td><code>language</code> 是 <b>HTTP header</b>（BCP-47），不是 body 字段</td><td>实现时别塞进 multipart</td></tr>
+  <tr><td>格式</td><td>wav / aiff / flac / m4a / mp3 / aac / opus / ogg；≤ 500 秒、≤ 50 MB；<b>不吃裸 PCM</b></td><td>录 m4a（体积极小）</td></tr>
+  <tr><td>计费</td><td><b>$0.38 / 小时音频</b>（Audio Packages <b>不覆盖</b> ASR，只能按量）</td><td>10 秒 ≈ 0.0075 元，可忽略</td></tr>
+</table></div>
+
+<div class="call warn">
+  <div class="lbl">两条会在实现时骗到人的坑</div>
+  <p><b>① 别用 curl 量延迟。</b>curl 报 <code>time_appconnect</code> = <b>1.5 s</b>，看着像服务端慢；加 <code>-4</code> 一样慢，换成 Python 的 <code>HTTPSConnection</code> 就只有 796 ms 冷启动。那 1.5 秒是 curl 自己的握手伪影。<b>但 796 ms 也不是 App 的数</b> —— 它是 Python <code>HTTPSConnection</code> 量的，只能当量级参考；<code>URLSession</code> 侧的冷/热延迟<b>没有测过</b>（§11），别把 796 写进任何预算文案里。</p>
+  <p><b>② 同一段音频换个编码，能听成完全不同的词。</b>一段 33 秒音频，<code>aiff</code> 版本 3/3 稳定听成 <code>Oracle</code>，<code>m4a</code> 版本 3/3 稳定听成 <code>Doris</code>（原文就是 Doris）。我隔离过采样率：16k / 22.05k / 44.1k / 48k 的<b>无损 wav 全部听错</b>，只有 aac 那个有损版本对。<b>但不能据此说"m4a 更准"</b> —— 更可能是原始音频里 "Doris" 本身就发得含糊，压缩噪声偶然把它推向了正确答案。<b>一个词的个案不足以选型</b>，所以这里只记现象、不当判据。</p>
+</div>
+
+<h3>语音合成（<code>POST /v1/t2a_v2</code>）</h3>
+
+<div class="tw"><table>
+  <tr><th>项</th><th>实测值</th><th>对设计的作用</th></tr>
+  <tr><td>延迟</td><td><b>1.03–1.25 s</b> 返回（比官方文档写的 1.5–2.4 s 快）</td><td>按需生成时人等这一秒可以接受</td></tr>
+  <tr><td>采样率</td><td>合法档位只到 <b>44100</b>；传 <code>48000</code> 直接 <code>2013</code></td><td>要 48k 得自己再过一道 <code>afconvert</code>（现有 <code>voice-*.wav</code> 全是 48k）</td></tr>
+  <tr><td>英文音色</td><td><code>system_voice</code> 共 <b>327</b> 个，英文向 6 个：<code>English_Trustworthy_Man</code>（通用美式）/ <code>English_Gentle-voiced_man</code> / <code>English_Graceful_Lady</code>（英式）/ <code>Aussie_Bloke</code> / <code>Diligent_Man</code>（印度）/ <code>Whispering_girl</code></td><td>13 句英文台词有现成音色可用，<b>不依赖克隆</b></td></tr>
+  <tr><td>声音克隆</td><td><b>这个 plan 不支持</b>：<code>voice_clone</code> 六个模型全 <code>2061</code>，同样六个模型在 <code>t2a_v2</code> 上全通 ⇒ <b>能力级封锁，不是模型白名单</b></td><td>不设计克隆；音色靠系统音色 + 构建期脚本</td></tr>
+  <tr><td>成本</td><td>13 句整套 = <b>259 计费字符 ≈ 0.09 元</b>（hd 3.5 元/万字符）</td><td>生成成本可以忽略，随便重跑</td></tr>
+</table></div>
+
+<h3>音乐生成（<code>POST /v1/music_generation</code>）—— <b>已下架</b></h3>
+
+<div class="tw"><table>
+  <tr><th>项</th><th>实测值</th><th>对设计的作用</th></tr>
+  <tr><td>可用性</td><td><b><code>HTTP 410 Gone</code> + <code>2153</code></b>「This Music API is no longer available to new users. Existing paying customers can continue…」</td><td>背景音乐这条路<b>走不了 API</b></td></tr>
+  <tr><td>是否模型级</td><td><code>music-3.0</code> / <code>music-1.5</code> / <code>music-2.6</code> / <code>music-cover</code> <b>全部 2153</b>；<code>/v1/lyrics_generation</code> 同样 2153</td><td><b>API 级下架</b>，换模型名没用</td></tr>
+  <tr><td>官方给的出口</td><td>MiniMax Audio 网页，或 HuggingFace 上的开源 <code>MiniMax-Music3</code></td><td>见 §12 的三条替代路径</td></tr>
+  <tr><td class="sub">顺带记下</td><td class="sub">纯器乐本来支持（<code>is_instrumental</code> 参数）—— 但这一条现在没意义</td><td class="sub">哪天入口重开，这个参数是"配乐"的正解</td></tr>
+</table></div>
+
+<div class="call warn">
+  <div class="lbl">这个错必须和 <code>2061</code> 分开看</div>
+  <p><code>2061</code> 是「你的套餐不支持这个模型」（换套餐 / 换 key 有机会解决）；<code>2153</code> 是「<b>这个 API 已经不对新用户开了</b>」（换什么都没用）。两者都是 <code>base_resp</code> 里的业务码、都可能是 HTTP 200/4xx，<b>文案必须区分</b>：前者引导去查套餐，后者引导去网页或本地跑。<b>把它们合成一句"服务不可用"，用户会一直以为自己配错了。</b></p>
+</div>
+
+<h3>图像生成</h3>
+
+<div class="tw"><table>
+  <tr><th>项</th><th><code>image-01</code></th><th><code>MiniMax-H3-Image</code></th></tr>
+  <tr><td>延迟</td><td><b>17.5–17.9 s</b></td><td><b>6.3 s</b>（<code>area:"1K"</code> + <code>disable_prompt_enhanced:true</code>）</td></tr>
+  <tr><td>默认输出</td><td>1024 × 1024</td><td><b>4096 × 4096</b>（不压 <code>area</code> 就是这个；13.2 s）</td></tr>
+  <tr><td>单价</td><td><b>0.025 元/张</b></td><td>1K / 2K <b>0.143</b> · 4K 0.452（限时 5 折 0.226）</td></tr>
+  <tr><td>质量</td><td>干净但平：纯色壶身、光影正确、无畸变</td><td>明显高一档：釉面颗粒感、高光层次、壶身有厚度</td></tr>
+  <tr><td class="sub">副作用</td><td class="sub">—</td><td class="sub"><b>它会自己加戏</b>：提示词没提，它在壶身画了一个蓝釉三角镶嵌。<code>disable_prompt_enhanced:true</code> 压不住</td></tr>
+</table></div>
+
+<p><b>⇒ 因此 <code>quality</code> 两档，默认 <code>best</code>。</b>价差 5.7 倍听着吓人，但折算到真实场景（生成一次、长期缓存）没有感知；而"快 2.8 倍 + 质量高一档"是每一张都看得见的。<code>fast</code> 留给"一次要好几张、先看构图"的场合。</p>
+
+<h3>推断（未实测，别当结论用）</h3>
+
+<ul class="tight">
+  <li><b>原生 <code>SFSpeechRecognizer</code> 的中文技术词准确率 —— 完全没测。</b>要真机写 Swift + 申请权限才能测，P21 不拿它当基线。它在"免费、端上、真流式、语音不出机器"上明确优于云，<b>如果 P21 落地后专名错误影响使用，换它是第一顺位</b>（改一个文件，见 §04 的引擎边界）。</li>
+  <li><b>真人语音 vs <code>say</code> 合成音频的差异 —— 没测。</b>上面那个 9/12 用的是系统 TTS 合成的音频，发音不是真人，所以这个数字<b>偏悲观</b>（真人念 TiDB 会更清楚）；偏多少不知道。</li>
+  <li><b>带口音 / 快语速 / 背景噪音 —— 没测。</b></li>
+  <li><b>H3 的 <code>n</code>（一次多张）—— 没测。</b>所以设计成一次一张（§05），不承诺批量。</li>
+</ul>
+
+<h2><span class="n">03</span>一句话架构<span class="en">ARCHITECTURE</span></h2>
+
+<p>一个客户端、两件事、<b>一条凭据来源</b>。两件事的形态完全不同，但共用的只有两样：<b>怎么拿到 key</b>、<b>错了怎么跟人说</b>。</p>
+
+<div class="flow">
+  <div class="lyr"><span class="name">凭据</span><span class="code"><code>SecretVault.value("capability.minimax")</code> —— <b>独立于对话模型那把</b>，在 设置 → 音频 里配。<b>两件事共用这一把</b>（ASR / 生图）</span><span class="st chip c-ok">真源</span></div>
+  <div class="arrowdown">↓</div>
+  <div class="lyr"><span class="name">底座</span><span class="code"><code>MiniMaxClient</code>：baseURL 从 <code>ProviderPresets</code> 取（已是 <code>https://api.minimaxi.com/v1</code>，<b>不硬编码</b>）· 长生命周期的 <code>URLSession</code>（<code>.shared</code>，<b>不加依赖</b>）· 超时分档 · 错误码翻译成一句话</span><span class="st chip c-acc">一处</span></div>
+  <div class="arrowdown">↓</div>
+  <div class="lyr"><span class="name">听着</span><span class="code"><code>SpeechInput</code> · 录 m4a → <code>/v1/speech_to_text</code> → 文本插进 <code>store.draft</code> 光标处。延迟预算 600 ms</span><span class="st chip c-info">人发起</span></div>
+  <div class="lyr"><span class="name">画着</span><span class="code">工具 <code>generate_image</code> → <code>/v1/image_generation</code> → base64 → <code>ImagePipeline.saveOriginal</code> → <code>imagePaths</code> + 一张卡</span><span class="st chip c-info">模型发起</span></div>
+  <div class="lyr off"><span class="name">不在链路里</span><span class="code">音频生成（§12）· 运行时语音播报 · 词表纠正 · 跨会话图片缓存 · 自动发送 · 语音唤醒</span><span class="st chip c-bad">恒不做</span></div>
+</div>
+
+<h3>两件事里，只有<b>生图</b>是 agent tool</h3>
+
+<p>这是个容易含糊的地方，所以单列：<b>「要不要进模型能调的工具体」和「是不是新能力」是两件事。</b></p>
+
+<div class="tw"><table>
+  <tr><th>能力</th><th>谁触发</th><th>是不是 tool</th><th>为什么</th></tr>
+  <tr><td><b>生图</b></td><td><b>模型</b></td><td><b>是</b><br><code>generate_image</code></td><td>只有模型知道"这句话配不配一张图"。进了工具面 ⇒ 可审批、可计数、可回看。它发生在模型<b>之内</b></td></tr>
+  <tr><td><b>语音转文字（ASR）</b></td><td><b>人</b>（按下麦克风）</td><td><b>不是</b></td><td>它发生在模型<b>之前</b>：说话 → 文本 → 插进输入框 → 人看一眼改掉专名 → <b>回车</b>。到"回车"这一步，模型才第一次见到这段文字，而且<b>它看不出这是说的还是打的</b>（这是有意的：语音只是一种输入法）</td></tr>
+  <tr><td class="sub"><b>音频生成</b>（§12 未来）</td><td class="sub">人（跑一次脚本）</td><td class="sub">不是</td><td class="sub">它发生在模型<b>之外</b>：模型既不能发起，也读不到结果。这一版不实现</td></tr>
+</table></div>
+
+<p><b>为什么 ASR 不能做成工具。</b>做成工具就意味着"模型自己决定要不要听你说话"—— 而录音只能由<b>人在界面上按下</b>才合法：麦克风权限、系统指示灯、以及"它是不是在偷听"这个疑虑，全都挂在那一次点击上。模型没有手，它不能替你按。<b>反过来也不成立</b>：就算模型能调 <code>record_audio</code>，你能接受它在你没看着的时候自己开麦吗？</p>
+
+<p><b>为什么 ASR 不能做成工具。</b>做成工具就意味着"模型自己决定要不要听你说话"—— 而录音只能由<b>人在界面上按下</b>才合法：麦克风权限、系统指示灯、以及"它是不是在偷听"这个疑虑，全都挂在那一次点击上。模型没有手，它不能替你按。<b>反过来也不成立</b>：就算模型能调 <code>record_audio</code>，你能接受它在你没看着的时候自己开麦吗？</p>
+
+<p>顺带把一条<b>不该做</b>的说清楚：也不给模型一个 <code>speak</code> 工具。否则它会在思考中途插一句、会绕过 <code>TurnOrigin.shouldSpeakDone</code> 那两道闸门（来源 / 在场），而"随时能开口的程序"和"会自己响的音箱"是同一种不适。<b>语音的时机归产品，不归模型。</b></p>
+
+<div class="call">
+  <div class="lbl">所以模型能看到的只有一件新东西</div>
+  <p><code>generate_image</code>。<b>ASR 对模型完全不可见</b> —— 它不能发起听，也不知道这段话是说的还是打的。它看到的输入是文字（不管怎么来的），它写的输出也是文字。<b>这个不对称是有意的</b>：声音是人和机器之间的通道，不是模型手里的工具。</p>
+</div>
+
+<h2><span class="n">04</span>语音输入<span class="en">VOICE-IN</span></h2>
+
+<h3>录的形态：点一下开始，再点结束</h3>
+
+<p>三个候选，选第三个：</p>
+
+<div class="tw"><table>
+  <tr><th>形态</th><th>好处</th><th>为什么不选</th></tr>
+  <tr><td>按住说话（push-to-talk）</td><td>绝不会录到沉默，语义清楚</td><td>语音输入常常是<b>一句话说不完</b>的长句（"帮我看一下这个月的渠道日活，重点对比华为和小米的激活量"）。按住 8 秒手会酸，而且一松手就停 ⇒ 人会不自觉地砍短句子，<b>把负担转移给了用户</b></td></tr>
+  <tr><td>自动 VAD（说完自动停）</td><td>最顺手，零操作</td><td>要自己实现静音检测；<b>阈值在噪音环境会提前切</b>，切掉的是最后一句话的尾巴 —— 而这个错误是<b>静默</b>的（你以为说完了，其实少了半句）。而且服务端明确不做音频侧流式，VAD 只能端上做</td></tr>
+  <tr><td><b>点一下开始 / 再点结束</b></td><td>长句不受限；<b>在录这件事本身是可见的</b>（按钮变色 + 电平条），不会忘</td><td>—</td></tr>
+</table></div>
+
+<p><b>录音期间必须有三样可见的东西</b>，否则用户会怀疑它没在录：① 麦克风按钮变<b>红</b>并换成停止图标；② 输入框里出现一条<b>实时电平条</b>（证明真的在收声，而不是权限没给）；③ 一行「正在听… 0:07 / 1:00」的计时。<b>三样都是"在录"的证据，缺一样都会让人再点一次</b> —— 而再点一次是"停止并识别"，不是"重新开始"。</p>
+
+<h3>时长上限 60 秒，超了自动停并识别</h3>
+
+<p>接口允许 500 秒，但产品上限是 <b>60 秒</b>。判据不是接口，是<b>意图</b>：超过一分钟的语音不是"输入一句话"，是"录一段内容" —— 那个需求该走文件转写，不该占着输入框。到 60 秒自动停止并发起识别，<b>不丢已说的内容</b>，同时在结果里说一句"到 60 秒自动停了，后面的没录上"。</p>
+
+<h3>识别结果：插进光标处，绝不自动发送</h3>
+
+<div class="call bad">
+  <div class="lbl">这条不是保守，是实测逼出来的</div>
+  <p>12 句真实场景里 <b>3 句有错</b>，而且错法很危险：<code>TiDB</code> 被听成 <code>tiktok</code> —— 这不是错别字，是<b>换了一个东西</b>。自动发送的话，模型会去查 tiktok 的慢查询日志，然后一本正经地告诉你查不到。<b>用户看到的是"模型胡说"，真相是"输入就错了"</b> —— 而人在事后几乎不会怀疑输入。</p>
+  <p>所以：识别文本<b>插进 <code>store.draft</code> 的光标处</b>（不是覆盖已有内容），光标停在插入文本的<b>末尾</b>，人扫一眼、改掉专名、回车。这多花的两秒，换的是"错的输入不会变成错的答案"。</p>
+</div>
+
+<p><b>不做的三件事，都有具体理由</b>：</p>
+
+<ul class="tight">
+  <li><b>不做自动纠正词表。</b>没有依据知道"该把哪些词换掉"—— 你可能会真的说 tiktok。<b>先让人改，攒够真实错例再谈</b>（§11 缺口）。</li>
+  <li><b>不做识别历史 / 不做错词日志。</b>语音是私密的，落一份"你说过什么"的日志，收益不明而代价确定。</li>
+  <li><b>不做识别中的取消。</b>点第二次就是"停止并识别"，没有第三种语义。要放弃就识别完再清空输入框 —— 那比多一个"取消"状态机便宜。</li>
+</ul>
+
+<h3>引擎边界：现在只做 MiniMax，但不预先抽象</h3>
+
+<p>§02 里原生引擎"完全没测"，所以设计上<b>不排除换</b>。但也不预先抽 <code>protocol SpeechEngine</code> —— 那会在只有一个实现的时候写出一层没人用的抽象。</p>
+
+<p><b>做法：把"录音 → 识别 → 文本"整条封进 <code>SpeechInput</code> 一个文件</b>，对外只暴露 <code>start()</code> / <code>stop() async throws -> String</code> / <code>state</code>。<b>换引擎 = 改这一个文件</b>，调用点一行不动。这是"有第二个实现才抽象"和"完全不准备"之间的那条线：<b>边界画在文件上，不画在 protocol 上</b>。</p>
+
+<h3>失败怎么表现（每一条都要有话说）</h3>
+
+<div class="tw"><table>
+  <tr><th>情形</th><th>表现</th><th>为什么不许静默</th></tr>
+  <tr><td>没给麦克风权限</td><td>点麦克风 → 弹一句「MangoX 需要麦克风才能听你说话」+「去设置」按钮</td><td>静默无反应会被读成"按钮坏了"</td></tr>
+  <tr><td>系统里根本没有输入设备</td><td>按钮<b>置灰</b>，<code>.help</code> 写「没有可用的麦克风」</td><td>点了才报错等于骗一次点击</td></tr>
+  <tr><td>没有 MiniMax key</td><td>按钮<b>置灰</b>，<code>.help</code> 写「先在 设置 → 音频 里填 MiniMax 的 key」</td><td>录完了才失败 = 白说一段话</td></tr>
+  <tr><td>识别失败 / 超时</td><td>输入框下方一行红字：原因 + 「重试」</td><td>音频还留着，重试不该要求重说</td></tr>
+  <tr><td>识别出空文本</td><td>「没听清，再说一次？」</td><td>"成功了但没文字"最容易被当成 bug</td></tr>
+  <tr><td>识别成功</td><td>文本插入 + 输入框获得焦点，<b>不发任何提示音</b></td><td>一次输入敲两下键盘也有声音，语音不该更响</td></tr>
+</table></div>
+
+<h2><span class="n">05</span>图像生成<span class="en">IMAGE-GEN</span></h2>
+
+<h3>必须是显式工具，不能是"检测到就调"</h3>
+
+<p>三条理由，第一条就够：</p>
+
+<ul class="tight">
+  <li><b>它花钱。</b>H3 1K 一张 0.143 元。模型如果自己判断"这个用户想要图"然后连画十张，就是一块四，而且<b>用户完全不知道钱是怎么没的</b>。</li>
+  <li><b>模型判断比正则可靠。</b>"把这个流程画出来"该出图，"画一下重点"不该出图 —— 正则分不出这两句，模型能。</li>
+  <li><b>可见性。</b>工具调用会进 <code>messages</code>、上工具卡、进轨迹页。它是<b>可数、可回看</b>的。隐式调用什么痕迹都没有。</li>
+</ul>
+
+<h3>签名与归位</h3>
+
+<pre><code>generate_image(prompt: String, quality: "best" | "fast" = "best") -> imagePaths</code></pre>
+
+<ul class="tight">
+  <li><b>一次一张。</b>要三张就调三次，每次都在卡上看得见、每次都算得清。<b>不提供 <code>n</code></b>（H3 是否支持一次多张，实测没测过 —— §02 推断栏）。</li>
+  <li><b><code>quality</code> 两档而不是模型名。</b>模型名会变（<code>image-01</code> 已经是"历史模型仍在售"），"最好 / 最快"不会。档位到模型的映射只写在一处。</li>
+  <li><b>新 <code>ToolKind</code> case：<code>imageGen</code>。</b><b>不能复用现有的 <code>.image</code></b> —— 那个是<b>读图</b>（<code>view_image</code> 之类，返回 base64 块、落 <code>imagePaths</code>）。这跟 P18 里 <code>computerRead</code> / <code>computerAct</code> 必须分成两个 case 是同一条判据：<b>标签是回看时唯一的"它干了什么"的痕迹</b>，读图和生图合成一个，事后就分不清"它看了图"还是"它花了钱"。</li>
+</ul>
+
+<h3>工具怎么挂上去：一支哑扩展 + 一个 Swift 侧服务</h3>
+
+<p><b>MangoX 的工具不是 App 自己实现的。</b>它们来自 pi 的<b>自建扩展</b> —— <code>mangox-web-search.ts</code> / <code>mangox-computer.ts</code>，源码写在 Swift 里（<code>#"""</code> 原始字符串），落盘到 <code>~/.mangox/extensions/</code>，spawn 时用 <code>--extension</code> 挂上。生图走同一条路：<b>新扩展 <code>mangox-image.ts</code></b>。</p>
+
+<div class="tw"><table>
+  <tr><th>环节</th><th>谁干</th><th>为什么不能反过来</th></tr>
+  <tr><td>接住 <code>generate_image</code> 调用</td><td>TS 扩展（<b>哑的</b>）</td><td>工具面只能在 pi 里注册，Swift 侧没有注册入口</td></tr>
+  <tr><td>发 HTTPS、解码、落盘、缩略</td><td><b>Swift</b>（<code>MiniMaxImage</code> + <code>ImagePipeline</code>）</td><td>三条硬理由，见下</td></tr>
+  <tr><td>判断能不能画、画多大、落哪儿</td><td><b>Swift</b></td><td>同 computer 那条纪律：<b>扩展是哑的</b>，判断留在一侧才有断言可写</td></tr>
+</table></div>
+
+<p><b>为什么 HTTP 必须留在 Swift 侧</b>：</p>
+
+<ul class="tight">
+  <li><b>key 不用出 App。</b>TS 侧零凭据 —— 否则要把它塞进 spawn 的 env，多一份可能被 <code>ps</code> 看见的拷贝。</li>
+  <li><b>base64 不进模型上下文。</b>1K 图 base64 约 <b>1.5 MB</b>。让工具把图原样交回模型，等于每次生图烧掉一大截窗口，而且模型对那段字符什么也做不了。⇒ <b>扩展只回一句"图存这儿了"，图本身走 Swift → 磁盘。</b></li>
+  <li><b>落盘必须走 <code>ImagePipeline</code></b>：只有走它才能共用缩略缓存与会话回收（§05 上面那张表）。TS 自己写文件 = 图片系统里多出一个不受管的根。</li>
+</ul>
+
+<p><b>通道与作用域</b>：一条 unix socket，一问一答（同 computer）。<b>sessionID 不交给 TS</b> —— Swift 侧的服务在 spawn 时创建，闭包里已绑好本次会话，TS 只递 <code>prompt</code> / <code>quality</code>。<b>让扩展传 sessionID 是给自己埋雷</b>：传错一步，图就落进别的会话目录，而这错不会报，只会表现为"图不见了"。</p>
+
+<div class="call">
+  <div class="lbl">「零第三方运行时」和「必须写一支 TS 扩展」怎么并存</div>
+  <p>不矛盾，边界要划准：<b>红线管的是"引第三方包 / 起新进程"，不是"用 pi 现成的扩展机制"。</b>扩展是 <b>pi 那个既有进程里的一个单文件</b>（<code>mangox-web-search.ts</code> 约 9 KB、零 npm 依赖），不是新运行时。真正被禁的是：<code>npm install</code> 一条依赖树、另起一个 node 进程、往 <code>Resources/</code> 塞一个 bundler 产物（<code>feishu-bridge.cjs</code> 那种）。</p>
+  <p>⇒ <b>判据 15 的执行口径</b>：<code>Resources/</code> 不新增脚本、<code>project.pbxproj</code> 不新增依赖、不新增 <code>Process()</code>；<b>扩展源码写在 Swift 里、落盘到 <code>~/.mangox/extensions/</code> 是允许的</b>，且必须零 npm import（自己写 HTTP 或走 socket）。</p>
+</div>
+
+<h3>落盘：进会话附件目录，不进工作区</h3>
+
+<div class="tw"><table>
+  <tr><th>选项</th><th>为什么不选 / 为什么选</th></tr>
+  <tr><td>写进工作区（<code>docs/</code> 之类）</td><td><b>不选。</b>工作区会被 git 管、会被清理、会被别的工具当源码扫。<b>对话产物属于对话</b>，不属于项目</td></tr>
+  <tr><td>只存内存</td><td><b>不选。</b>会话重开就没了；而且 img view 卡是按路径缓存的（同 html 卡），没路径就没有卡</td></tr>
+  <tr><td><b><code>ImagePipeline.attachmentsDirectory(sessionID:)</code></b></td><td><b>选。</b>跟粘贴的图、拖进来的图<b>同一个根</b>，同一套缩略缓存、同一套回收（<code>removeSessionAttachments</code>）。<b>不新开一个目录</b> —— 新目录就要新写一套清理，而"清早了比不回收更坏"（记忆里那条判据）</td></tr>
+</table></div>
+
+<p><b>缓存键 = <code>sha256(prompt | quality | model)</code>，作用域限本会话。</b>同一轮里模型重试同一个提示词不重复花钱；跨会话不命中（§01 已说不做跨会话缓存）。</p>
+
+<h3>审批：跟随全局档，不发明新机制</h3>
+
+<p>生图<b>不新增审批门</b>。它跟随现有 <code>ApprovalMode</code>：<code>auto</code> 档不问、<code>confirm</code> 档问。<b>理由</b>：审批门回答的是"这个动作要不要人点头"，生图<b>可逆</b>（不喜欢就再来一张，或者不理它），危害等级远低于 <code>bash</code>。<b>但它花钱</b> —— 所以卡上必须显示用了哪一档，让人能自己算账。<b>"花钱"和"危险"是两件事，不该用同一道门。</b></p>
+
+<h2><span class="n">06</span>img view 卡<span class="en">IMG-VIEW</span></h2>
+
+<p>这一节是 P21 最容易写错的地方 —— 因为它长得像 <code>HtmlPreviewCard</code>，而<b>照抄它会做出一个错误的东西</b>。</p>
+
+<h3>同：四件事照抄</h3>
+
+<div class="tw"><table>
+  <tr><th>照抄的</th><th>理由（来自 html 卡）= 同样成立</th></tr>
+  <tr><td>挂在该轮<b>末条 assistant 正文</b>下面，与轮末账单同一个宿主</td><td>产物归属于"这一轮"，不归属于某条消息</td></tr>
+  <tr><td>只认 <code>phase == .done</code></td><td>工具卡在模型<b>决定</b>调用的那一刻就进了 <code>messages</code>，那时文件还不存在。不过滤 ⇒ 显示"图不在了"且<b>永不自己恢复</b>（缓存键只看路径，路径没变）</td></tr>
+  <tr><td><b>一轮结束才上屏</b>（<code>store.isStreaming</code>）</td><td>一轮里模型常常生成一版、看一眼、再改提示词重生成。中途上屏 = 把草稿推到眼前，而且每次都会闪一下</td></tr>
+  <tr><td>一轮<b>只挂一张卡</b>，取最后生成的那张</td><td>同 html 那条：多份产物时<b>没有依据</b>知道用户要看哪个，取最后那个是唯一说得通的选择</td></tr>
+</table></div>
+
+<h3>不同：历史轮次<b>必须真渲染</b></h3>
+
+<div class="call bad">
+  <div class="lbl">这是 P21 唯一一条"不许照抄"的地方，写在这里免得被优化掉</div>
+  <p><b>html 卡为什么必须退化：</b>对话区是 <code>LazyVStack</code>，屏外行会被销毁重建。每张卡挂一个 <code>WKWebView</code> 的话，滚动时页面反复重新加载、内部滚动位置丢失 —— 那是"看起来能用、一滚就垮"。所以历史轮次退化成一行「文件名 + 预览」。</p>
+  <p><b>图片没有这个问题：</b><code>NSImage</code> 走 <code>ImagePipeline.cachedThumbnail</code>（<code>NSCache</code> 兜着，200pt × 2x = 400px 的缩略图），渲染成本几乎为零。<b>而"把图退化成文件名"等于这件事没做</b> —— 人往下翻就是想再看一眼那张图，你给他一行 <code>a1b2c3.png</code>，他得点开才知道是什么。</p>
+  <p>⇒ <b>img view 卡在所有轮次都渲染</b>，区别只在尺寸：最近一轮 <b>400pt</b> 高（与 <code>Tune.htmlPreviewCardHeight</code> 同量级），历史轮次 <b>200pt</b> 高。</p>
+</div>
+
+<div class="tw"><table>
+  <tr><th>维度</th><th><code>HtmlPreviewCard</code></th><th><code>ImageCard</code>（P21）</th><th>为什么分岔</th></tr>
+  <tr><td>历史轮次</td><td>退化成一行</td><td><b>真渲染（200pt）</b></td><td><code>WKWebView</code> 贵 / <code>NSImage</code> 便宜</td></tr>
+  <tr><td>渲染实例</td><td>整场对话最多 1 个活着的</td><td>无限制（都是轻量视图）</td><td>同上</td></tr>
+  <tr><td>加载失败</td><td>「文件不在了（可能这一轮又把它删了）」</td><td>同样照实说 + 显示一个占位方块</td><td>静默留白会被读成渲染 bug</td></tr>
+  <tr><td>刷新</td><td>有「刷新」按钮（重 load）</td><td><b>没有</b></td><td>图片是静态文件，没有"刷新"这个语义；文件变了路径通常也变了</td></tr>
+  <tr><td>放大</td><td>自己一套 <code>HtmlPreviewSheet</code></td><td><b>复用 <code>ImageFullSheet</code></b></td><td>看大图这件事<b>已经有实现</b>（<code>ImagePresentation</code> 是单一来源，<code>ToolOutputImages</code> 和正文图片块都在用）。<b>不许在本文件再写一套</b></td></tr>
+</table></div>
+
+<h3>与 <code>ToolOutputImages</code> 的分工（别做成两套）</h3>
+
+<p>现在已经有图片渲染了：<code>ToolOutputImages</code>（工具卡<b>内部</b> 84pt 缩略图，给读图 / 截图用）和 <code>MarkdownImageView</code>（正文图片块）。<b>P21 不新写渲染器</b>，只新写一张<b>卡的布局</b>：</p>
+
+<ul class="tight">
+  <li><b>取图 / 缓存 / 大图 / 说明文字</b> 全部复用 <code>ImagePresentation</code>（<code>resolvedPath</code> / <code>caption</code> / <code>fullMaxWidth</code> / <code>ImageFullSheet</code>）。</li>
+  <li><b>只有"布局"是新的</b>：图 + 卡头 + 悬停操作。</li>
+  <li>判据：<b>"看大图"这个动作全仓只有一份实现。</b>写成第二份的话，将来改缩放上限要改两处，而漏掉的那处不会报错。</li>
+</ul>
+
+<h3>卡头与悬停操作</h3>
+
+<div class="tw"><table>
+  <tr><th>元素</th><th>内容</th><th>说明</th></tr>
+  <tr><td>图标</td><td><code>photo</code></td><td>与 <code>globe</code>（html）区分，一眼看出这是图不是页</td></tr>
+  <tr><td>标题</td><td><b>提示词原文</b>（单行、尾部省略）</td><td>不写文件名 —— 文件名是哈希，对人没有意义；<b>提示词才是"这是什么"</b></td></tr>
+  <tr><td>档位</td><td>小字「H3 · 1K」或「image-01」</td><td>让人能自己算账（§05 审批那条的配套）</td></tr>
+  <tr><td>悬停 · 保存</td><td>存到工作区（弹目录选择，默认项目根）</td><td>生成的图常常要拿去用。这是<b>唯一会把图挪出会话目录</b>的动作，所以必须是人点的</td></tr>
+  <tr><td>悬停 · 复制提示词</td><td>复制到剪贴板</td><td>想改一个词再生成一张，不用重打</td></tr>
+  <tr><td>悬停 · 重新生成</td><td>用同一提示词再调一次</td><td><b>不覆盖旧图</b> —— 旧的那张留在原地，新的一张成为"这一轮最新的"，于是卡上换新、旧的还能在轨迹里找到</td></tr>
+</table></div>
+
+<p><b>三个按钮只在悬停时出现</b>，常驻会跟"这一轮改了什么"抢注意力，而它们 95% 的时间不会被点 —— 同 <code>HtmlPreviewCard</code> 那条取舍。</p>
+
+<h3>与 html 卡的顺序：图在上，html 在下（固定）</h3>
+
+<p>一轮里既生成了图又生成了 html 时，<b>顺序写死</b>：图在上。理由是<b>视觉先于阅读</b>，而且<b>固定顺序让人记得住位置</b>。按产生时间排会让位置每次都变，"我上次看到的那张图在这儿"就不成立了。</p>
+
+<h2><span class="n">07</span>错误怎么说<span class="en">ERRORS</span></h2>
+
+<p>服务端的错误码是给开发者的，不是给人看的。<b>每一个码都要翻成"人该做什么"</b>，否则用户看到的是 <code>2061</code>。</p>
+
+<div class="tw"><table>
+  <tr><th>码</th><th>服务端原话（实测）</th><th>给人看的话</th><th>动作</th></tr>
+  <tr><td><code>2013</code></td><td>invalid params（如 <code>sample_rate=48000</code>）</td><td>「请求参数不对」+ 具体哪个字段</td><td><b>是我们的 bug</b>，不该由用户看到。带诊断信息</td></tr>
+  <tr><td><code>2049</code></td><td>invalid api key</td><td>「MiniMax 的 key 无效」</td><td>「去设置」按钮 → <b>音频页那把</b>（<b>不是模型页</b> —— 指错地方等于让人白填一遍）</td></tr>
+  <tr><td><code>2061</code></td><td>your current token plan not support model</td><td>「这个套餐不支持该能力（比如声音克隆）」</td><td>说清是<b>套餐</b>问题，不是 key 问题 —— 让人别去重填 key</td></tr>
+  <tr><td><code>2153</code></td><td>This Music API is no longer available to new users（<code>HTTP 410</code>）</td><td>「MiniMax 已对<b>新用户</b>关闭音乐生成」</td><td><b>不引导去改配置</b>，给两条真出路（网页生成 / 本地跑开源模型）。跟 <code>2061</code> 必须分开 —— 后者换套餐有机会解决，这个换什么都没用</td></tr>
+  <tr><td><code>2038</code></td><td>未实名认证</td><td>「需要先完成实名认证」</td><td>给个链接，别让人猜</td></tr>
+  <tr><td><code>1002</code></td><td>限流</td><td>「太频繁了，稍后再试」</td><td>指数退避重试一次，再失败才报</td></tr>
+  <tr><td><code>400</code> / <code>413</code></td><td>音频超长 / 超大</td><td>「这段音频太长或太大」</td><td>ASR 侧被 60 秒上限挡在前面，正常走不到</td></tr>
+  <tr><td>网络超时</td><td>—</td><td>「连不上 MiniMax」+ 是否离线</td><td>ASR 保留音频可重试；生图不自动重试（<b>重试可能重复扣钱</b>）</td></tr>
+  <tr><td>base64 解码失败</td><td>—</td><td>「图生成出来了但拿不回来」</td><td>写进卡里，<b>不能只留一个灰块</b></td></tr>
+</table></div>
+
+<div class="call warn">
+  <div class="lbl">一条从实测里学到的：错误可能"看起来像成功"</div>
+  <p>MiniMax 的多数错误是 <b>HTTP 200 + <code>base_resp.status_code != 0</code></b>。实测里 <code>2061</code>、<code>2049</code>、<code>2013</code> 全是 200。<b>只判 HTTP 状态码会把失败当成成功</b>，然后拿到一个空的 <code>audio</code> 字段。⇒ 判据必须是 <code>status_code == 0</code> <b>且</b> 业务字段非空，两件都要。</p>
+</div>
+
+<h2><span class="n">08</span>设置与开关<span class="en">SETTINGS</span></h2>
+
+<p><b>不新增设置分类。</b>现有一共 6 个（通用 / 音频 / 模型 / 集成 / 数据 / 关于），够用。<b>这一版把语音与图像的全部配置都装进「音频」页</b>，一个输入框、两个开关、一个档位，都在同一屏里 —— 它们共用一把 key，分散在两个分类里只会让人填两遍。</p>
+
+<div class="tw"><table>
+  <tr><th>分组</th><th>项</th><th>默认</th><th>说明</th></tr>
+  <tr><td rowspan="2"><b>MiniMax 能力</b><br><span class="sub">服务来源</span></td><td><b>来源说明</b><br><span class="sub">不是设置项</span></td><td>常驻</td><td>分组标题下一行固定文字：<b>「语音识别与图像生成由 MiniMax 提供，需要你自己的 API key」</b>，后面跟一个可点的获取地址（打开 <code>platform.minimaxi.com</code>）。<b>开关全关也不摘</b> —— 它解释的是这一页是什么，不是这一页开了什么</td></tr>
+  <tr><td><b>MiniMax 密钥</b><br><span class="sub">底座</span></td><td>—</td><td><b>两件事唯一的 key</b>，独立 Keychain 条目 <code>capability.minimax</code>。输入框<b>下方一行</b>：<code>只存在本机钥匙串，不进配置文件、不进备份</code>。⚠️ <b>不复用「模型」页那把</b>，见下</td></tr>
+  <tr><td rowspan="2"><b>语音输入</b><br><span class="sub">asr-1.0</span></td><td>语音输入</td><td>开</td><td>关掉后麦克风按钮<b>不出现</b>（<b>不是置灰</b> —— 不用的功能不该占位置）。⚠️ <b>没填 key 时相反：按钮在，置灰</b>（§04）—— 主动关掉和还没配是两件事，前者不用占位，后者得让人看见"这儿本来有个按钮"。开着的时候常驻一行：<b>「点麦克风时，这段录音会发到 MiniMax 识别，识别完即删」</b></td></tr>
+  <tr><td>识别语言</td><td>自动检测</td><td>可选 <code>zh</code> / <code>en</code> / 自动。<b>pin 语种在短句上更稳</b>（文档明说），但自动检测能处理中英混说</td></tr>
+  <tr><td rowspan="2"><b>图像生成</b><br><span class="sub">MiniMax-H3-Image / image-01</span></td><td>图像生成</td><td>开</td><td>关掉后 <code>generate_image</code> <b>不出现在工具列表里</b>，不是"调用时回一句已关闭"（判据 §09 #13）。开着的时候常驻一行：<b>「模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元」</b></td></tr>
+  <tr><td>生图档位</td><td>最好（H3 1K）</td><td>可切「最快（image-01）」。<b>旁边标单价</b>，让人知道切了省多少</td></tr>
+</table></div>
+
+<p><b>「模型」页这一版不动，它只管对话模型。</b>生图档位原来我写在模型页（"模型相关的东西放模型页"），现在挪过来了 —— 判据换成<b>"谁共用这一把 key"</b>：同一个凭据的消费者挤在一屏里，改 key 和调档位是同一个念头。<b>分类名还是「音频」</b>，见本节末尾那一笔。</p>
+
+<p><b>这一节没有效果图</b>：设置页的图按现有判据必须由<b>真源码</b>渲染，而这一屏的代码还没写。手画一张"应该是这样"的图，等于把还没验证的设计当成既成事实塞进文档。</p>
+
+<h3>「服务由 MiniMax 提供」落在哪四处</h3>
+
+<p>这四个位置不是重复四遍，是<b>四类不同的问题各回答一次</b>：</p>
+
+<div class="tw"><table>
+  <tr><th>#</th><th>位置</th><th>回答的问题</th><th>文案</th></tr>
+  <tr><td>1</td><td>分组标题下（常驻）</td><td><b>这一页是什么</b></td><td>语音识别与图像生成由 MiniMax 提供，需要你自己的 API key</td></tr>
+  <tr><td>2</td><td>key 输入框下（常驻）</td><td><b>这串东西存哪、会不会被传走</b></td><td>只存在本机钥匙串，不进配置文件、不进备份</td></tr>
+  <tr><td>3</td><td>每个开关开启后（常驻）</td><td><b>什么数据会离开这台机器</b></td><td>录音 → 去识别，识别完即删；提示词 → 去出图</td></tr>
+  <tr><td>4</td><td>出图卡的小字</td><td><b>这张是谁画的</b></td><td><code>H3 · 1K</code> 或 <code>image-01</code>（§06 已有这一行，现在它多了第二层意思）</td></tr>
+</table></div>
+
+<div class="call">
+  <div class="lbl">为什么是常驻一行，而不是"首次弹窗同意"</div>
+  <p>弹窗有两个毛病：<b>会被点掉</b>（点掉之后再也找不回来），<b>会在不该出现的时候出现</b>（用户第一次开生图，被问的是录音的事）。常驻行反过来：随时能复查、跟着开关走 —— <b>开关关了，那行就消失</b>，因为它描述的外发已经不存在了。这是我把"告知"挂在开关上而不是挂在版本上的原因。</p>
+  <p>顺带一句：<b>麦克风权限仍然要系统那一层</b>（<code>NSMicrophoneUsageDescription</code>），那是 macOS 的事，不能拿这行字替代。</p>
+</div>
+
+<h3>为什么这把 key 必须和模型页那把分开</h3>
+
+<p>它们<b>看起来是同一家厂商</b>，所以"合并成一个输入框"很省事 —— 但那是把四件不同的事捆在一起：</p>
+
+<div class="tw"><table>
+  <tr><th>维度</th><th>对话模型那把</th><th>能力底座这把</th></tr>
+  <tr><td><b>失效面</b></td><td>对话全挂</td><td>只是听不见 / 画不出。<b>对话还能用</b></td></tr>
+  <tr><td><b>计费口径</b></td><td>按 token（输入/输出/缓存读）</td><td>按<b>音频时长</b>（$0.38/小时）+ <b>张数</b>（0.143 元/张）</td></tr>
+  <tr><td><b>可能根本不是同一个套餐</b></td><td>你现在这把是 <code>sk-cp-</code> 包月（订阅制）</td><td>ASR / 生图实测走的是<b>按量付费</b> —— 订阅包不覆盖 ASR</td></tr>
+  <tr><td><b>轮换周期</b></td><td>跟模型额度绑定</td><td>跟用量绑定，可能需要单独充值挂账</td></tr>
+</table></div>
+
+<p><b>混成一份的具体后果</b>：某天语音不响了，用户第一反应是"key 的问题"，于是去模型页把那行 key 重填一遍 —— 而真相可能是「按量付费的余额空了」，重填 key 一点用都没有。<b>两个失败原因被压进同一个输入框，诊断成本就落到用户身上了。</b></p>
+
+<h3>「统一」体现在哪</h3>
+
+<p>分开配置不等于分裂。<b>两件事读的是同一个 Keychain 条目</b>，改一次两处同时生效：</p>
+
+<div class="flow">
+  <div class="lyr"><span class="name">运行时 · 听</span><span class="code"><code>SpeechInput</code> 取 <code>capability.minimax</code></span><span class="st chip c-ok">同一把</span></div>
+  <div class="lyr"><span class="name">运行时 · 画</span><span class="code"><code>generate_image</code> 取 <code>capability.minimax</code></span><span class="st chip c-ok">同一把</span></div>
+</div>
+
+<p>将来音频生成落地时（§12），构建期脚本也从同一个条目取 —— 但它<b>必须允许 <code>--key</code> / <code>MINIMAX_API_KEY</code> 覆盖</b>（CI 或别的机器上没那个条目，读钥匙串还会弹授权框）。这条留给 §12，现在不写。</p>
+
+<div class="call warn">
+  <div class="lbl">分类还叫「音频」，可这一页现在管两件事 —— 记一笔</div>
+  <p><b>已按你说的定：语音与图像的配置都在这一页</b>，模型页只留对话模型。别扭是真的 —— 找"生图怎么配 key"的人，未必会点进「音频」。但这条别扭有便宜的补法：<b>页内三个分组标题直接写「MiniMax 能力 / 语音输入 / 图像生成」</b>，一进页就看见"图像"两个字，而左列分类名和图标都不动。</p>
+  <p><b>不改分类名的理由</b>：分类名是肌肉记忆，改一次全站文案跟着改（<code>SettingsCategory.rawValue</code> 同时是词表 key）。为一件"可能有人找不到"的猜想付这个代价，不划算。<b>后悔点写这儿</b>：真出现<b>第三个</b>非音频消费者（视频、语音合成……），那时候把分类改名为「能力」，一次搬完 —— 别现在为第二个消费者改一次，将来再改一次。</p>
+</div>
+
+<h2><span class="n">09</span>判据清单<span class="en">INVARIANTS</span></h2>
+
+<p>这些是"改实现时不许破"的东西，按重要性排。</p>
+
+<div class="todos">
+  <div class="todo"><span class="tn">01</span><div class="tbody"><div class="tt">模型<b>看不见音频能力</b>：没有 <code>record_audio</code>、没有 <code>speak</code>、没有 <code>generate_audio</code></div><div class="td">本版最容易在某天被"顺手加上"而破坏的一条。加了就等于允许它在你不看着的时候开麦或开口 —— 见 §03</div></div></div>
+  <div class="todo"><span class="tn">02</span><div class="tbody"><div class="tt">识别结果<b>只填草稿，永不自动发送</b></div><div class="td">实测 9/12。这条一旦破了，"模型胡说"的锅会记在模型头上</div></div></div>
+  <div class="todo"><span class="tn">03</span><div class="tbody"><div class="tt">img view <b>历史轮次真渲染</b></div><div class="td">不许为了"对齐 html 卡"把它退化成一行。判据是<b>渲染成本</b>，不是<b>长得像</b></div></div></div>
+  <div class="todo"><span class="tn">04</span><div class="tbody"><div class="tt">"看大图"<b>全仓一份实现</b></div><div class="td"><code>ImagePresentation</code> 是单一来源。<code>ImageFullSheet</code> 不许有第二个</div></div></div>
+  <div class="todo"><span class="tn">05</span><div class="tbody"><div class="tt">MiniMax 的成功判据 = <code>status_code == 0</code> <b>且</b> 业务字段非空</div><div class="td">HTTP 200 不代表成功（实测三个错误码都是 200）</div></div></div>
+  <div class="todo"><span class="tn">06</span><div class="tbody"><div class="tt">生图是<b>显式工具</b>，<b>一次一张</b>，不提供 <code>n</code></div><div class="td">花钱的事要可数</div></div></div>
+  <div class="todo"><span class="tn">07</span><div class="tbody"><div class="tt">生图落<b>会话附件目录</b>，不落工作区</div><div class="td">跟粘贴图同一个根 ⇒ 同一套缩略缓存与回收（"清早了比不回收更坏"）</div></div></div>
+  <div class="todo"><span class="tn">08</span><div class="tbody"><div class="tt">能力底座这把 key <b>只从 <code>capability.minimax</code> 取</b>，<b>不读 <code>model.minimax</code></b></div><div class="td">两条错路都踩过：① 读 <code>auth.json</code> —— 那是物化产物，会被重建（实测时我自己就先读了它）；② 复用模型页那把 —— 失效面不同，混用之后"语音不响了但对话正常"查不清。见 §08</div></div></div>
+  <div class="todo"><span class="tn">09</span><div class="tbody"><div class="tt">录音<b>不长期留</b>：识别成功即删，失败才留到重试成功或用户放弃</div><div class="td">语音是私密的，落一份"你说过什么"的音频，收益不明而代价确定。但失败时不许删 —— 删了就得重说一遍</div></div></div>
+  <div class="todo"><span class="tn">10</span><div class="tbody"><div class="tt">ASR 走<b>长生命周期的 <code>URLSession</code></b>（默认 <code>.shared</code>），<b>不许每次录音新建 <code>.ephemeral</code></b></div><div class="td"><b>不是"连接常驻"</b> —— HTTP 的 keep-alive 会被回收，能常驻的是<b>连接池</b>，而这活儿 <code>URLSession</code> 自己干，<b>不用加任何依赖</b>。796→403 ms 那个差值是 <b>Python</b> 量的、Swift 侧没测（§11），别搬过来当承诺。将来真拆独立 session，理由也是<b>隔离</b>（<code>httpMaximumConnectionsPerHost</code> 默认 6，流式对话会长期占一条），不是复用</div></div></div>
+  <div class="todo"><span class="tn">11</span><div class="tbody"><div class="tt"><code>language</code> 放 <b>HTTP header</b>（BCP-47），不是 multipart 字段</div><div class="td">实测撞出来的：塞进表单就静默无效（不报错，只是不生效）</div></div></div>
+  <div class="todo"><span class="tn">12</span><div class="tbody"><div class="tt">产物卡的<b>上屏时机</b>只看 <code>store.isStreaming</code></div><div class="td">不是"文件写完了没"—— 写完之后模型往往还要接着写正文</div></div></div>
+  <div class="todo"><span class="tn">13</span><div class="tbody"><div class="tt">「图像生成」关掉 ⇒ <code>generate_image</code> <b>不出现在工具列表</b>，不是调用时报"已关闭"</div><div class="td">模型看得见工具就会规划它：先想好一整段"我先画一张再解释"，走到一半被拒 ⇒ 白跑一轮 + 用户看到一张失败卡。撤入口，别设路障</div></div></div>
+  <div class="todo"><span class="tn">14</span><div class="tbody"><div class="tt">这把 key <b>只有一个入口</b>：音频页那一个输入框，且所有"去设置"都指向它</div><div class="td">不许在错误卡、引导页、模型页各长一个输入框（§07 那个 <code>2049</code> 按钮已经写成"音频页那把，不是模型页"）。两个入口 = 用户不知道哪份生效</div></div></div>
+  <div class="todo"><span class="tn">15</span><div class="tbody"><div class="tt"><b>零第三方运行时</b>：不加 SPM 依赖、不引 WebSocket 库、<code>Resources/</code> 不新增 <code>.js</code> / <code>.cjs</code> / 可执行脚本</div><div class="td">先例就在仓库里：<code>Resources/feishu-bridge.cjs</code>。这条要<b>可审</b>（一条 grep 就能查），不能靠"我记得没加" —— 记性不是门禁</div></div></div>
+</div>
+
+<h2><span class="n">10</span>执行计划<span class="en">PLAN</span></h2>
+
+<p><b>四个功能，四批，一批一次 commit。每批改完就停下等你拍板，不自动 commit。</b>音频生成不在里面（§12）。<b>批的判据 = 一个功能能不能独立验收</b>；批内文件按依赖顺序写，绿一次跑一次门禁，不再往下切。</p>
+
+<div class="tw"><table>
+  <tr><th>批</th><th>改什么</th><th>怎么算绿</th></tr>
+  <tr><td><b>1</b><br><span class="sub">底座</span></td><td><code>SecretVault.swift</code> 加 <code>capabilityKey(_:)</code><br>新 <code>MiniMaxClient.swift</code>（凭据 / baseURL 取自 <code>ProviderPresets</code> / 超时分档）<br>新 <code>MMError.swift</code>（枚举 + 8 个码的翻译）<br>新 <code>Views/Settings/MiniMaxCapabilitySection.swift</code> + <code>SettingsView.swift</code> 的 <code>case .audio</code> 接上（来源说明 · key · 语音输入/识别语言 · 图像生成/档位）<br>顺手把 <code>settingRow</code> 抽成 <code>Views/Settings/SettingsRow.swift</code> —— 新 section 是独立文件，<code>private</code> 拿不到；不抽就只能复制一套行度量</td><td><code>capabilityKey("minimax") == "capability.minimax"</code> <b>且</b> <code>legacyLocation("capability.minimax") == nil</code> + <b>反例自证</b>（换成 <code>model.</code> 前缀 ⇒ 必须红）<br>8 个码逐个喂；<code>2013</code>「我们的 bug」/ <code>2061</code>「套餐」/ <code>2153</code>「下架」<b>三者不许合并</b><br>开关默认值断言<br><b>双门禁</b>（Persistence + 入口）</td></tr>
+  <tr><td><b>2</b><br><span class="sub">语音转文字</span></td><td>新 <code>Sound/SpeechInput.swift</code> —— <b>整条链路封这一个文件</b>（§04）：<code>AVAudioRecorder</code> · 60 秒上限 · 权限三态 · 识别 · 回收 · <code>speechRootOverride</code><br><code>MiniMaxClient</code> 加 <code>transcribe()</code> + multipart 构造器（私有纯函数）· <code>language</code> 走 header<br>新 <code>Views/Chat/SpeechButton.swift</code> + <code>ChatComposer</code> 接线（三件套 · <code>insertAtCursor</code>）</td><td>时限状态机（注入时钟，到 60s 自动停）· 权限三态映射<br>multipart 字节断言（boundary / CRLF / 字段序）<br><b>成功判据双条件</b>：喂「HTTP 200 + <code>status_code != 0</code>」⇒ 必须判失败<br>重定向后<b>不写真实目录</b>；成功删 / 失败才留<br><code>insertAtCursor</code>（空草案 / 有草案 / 光标中间 / 有选区）<br><b>双门禁</b> + <b>★真机测麦克风权限</b></td></tr>
+  <tr><td><b>3</b><br><span class="sub">生图工具</span></td><td><code>PiRpcTransport</code>：<code>imageExtensionFileName</code> / <code>imageExtensionSource</code>（内嵌 <code>mangox-image.ts</code>）/ <code>ensureImageExtensionFile</code> / <code>extensionArguments</code> 新参数<br>新 <code>Agent/ImageGenServer.swift</code>（unix socket 一问一答，闭包绑 <code>sessionID</code>）<br>新 <code>Agent/MiniMaxImage.swift</code>（<code>POST /v1/image_generation</code> → base64 → <code>ImagePipeline.saveOriginal</code>）<br><code>ToolCall.swift</code> 加 <code>case imageGen</code> + 卡头 · <code>kindFor</code> 按名归位 · 缓存键 <code>sha256(prompt|quality|model)</code> · <code>ChatStore</code> 挂载闸门</td><td>扩展源码含 <code>generate_image</code> 且与文件名常量同源（同 <code>webSearchToolNames</code> 那条守）<br>socket 协议：坏 JSON 回错误而不是崩<br>三类假响应（解码失败 / 空图 / 200 假成功）都不当成功<br><code>kindFor("generate_image") == .imageGen</code>（<b>不是</b> <code>.image</code>）· 缓存键同参同键、差一字段不同键<br><b>双门禁</b>（工具归位）</td></tr>
+  <tr><td><b>4</b><br><span class="sub">img view 卡</span></td><td>新 <code>Views/Chat/ImageCard.swift</code>：<code>ImageCardTarget.pick(in:root:)</code> · 布局（图 + 提示词卡头 + 档位小字 + 悬停三键，取图与大图全走 <code>ImagePresentation</code>）· 挂进轮末 · 与 html 卡顺序（图在上）· 最近 400pt / 历史 200pt</td><td><code>pick</code>：<code>phase != .done</code> 不许选 · 一轮多张取最后一张<br><b>历史轮次 <code>isLive</code> 必须为真</b>（"不许照抄"的守门）<br><b>双门禁</b> + <b>★人工看</b>：三键不常驻、失败显示占位、滚回历史图还在且尺寸对</td></tr>
+</table></div>
+
+<h3>两处必须真机，冒烟管不了</h3>
+
+<p><b>第 2 批的麦克风权限</b>（首次弹窗 / 拒绝后 / 设置里勾了但进程没重启 —— 三条代码路径不同）和<b>第 4 批的视觉</b>。其余全部能靠 <code>run.sh</code> 断言。<b>这两处不要因为"冒烟绿了"就跳过</b>，那是最容易把"没验过"记成"验过"的地方。</p>
+
+<h3>门禁怎么跑</h3>
+
+<p><b>四批都跑双门禁</b>（<code>run.sh</code> + <code>xcodebuild</code>）—— 因为它们各自都动了 Persistence / State / 工具归位 / 落盘 / 入口中的至少一项，没有纯视图批。<code>xcodebuild</code> 的真结论只看 <code>** BUILD SUCCEEDED **</code> 且 warning 为空。</p>
+
+<p>⚠️ <code>run.sh</code> 要在<b>前台 + 免沙箱</b>下跑（后台 + 沙箱会拦 <code>*.db-journal</code>，连锁 FAIL）；<b>后台结果不可信</b>，见 FAIL 先搜 <code>[sandbox]</code>。</p>
+
+<p><b>新增 Swift 文件不用改 <code>project.pbxproj</code></b>（放对目录即入 target）—— 所以 <code>SpeechInput.swift</code> / <code>MiniMaxImage.swift</code> / <code>ImageCard.swift</code> 都只是"放进去"。<b>唯一要动工程配置的是 3a</b>：<code>mangox-image.ts</code> 是<b>内嵌字符串</b>，不是资源文件，所以 <code>Resources/</code> 不用加东西（判据 15）。</p>
+
+<h2><span class="n">11</span>已知缺口<span class="en">GAPS</span></h2>
+
+<p>写在这里，别当成忘了。</p>
+
+<ul class="tight">
+  <li><b><code>URLSession</code> 侧的延迟完全没量。</b>§02 那些数是 Python <code>HTTPSConnection</code> 测的（796 ms 冷 / 403–554 ms 复用）；<code>URLSession</code> 的连接池、是否走 HTTP/2、冷启动开销都不一样。<b>判据 10 只要求"别每次新建 session"，不承诺任何毫秒数</b> —— 真要报数字，先在 App 里量一次。</li>
+  <li><b>专名识别弱，且没有接口能救。</b><code>TiDB → tiktok</code> 这类错误会让模型去查一个不存在的东西。当前唯一的应对是"不自动发送"（§04）。<b>如果落地后错误率高到影响使用</b>，两条路：① 换原生引擎（<code>SpeechInput.swift</code> 一个文件）；② 做一张<b>自用术语替换表</b>（单人使用，词表可枚举）。<b>哪条都对，但都要先有真实错例数据</b> —— 所以现在不做。</li>
+  <li><b>原生引擎完全没测。</b>§02 已标。它可能是更好的选择（免费 / 端上 / 真流式 / 语音不出机器），但没有数据就不改设计。</li>
+  <li><b>H3 会自己加戏。</b>提示词没提的装饰它会补上，<code>disable_prompt_enhanced:true</code> 压不住。<b>要严格可控还得再试负面提示词或参考图</b> —— 那是下一轮的事。</li>
+  <li><b>H3 的 <code>n</code>（一次多张）没测。</b>所以设计成一次一张。如果它支持且便宜，将来可以放宽，但要先把"钱怎么算"想清楚。</li>
+  <li><b>4K 档（0.452 元/张）没测。</b>1K 在 400pt 的卡里够看；要打印或再加工才需要 4K。暂不开放。</li>
+  <li><b>语音输入完全没有真机验证。</b>整个 §04 是<b>设计</b>：录音形态、60 秒上限、三件套可见性、失败六种表现，全部没跑过一次。麦克风权限那条尤其容易踩 —— macOS 首次弹窗、拒绝后再问、以及「设置里勾了但进程没重启」这三种状态，代码路径各不相同。</li>
+  <li><b>"说完到出字 600 ms"是网络层实测，不是端到端。</b>实测量的是 HTTP 往返；从"松手"到"文字出现在输入框"还要加录音收尾、编码、写草稿三段时间，没量过。</li>
+  <li><b>音频生成的缺口（音乐下架 / 商用条款 / 旁白落点 / 克隆被封）统一挪到 §12</b>，因为那一整块不在本版范围内。</li>
+</ul>
+
+<h2><span class="n">12</span>未来计划：音频生成<span class="en">FUTURE</span></h2>
+
+<div class="call warn">
+  <div class="lbl">这一节的东西<b>这一版一个都不做</b></div>
+  <p>留着有两个原因：① <b>需求是真的</b>（写 PPT / 剪视频时要一段旁白或配乐），它没有消失，只是暂时没有可用路径；② <b>今天的实测数据在这里</b>（延迟、采样率、音色、下架码），删掉就等于下次从零再查一遍。</p>
+  <p><b>什么时候捡起来</b>：音乐 API 重新开放，或者本地推理环境（双 4090）真的跑起来了。在那之前，这一节只当资料看，<b>不要照它写代码</b>。</p>
+</div>
+
+<p><b>如果哪天做，形状很清楚，而且比一版"运行时语音系统"小得多</b>：<b>按需生成音频文件，生成完落盘，然后结束</b>。判据一句话：<b>这段音频在什么时候用？用的时候，文件应该已经在磁盘上了。</b></p>
+
+<div class="call">
+  <div class="lbl">这里我写错过一次，记下来免得再犯</div>
+  <p>更早一版把这一节写成了「运行时播报」：轮末把结论合成成语音念出来，还配了 30 字上限、前台闸门、与固定台词二选一、失败降级 —— 一整套。<b>那是我按"更好的语音"推出来的，不是需求。</b>真实需求是「写 PPT 时要一段配乐，或者一段旁白」—— 那要的是<b>一个能生成文件的工具</b>，不是一只会说话的嘴。</p>
+  <p>差别不小：播报系统要解决"念多长、什么时候念、前台要不要念"；生成器只要解决"生出来、存哪儿、怎么复现"。<b>前者给产品加一层复杂性，后者几乎不加。</b>这条教训比这一节本身值钱。</p>
+</div>
+
+<h3>三种音频，三种可用性（实测）</h3>
+
+<div class="tw"><table>
+  <tr><th>类型</th><th>接口 / 模型</th><th>实测（2026-11-30）</th><th>结论</th></tr>
+  <tr><td>语音合成（台词 / 旁白）</td><td><code>/v1/t2a_v2</code> · <code>speech-2.8-hd</code> / <code>-turbo</code></td><td><b>通</b>。1.03–1.25 s 返回，44100 Hz mono 16bit</td><td><b>能做</b></td></tr>
+  <tr><td>音乐（背景音乐 / 配乐）</td><td><code>/v1/music_generation</code> · <code>music-3.0</code></td><td><b>不可用</b>。<code>HTTP 410</code> + <code>2153</code>「This Music API is no longer available to new users」</td><td><b>走不了 API</b></td></tr>
+  <tr><td>歌词生成</td><td><code>/v1/lyrics_generation</code></td><td><b>不可用</b>（同一个 <code>2153</code>）</td><td>同上</td></tr>
+  <tr><td>音色克隆</td><td><code>/v1/voice_clone</code></td><td><b>不可用</b>。<code>2061</code>「your current token plan not support model」（六个模型全拒）</td><td>不做</td></tr>
+</table></div>
+
+<div class="call bad">
+  <div class="lbl">音乐这一条必须说清楚：不是你配置的问题</div>
+  <p>MiniMax 自 <b>2026-08-20</b> 起关掉了音乐生成与歌词生成 API 的<b>新用户</b>入口（官方原话：<i>existing paying users can continue</i>）。我把 <code>music-3.0</code> / <code>music-1.5</code> / <code>music-2.6</code> / <code>music-cover</code> 和 <code>lyrics_generation</code> 逐个试了，<b>全部 <code>2153</code></b>。</p>
+  <p>注意它是 <b><code>HTTP 410 Gone</code></b>（不是 4xx 参数错、不是 200 里的业务码）：<b>能力下架</b>，不是模型名写错、不是 plan 不够、更不是 key 无效。所以这条<b>不要设计成"填对 key 就能用"</b> —— 设计成那样，用户会一直以为自己配错了。</p>
+</div>
+
+<h3>「背景音乐」还剩三条路</h3>
+
+<div class="tw"><table>
+  <tr><th>路</th><th>怎么做</th><th>代价</th></tr>
+  <tr><td><b>① 官方网页</b></td><td>官方给的新入口（MiniMax Audio），网页上生成、下载、放进项目</td><td><b>零开发</b>；但每次都得人手动点，不能自动化</td></tr>
+  <tr><td><b>② 本地跑开源 <code>MiniMax-Music3</code></b></td><td>官方在 HuggingFace 上放了模型，本地推理</td><td>要 GPU + 一套推理环境。<b>但你本来就在规划双 4090 的本地部署</b> —— 这条路跟那件事天然合并</td></tr>
+  <tr><td><b>③ 不做，用素材站</b></td><td>要配乐就去下现成的</td><td>为了"偶尔配一段"接一家音乐 API，收益不如直接下</td></tr>
+</table></div>
+
+<p><b>我的建议：① 现在就能用，② 跟着本地部署一起做，③ 兜底。三条都不进 P21 的代码范围</b> —— P21 不为它写一行 Swift。写在这里是因为"音频能力"这个说法会把音乐一起兜进来，而现在得明确告诉用户：<b>这一段暂时没有 API 可用</b>。</p>
+
+<h3>语音合成（三条里唯一"接口通着"的）：一次生成，落盘，结束</h3>
+
+<p>两类用途，<b>生成动作完全一样</b>，只有落点和时机不同：</p>
+
+<div class="tw"><table>
+  <tr><th>用途</th><th>时机</th><th>落点</th><th>为什么</th></tr>
+  <tr><td><b>App 自己的 13 句台词</b></td><td><b>构建期</b>（脚本，随版本走）</td><td><code>mangox/Resources/voice-*.wav</code></td><td>它是<b>产品资产</b>，跟键盘音一样打包进 App，<b>运行时只读不合成</b></td></tr>
+  <tr><td><b>给产物配的旁白</b>（PPT / 演示稿 / 视频）</td><td><b>按需</b>（要用的时候生成一次）</td><td>项目工作区</td><td>它是<b>项目资产</b>，要能被 PPT / 视频引用，所以必须落在项目里</td></tr>
+</table></div>
+
+<p><b>必须遵守的四条</b>（前三条来自现有 <code>VoiceCue</code> 的契约，第四条来自今天的实测）：</p>
+
+<ul class="tight">
+  <li><b>文件名 = <code>voice-&lt;rawValue&gt;.wav</code></b>，变体是 <code>-2</code> / <code>-3</code>。<b>前缀必须带 <code>-</code></b>，否则 <code>voice-boot</code> 会把 <code>boot-first</code> 和 <code>boot-back</code> 混成一组。</li>
+  <li><b><code>lines</code> 的条数必须等于包里文件数</b> —— 冒烟拿它核 <code>Resources/</code>，不等就红。</li>
+  <li><b>48k / 单声道 / 16bit</b>。接口只到 44100，所以脚本里必须过一道 <code>afconvert -d LEI16@48000 -c 1</code>；别的采样率运行时能转（有一次转换），但没必要每次启动都付这个成本。</li>
+  <li><b>音色选 <code>English_Trustworthy_Man</code> + <code>speech-2.8-hd</code></b>（实测：通用美式、F0 110 Hz、时长 1.5–2.6 秒，与现有那句的 1.98 秒同量级）。<b>但听感只有人能定</b> —— 脚本要支持 <code>--voice</code> / <code>--model</code> 两个参数，换音色重跑即可，不写死在代码里。</li>
+</ul>
+
+<p><b>将来做的时候，脚本必须入仓 —— 它是这批资产的 provenance。</b>13 段 wav 是二进制，丢了就再也复现不出<b>同一套</b>声音（模型会迭代、音色会下架）。这跟 <code>gen_keys.py</code> 入仓是同一条判据：<b>它能不能被门禁之外的消费者需要</b> —— 能，人需要重新生成。<b>但这一版不写这支脚本</b>，13 句台词照现状（<code>VoiceCue</code> 只读现有文件）。</p>
+
+<h3>要不要给模型一个 <code>generate_audio</code> 工具：先不做</h3>
+
+<p>听起来顺手：既然生图是工具，音频也来一个。<b>但现在不做</b>，三条理由：</p>
+
+<ul class="tight">
+  <li><b>没有真实的触发场景。</b>生图有 —— "把这个流程画出来"是模型能判断的。音频没有对应的一句话：模型什么时候该自己决定"这里需要一段旁白"？<b>想不出场景就先不造接口。</b></li>
+  <li><b>音乐那半条路是断的。</b>工具做出来，最想要的那个用途（配乐）当场用不了，剩下只有"念一段字"。为一个残缺的能力造一个工具面，是把缺口固化。</li>
+  <li><b>落点会打架。</b>台词进包、旁白进项目 —— 两条落点不同的东西共用一张卡、一套操作，语义会糊。<b>先让它们各自是一条"人跑脚本"的路，等真出现"模型需要自己配音"的需求，再谈统一。</b></li>
+</ul>
+
+<p>⇒ 所以 <b>模型能看见的东西和现在一样：什么都没有</b>（§03 那张表仍然成立），而且<b>这一版连交付物都没有</b> —— 不写生成脚本、不生新台词、不动 <code>VoiceCue</code> 里现有的 13 个文件。<b>这一节是备忘，不是待办。</b></p>
+
+<div class="foot">
+  <p>P21 · 进去一条声音，出来一张图 · 2026-11-30 · 设计已定，未落地。<b>本文件是唯一来源</b>；<code>docs/P21-functional-design.html</code> 的样式块由 <code>scripts/docs/design_doc_css.py --apply</code> 从 <code>docs/assets/design-doc.css</code> 生成，<b>不许手改</b>。</p>
+</div>
+
+</div>
+</body>
+</html>

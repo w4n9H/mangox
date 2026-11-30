@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1266
+   条数: 1329
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -92,8 +92,11 @@
 "// 文件过大 (>1 MB), 暂不支持预览" = "// File too large (>1 MB) — preview not supported yet";
 "// 无法读取源码" = "// Cannot read the source";
 "// 空文件" = "// Empty file";
+"0.025 元/张 · image-01" = "¥0.025 each · image-01";
+"0.143 元/张 · H3 · 1K" = "¥0.143 each · H3 · 1K";
 "1 个文件" = "1 file";
 "1 次调用" = "1 call";
+"60 秒以内、单声道，正常走不到这里" = "Under 60 seconds, mono — you should never hit this";
 "<1 秒" = "<1s";
 "AI 回复生成中…" = "Generating reply…";
 "AI 记忆文件 = 各会话的对话上下文 (<uuid>.jsonl); 误删不可恢复。" = "The AI memory file is each session's conversation context (<uuid>.jsonl); deleting it cannot be undone.";
@@ -123,6 +126,12 @@
 "MangoX 使用手册" = "MangoX User Guide";
 "MangoX 执行拦下: %@" = "MangoX blocked this run: %@";
 "MangoX 自动裁决拦下: %@" = "Blocked by MangoX auto-judge: %@";
+"MangoX 需要麦克风才能听你说话" = "MangoX needs the microphone to hear you";
+"MiniMax 密钥" = "MiniMax key";
+"MiniMax 已关闭这个接口" = "MiniMax has retired this API";
+"MiniMax 的 key 无效" = "MiniMax key is not valid";
+"MiniMax 能力" = "MiniMax features";
+"MiniMax 要求实名后才能调用这个接口" = "MiniMax requires a verified identity for this API";
 "P11 §3.2: persona 段必须是独立第一段, 不参与排序与截尾" = "P11 §3.2: the persona segment must be the first standalone segment — it takes no part in ordering or truncation";
 "PATH 里没有 pi 时, App 发现不了托管安装以外的位置 (Nix / 自定义 prefix)。" = "If pi is not on PATH, the app cannot find locations outside the hosted install (Nix / custom prefix).";
 "QQ 邮箱" = "QQ Mail";
@@ -239,6 +248,7 @@
 "不归它" = "Unassign";
 "不按档期跑 —— 只由它的管理助理派活叫起来。派活单到期才起一轮。" = "No schedule of its own — it runs only when its managing assistant delegates, one turn per due ticket.";
 "不支持的类型" = "Unsupported type";
+"不是你的配置问题，换套餐也没用" = "Nothing to fix on your side, and a different plan will not help";
 "不是能写字的地方 ⇒ 我不往里写。" = " is not a field you can type into ⇒ I will not write there.";
 "不用单独给。辅助功能一给，键盘监听就有了 —— 所以系统设置那一页里看不到 MangoX，那是正常的，不是漏装。" = "Nothing to grant separately. Accessibility already covers keyboard listening, so MangoX will not show up on that page of System Settings — that is normal, not a missing install.";
 "不用（关掉）" = "Off";
@@ -247,10 +257,12 @@
 "丢弃" = "Discard";
 "丢弃本地修改, 重读磁盘文件" = "Discard local changes and reread the file from disk";
 "两个都说, 我不知道该按哪个。" = "Both were given; I do not know which one you mean.";
+"两档按你要不要精细来选，单价在旁边" = "Two tiers — pick by how much detail you need; the unit price sits next to them";
 "两次巡检之间，它可以给自己约一个时刻回来（比如「构建还在跑，10 分钟后再看」）。" = "Between scheduled runs it may book itself a time to come back — e.g. \"the build is still running, look again in 10 minutes\".";
 "个任务" = " tasks";
 "个助理" = "assistants";
 "中" = "Medium";
+"中文" = "Chinese";
 "为「%@」设置目录…" = "Set a directory for “%@”…";
 "为「%@」选择工作目录" = "Choose a working directory for “%@”";
 "为什么提" = "Reason";
@@ -331,6 +343,8 @@
 "允许锁屏运行" = "Allow running while locked";
 "先 computer_open 把它切上来, 再点。" = "Bring it forward with computer_open first, then tap.";
 "先 computer_open 把它切上来。" = "Bring it forward with computer_open first.";
+"先在「设置 → 音频」里填 MiniMax 的 key" = "Add your MiniMax key in Settings → Audio first";
+"先填上面的 key —— 没 key 时麦克风按钮是灰的" = "Add the key above first — without it the mic stays greyed out";
 "先处理弹层; 要看清楚就带图再读一次(口径缺省「screen」, 它会连着弹层一起拍)。" = "Deal with the sheet first; to see it, read again with an image (the default scope is screen, which captures the sheet too).";
 "先点进输入框(或者用 computer_act 的 focus)再写。" = "Click into a text field first (or use computer_act with focus), then write.";
 "先给它一条读法：勾「可读」或「视觉」—— 没有编号就没有能点的东西" = "Give it a way to read first: tick \"Read\" or \"Vision\" - without row numbers there is nothing to act on";
@@ -430,10 +444,13 @@
 "压缩中…" = "Compacting…";
 "原归属已删除" = "Its lead was deleted";
 "原触发条件（旧类型 · 已停用，不再值守）" = "Original trigger condition (legacy type · disabled, no longer watching)";
+"去「系统设置 → 隐私与安全性 → 麦克风」里勾上 MangoX" = "Tick MangoX under System Settings → Privacy & Security → Microphone";
+"去「设置 → 音频」检查那把 key。它和对话模型那把是分开的两把" = "Check that key in Settings → Audio. It is a separate key from the chat model one";
 "去处" = "Goes to";
 "去定时任务" = "Open Scheduled";
 "去审核" = "Review";
 "去结算" = "Checkout";
+"去设置" = "Open Settings";
 "去调 priority, 或把它改成「需要时才查」" = "Raise its priority, or switch it to “On demand”";
 "发件人与登录用户名都是它" = "Used as both the sender and the login name";
 "发件服务器 %@" = "Outgoing server %@";
@@ -450,6 +467,7 @@
 "只出提案，不改任何文件" = "Proposals only, no files touched";
 "只列真机量过的应用：内置的几个恒列，第三方的（如 Chrome）装了才会出现。大部分在手册里写了怎么读、哪些事做不到；别的应用界面差异太大，量不准，先不开。" = "Only apps measured on a real machine: the built-in ones are always listed, third-party ones (such as Chrome) appear only when installed. Most have a manual saying how to read them and what they cannot do; other apps vary too much to measure reliably, so they stay closed for now.";
 "只在这页显示" = "Shown on this page only";
+"只存在本机钥匙串，不进配置文件、不进备份" = "Stored only in the local keychain — not in config files, not in backups";
 "只收 .md (大小写敏感); 若你刚要删或改名, 这条就是唯一的线索" = "Only .md is picked up (case-sensitive); if you just deleted or renamed something, this line is the only trace of it";
 "只是不再挂载, 目录与里面的文件一个都不动。" = "It is only unmounted — the directory and every file inside stay untouched.";
 "只有勾了「视觉」的 App 才会截窗口。给完要重启 MangoX 才生效 —— 灯不会当场变, 别以为没给成。" = "Only apps with \"Vision\" ticked get a window screenshot. Granting it takes effect only after you restart MangoX - the lamp will not flip right away, so do not read that as a failure.";
@@ -491,10 +509,12 @@
 "回合完成 · 耗时 %02d:%02d\n%@" = "Turn finished · took %02d:%02d\n%@";
 "回合完成通知" = "Turn completion notifications";
 "回复" = "Reply";
+"回来了，但拿不回来" = "It came back, but we cannot read it";
 "回滚" = "Roll back";
 "回车在不少 App 里等于发送, 一段带换行的字会变成好几条消息。" = "In many apps Return sends, so a paragraph with line breaks would go out as several messages.";
 "团队" = "Team";
 "图上的位置是相对窗口的, 窗口一动就全偏 —— 重新 read 一次再算。" = "Positions in the picture are relative to the window, so moving it shifts every one of them — read again and measure again.";
+"图像生成" = "Image generation";
 "图片: %@" = "Image: %@";
 "图片已不存在 (附件文件被移动或删除)" = "The image is gone (the file was moved or deleted)";
 "在 App 外改完文件后点这里; 已开着的会话仍需重启引擎才生效" = "Click here after editing files outside the app; running sessions still need an engine restart";
@@ -533,6 +553,7 @@
 "好" = "OK";
 "好的,先记下「%@」的需求,我会在下一轮把上下文喂给模型,再回执计划。" = "Got it. Noting the \"%@\" request; I will feed the context to the model on the next turn and reply with a plan.";
 "始终允许" = "Always allow";
+"存不进钥匙串：" = "Could not write to the keychain: ";
 "存钥匙串失败：%@" = "Could not write to the keychain: %@";
 "它一个动作都不提供" = "it offers no actions at all";
 "它一个自定义动作都没有" = "it declares no custom actions at all";
@@ -557,6 +578,7 @@
 "审批流关闭, 点击开启" = "Approval off, click to enable";
 "审批流开启, 点击关闭" = "Approval on, click to disable";
 "家目录" = "Home";
+"密钥（sk-…）" = "Key (sk-…)";
 "对话" = "Chat";
 "对话记录" = "Sessions";
 "导入 .ts/.js 到托管区" = "Import .ts / .js into the managed area";
@@ -617,6 +639,7 @@
 "已经有一个执行助理叫「%@」" = "An executing assistant named 「%@」 already exists";
 "已经有同名笔记了" = "A note with that name already exists";
 "已跑 %lld 次" = "Ran %lld times";
+"已配置" = "Configured";
 "已采纳 %lld 条" = "Accepted %lld";
 "已采纳 %lld 条，%lld 条没成，仍留在队列里" = "Accepted %lld, %lld failed and stayed in the queue";
 "已采纳，开始执行（起手做快照，跑完能回滚）。结果我发这里。" = "Approved — starting now (snapshot first, rollback available). I will report back here.";
@@ -712,6 +735,7 @@
 "按 (" = "Press (";
 "按 id 派生一个，不写进设置；想固定成某一张再挑" = "Derived from its id — nothing is saved until you pick one.";
 "按下新组合键…" = "Press a new key combination…";
+"按住说话不行，点一下开始" = "Tap to start — no push-to-talk";
 "按坐标点这一档认不出控件语义, 这类词一律不替你点 —— 这一步你自己点。" = "Clicking by position cannot tell what a control means, so I never tap these words for you — this step is yours.";
 "按这份方案执行；起手先做整轮快照，红线动作恒拒" = "Run this plan. A full snapshot is taken first; redlined actions are always refused";
 "按需加载" = "Loaded on demand";
@@ -735,6 +759,7 @@
 "提出时的指纹" = "Base hash";
 "提案" = "Proposal";
 "提炼依据: %@" = "Distilled from: %@";
+"插一个，或者在系统设置里选一个输入设备" = "Plug one in, or pick an input device in System Settings";
 "插件" = "Plugins";
 "搜索会话、项目" = "Search chats and projects";
 "摘掉" = "Unmount";
@@ -754,6 +779,7 @@
 "改完要点保存 —— 自动保存会把写了一半的句子也落盘, 还会跟你在外部编辑器里的改动抢。" = "Save explicitly — autosave would persist half-written sentences and race with your edits in an external editor.";
 "改归本助理" = "Move to this assistant";
 "放大" = "Enlarge";
+"放弃" = "Discard";
 "教训" = "Lesson";
 "数据" = "Data";
 "数据库拷贝失败: %@" = "Copying the database failed: %@";
@@ -814,9 +840,12 @@
 "更新模型目录" = "Refresh model catalog";
 "更早" = "Earlier";
 "更早的消息仍在会话记录里，但模型不再看到原文 —— 它只看到一份摘要。" = "Earlier messages are still in the transcript, but the model no longer sees the originals — only a summary.";
+"替换" = "Replace";
 "最后修改" = "Last modified";
 "最多 %lld 张" = "Up to %lld";
+"最好" = "Best";
 "最小化为任务台" = "Minimize to the task bar";
+"最快" = "Fastest";
 "最近 %@" = "Last %@";
 "最近 %lld 条" = "%lld recent";
 "最近五次执行" = "Last five runs";
@@ -852,6 +881,7 @@
 "未知错误" = "Unknown error";
 "未知项目" = "Unknown project";
 "未选择备份目录" = "No backup directory chosen";
+"未配置" = "Not configured";
 "未配置 Key" = "No key set";
 "未配置 —— 联网搜索不可用" = "Not configured - web search unavailable";
 "未配置: %@" = "Not configured: %@";
@@ -886,9 +916,13 @@
 "模型只保留 codemode 一个工具，其余全部经脚本内层调用 — 换一种调用范式，且会占用更多上下文。" = "Keeps codemode as the only tool the model sees; everything else is called from inside the script. A different calling paradigm, and it uses more context.";
 "模型由 MangoX 自管, spawn 时物化到 ~/.mangox/pi-config 供 pi 消费 (不碰 ~/.pi/agent)" = "MangoX owns the model list; it is materialized into ~/.mangox/pi-config at spawn time for pi to consume (your ~/.pi/agent is untouched)";
 "模型自主调度" = "Model self-scheduling";
+"模型自己判断该画的时候调一次工具，一次一张。关掉之后它连这个工具都看不到" = "The model calls the tool when it judges a picture is needed — one image per call. Switched off, it never even sees the tool";
+"模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元" = "When the model calls this tool the prompt goes to MiniMax; the default tier costs ¥0.143 per image";
 "模式" = "Mode";
 "模式档位: 决定 agent 可用的工具与扩展 (下回合生效)" = "Mode: decides which tools and extensions the agent gets (applies next turn)";
+"正在听…" = "Listening…";
 "正在恢复工作区…" = "Restoring workspace…";
+"正在识别…" = "Transcribing…";
 "正在连接…" = "Connecting…";
 "正文" = "Body";
 "正文太长 · 网页未出图" = "Text too long · web page not rendered";
@@ -915,10 +949,12 @@
 "永久删除" = "Erase";
 "没保存上：有一条任务规则不满足" = "Not saved: one of the task rules is not satisfied";
 "没发出去" = "not delivered";
+"没听清，再说一次？" = "Did not catch that — say it again?";
 "没干成" = "Failed";
 "没执行起来：%@" = "Couldn't start: %@";
 "没有匹配的会话或项目" = "No matching chats or projects";
 "没有可勾的应用" = "No apps to select";
+"没有可用的麦克风" = "No microphone available";
 "没有机器人（设置 → 集成 → 飞书机器人）" = "No bots yet (Settings → Integrations → Feishu bots)";
 "没绑机器人 —— 在助理的「入口 · 飞书」里选一个" = "No bot is bound — pick one under Inbound · Feishu in the assistant.";
 "没给要写的字 ⇒ 没写。" = "No text to write ⇒ nothing was typed.";
@@ -939,6 +975,7 @@
 "深色" = "Dark";
 "添加邮箱" = "Add mailbox";
 "添加附件" = "Add attachment";
+"清不掉：" = "Could not clear: ";
 "清空废纸篓" = "Empty Trash";
 "清空这批提案; 磁盘上的笔记一个字节都不会动" = "Clear this batch; no note on disk is touched";
 "清除" = "Clear";
@@ -949,14 +986,17 @@
 "漏 %lld 次" = "%lld missed";
 "漏跑 %lld 个任务" = "%lld tasks missed";
 "点「常驻」区头的文件夹按钮: 目录不在时会就地建出来; 若那个位置被同名文件占着, 请先移走它" = "Click the folder button in the “Always on” header: it creates the folder if it is missing; if a file of the same name occupies that spot, move it away first";
+"点一下结束并识别" = "Tap to stop and transcribe";
 "点一张卡，看它的职责说明、最近五次执行与台账进度。" = "Pick a card to see its role details, last five runs and ledger progress.";
 "点一行就选中它（选中后要点右上角「保存」才生效）。选中的机器人收到的话会直接进这个助理的会话，回复原路发回飞书。群聊不接（只做单聊）。机器人没有自己的开关 —— 助理关着它就**不连**，飞书那边输入框会变灰。" = "Click a row to select it (it only takes effect after Save). Messages sent to the selected bot go straight into this assistant's session, and the reply travels back to Feishu. Group chats are ignored (direct messages only). Bots have no switch of their own — while the assistant is paused the bot does not connect, and the Feishu input box greys out.";
 "点击复制 hash: %@" = "Click to copy hash: %@";
 "点击查看大图" = "Click to view full size";
+"点麦克风时，这段录音会发到 MiniMax 识别，识别完即删" = "Tapping the mic sends that recording to MiniMax for transcription, then deletes it";
 "熄屏后保持唤醒" = "Stay awake";
 "熄屏后保持唤醒 = 屏幕可以熄灭，电脑不睡；保持屏幕常亮 = 连屏幕也不熄灭（更费电）。" = "Stay awake = the screen may turn off but the computer keeps running; Keep screen on = the screen stays lit as well (uses more power).";
 "现在" = "Now";
 "现在没有等你批的事。直接说话就是跟我聊。" = "Nothing is waiting for your approval. Just talk to me.";
+"生图档位" = "Image quality";
 "生成中…" = "Generating…";
 "用户" = "User";
 "由此 Dream" = "Dream from here";
@@ -987,6 +1027,7 @@
 "确认购买" = "Confirm purchase";
 "移进「废纸篓」(还能捞回来); 当前内容先记进变更史" = "Move to the Trash (still recoverable); the current content is recorded in the revision history first";
 "移除" = "Remove";
+"稍等几秒再试" = "Try again in a few seconds";
 "稳定段永不参与降级 — 出现这条说明组装有 bug, 请反馈" = "The stable segment never takes part in degradation — seeing this means an assembly bug; please report it";
 "空闲" = "Idle";
 "空闲 %lld 天" = "Idle · %lld days";
@@ -1047,6 +1088,8 @@
 "聚焦 #" = "Focus #";
 "自动" = "Auto";
 "自动放行" = "Auto allow";
+"自动检测" = "Auto detect";
+"自动检测能处理中英混说；把语种钉住，短句更稳" = "Auto handles mixed Chinese and English; pinning the language is steadier on short clips";
 "自动裁决" = "Auto judge";
 "自定义" = "Custom";
 "自定义 provider: 填 Base URL, 可选测试" = "Custom provider: fill in the base URL, testing is optional";
@@ -1054,8 +1097,10 @@
 "自定义回答…" = "Custom answer…";
 "自建应用的 App Secret" = "App Secret of the self-built app";
 "节点上限" = "node cap";
+"英文" = "English";
 "茶轴" = "Brown (tactile)";
 "草稿还没保存 —— 下面的索引预览显示的是已保存的那句" = "Draft not saved yet — the index preview below shows the saved sentence";
+"获取 key：platform.minimaxi.com" = "Get a key: platform.minimaxi.com";
 "行标题是文件名加上一句固定说明（如 SOUL.md - 我是谁）；表外的文件就只有文件名" = "A row title is the file name plus a fixed description (e.g. SOUL.md - Who I Am); files outside the list show only the file name";
 "补跑" = "Catch up";
 "补跑只跑最近一次; 忽略 = 认下这批, 不再提示" = "Catch up runs only the most recent one; Ignore accepts this batch and stops asking";
@@ -1080,6 +1125,7 @@
 "记忆" = "Memory";
 "设置" = "Settings";
 "设置…" = "Settings…";
+"识别语言" = "Recognition language";
 "诊断日志" = "Diagnostic log";
 "该 key 由 persona pack 持有" = "This key is held by the persona pack";
 "该会话回合在途, 捕获未发送" = "A turn is in flight in this session; capture not sent";
@@ -1089,8 +1135,13 @@
 "详情" = "Details";
 "语言 (Language)" = "Language";
 "语音服务" = "Voice";
+"语音识别与图像生成由 MiniMax 提供，需要你自己的 API key" = "Speech recognition and image generation are provided by MiniMax and need your own API key";
+"语音识别与生图共用这一把。它和「模型」页那把是分开的两把 —— 失效原因、计费口径、轮换周期都不一样" = "One key for both. It is separate from the one on the Models page — different failure modes, billing, and rotation";
+"语音输入" = "Voice input";
 "语音音量" = "Voice volume";
 "说明" = "Details";
+"请求参数不对" = "Bad request";
+"请求太频繁" = "Too many requests";
 "请直接改那个文件" = "Please edit that file directly";
 "请看图" = "See the image";
 "读" = "Read";
@@ -1125,6 +1176,7 @@
 "载入中" = "loading";
 "辅助功能" = "Accessibility";
 "输入" = "In";
+"输入框里多一个麦克风：点一下开始、再点结束，识别结果插进光标处，不自动发送" = "Adds a mic to the composer: tap to start, tap to stop; the text lands at the cursor and is never sent automatically";
 "输入监控" = "Input Monitoring";
 "输出" = "Output";
 "迁移" = "Migrate";
@@ -1169,6 +1221,7 @@
 "这个会话还没说过话，侧问会带一个空上下文。" = "This session has no messages yet — the side chat will start empty.";
 "这个助理现在是停用状态，先在 MangoX 里把它打开。" = "This assistant is currently disabled — turn it on in MangoX first.";
 "这个助理还没写出账本 —— 等它跑一轮，或在会话里让它记一笔，五节就会出现在这里。" = "This assistant hasn't written its ledger yet — after one patrol run, or after you ask it in the chat to note something down, the five sections will show up here.";
+"这个套餐不支持该能力" = "Your plan does not include this capability";
 "这个对话建立时就钉住了工具表，看不到后来新增的 %@。新建一个会话就能用。" = "This conversation pinned its tool list when it started, so it never sees %@ added later. Start a new conversation to pick them up.";
 "这个机器人还没归给助理。在 MangoX 里把它绑给一个助理，就能直接说话了。" = "This bot is not assigned to any assistant yet. Assign it to one in MangoX and you can talk right here.";
 "这个构建不能注册登录项 —— 打开 App 才会巡检" = "This build cannot register a login item — checks only run while the app is open";
@@ -1181,12 +1234,16 @@
 "这份快照里没有 #%@(一共 %@ 项) ⇒ 没动。" = "This snapshot has no #%@ (it has %@ items) ⇒ nothing was done.";
 "这句话会进每轮 prompt 的索引 —— agent 靠它判断要不要来查这个目录。" = "This sentence goes into the index of every prompt — the agent uses it to decide whether to look into this directory.";
 "这张表只是**诊断** —— 它证明连接真的通了、谁跟哪个机器人说过话。绑定不在这里做：去「定时/助理」里选一个机器人（一个助理只挂一个）。" = "This list is diagnostics only — it proves the connection really works and shows who talked to which bot. Assignment happens in Scheduled / Assistants, not here, and each assistant takes a single bot.";
+"这是 MangoX 的问题，不是你的配置" = "This is a bug on our side, not your setup";
+"这是 MangoX 的问题，不是你的配置：" = "This is a bug on our side, not your setup: ";
 "这是个目录，不是文件: %@" = "That is a folder, not a file: %@";
 "这是助理「%@」的工作会话：删掉它，助理会忘记与你的对话（账本还在，下一轮巡检照常）；助理本身不受影响。" = "This is the working session of assistant “%@”. Deleting it makes the assistant forget your conversation (the ledger stays, and its next patrol runs as usual); the assistant itself is not affected.";
 "这是单独一次，不会移动每日 dream 的时间窗口。" = "One-off run — it will not shift the daily dream window.";
 "这是密码框 ⇒ 我不往里写任何东西。" = "This is a password field ⇒ I will not write anything into it.";
 "这条是问你 / 告诉你，不用批。回「先别动」可以把它搁置。" = "This one is a question / notice — nothing to approve. Reply 「先别动」 to shelve it.";
 "这条请求的缓存命中率 = 命中 token ÷ (输入 + 命中)" = "Cache hit rate for this call = cached ÷ (input + cached)";
+"这段录音还在，可以直接重试" = "The recording is still here, so you can retry right away";
+"这段音频太长或太大" = "Audio too long or too large";
 "这看着是凭据文件，不发（%@）" = "That looks like a credentials file, so it was not sent (%@).";
 "这篇在你编辑期间被外部改过 — 你的改动没有写盘" = "This note was changed externally while you were editing — your changes were not written";
 "这篇已经不在了 — 可能在 App 外被删掉或改名了" = "This note is gone — it may have been deleted or renamed outside the app";
@@ -1195,6 +1252,7 @@
 "这里有未保存的修改, 而且这个弹窗没有「取消」键 ⇒ 我什么都不点, 等你来处理。" = "There are unsaved changes, and this prompt has no Cancel button, so I clicked nothing and left it to you.";
 "远程驱动档不允许操作界面" = "The remote-driven mode does not allow operating the UI";
 "连一次 IMAP 并做一次 SMTP 认证（不发信）" = "Connect over IMAP and authenticate SMTP once (no mail is sent)";
+"连不上 MiniMax" = "Cannot reach MiniMax";
 "连接失败: %@" = "Connection failed: %@";
 "连接超时" = "Connection timed out";
 "追加-" = "Append-";
@@ -1224,6 +1282,7 @@
 "邮箱地址不像一个地址" = "That does not look like an email address";
 "邮箱账号" = "Mailbox accounts";
 "配好 Key 才会挂上内置搜索扩展 (工具 bocha_web_search); Key 存 Keychain, 只在 spawn 时以环境变量注入 pi 进程, 不落盘" = "The built-in search extension (tool bocha_web_search) is mounted only once a key is set; the key lives in the Keychain and is passed to the pi process as an environment variable at spawn time, never written to disk";
+"配置里缺少 MiniMax 的接口地址" = "Missing the MiniMax endpoint URL in the preset";
 "采纳" = "Accept";
 "采纳前, 磁盘上的笔记一个字节都不会变 —— 上面那份 diff 只是「如果」。" = "Nothing on disk changes until you accept — the diff above is only a \"what if\".";
 "采纳后" = "After accepting";
@@ -1232,6 +1291,7 @@
 "重启引擎生效" = "Restart the engine to apply";
 "重启引擎生效 (知识改动将注入)" = "Restart the engine to apply (knowledge changes are injected)";
 "重命名" = "Rename";
+"重填 key 没有用 —— 是套餐的问题，不是 key 的问题" = "Re-entering the key will not help — it is the plan, not the key";
 "重新 read 一次(这次的快照会带上窗口外框)。" = "Read again (that snapshot will carry the window frame).";
 "重新 read 一次。" = "Read again.";
 "重新检测" = "Check again";
@@ -1240,6 +1300,7 @@
 "重新载入（丢掉我的改动）" = "Reload (discard my changes)";
 "重设「%@」的授权码" = "Reset the auth code for \"%@\"";
 "重设授权码" = "Reset auth code";
+"重试" = "Retry";
 "重试 %lld/%lld · %llds 后" = "Retry %lld/%lld · in %llds";
 "重连" = "Reconnect";
 "错误" = "Error";
@@ -1254,6 +1315,7 @@
 "随登录启动" = "Launch at login";
 "集成" = "Integrations";
 "零拷贝" = "No copy";
+"需要先完成实名认证" = "Real-name verification required";
 "需要审批" = "Ask for approval";
 "需要时才查" = "On demand";
 "需要时才查 %lld 条 · 不占预算" = "%lld on demand · off budget";
@@ -1274,5 +1336,6 @@
 "验收 %lld 项全部达成" = "All %lld acceptance items met";
 "高" = "High";
 "高级" = "Advanced";
+"（到 60 秒自动停了，后面的没录上）" = " (stopped at 60 seconds — the rest was not recorded)";
 "（只有图片）" = "(images only)";
 "（这一轮只有一条提议，已进 MangoX 的收件箱）" = "(This turn only produced a proposal — it is in the MangoX inbox.)";

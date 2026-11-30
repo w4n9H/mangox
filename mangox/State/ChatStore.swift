@@ -995,6 +995,18 @@ final class ChatStore: ObservableObject {
             SoundSettings.shared.onPersist = { [weak self] key, value in
                 self?.persistence?.saveSettingText(key: key, value: value)
             }
+            // P21 批 1: MiniMax 能力（语音识别 + 生图）的开关与档位。同一张表、同一套口子。
+            // ⚠️ 默认是**开**（与上面的声音正好相反，理由见 `MiniMaxSettings` 文件头）——
+            //    真正挡误用的不是开关，是 key 没填（没 key 时按钮置灰、工具不挂载）。
+            MiniMaxSettings.shared.restore(
+                Dictionary(MiniMaxSettings.allKeys.compactMap { k in
+                    store.loadSettingText(key: k).map { (k, $0) }
+                }, uniquingKeysWith: { first, _ in first }))
+            MiniMaxSettings.shared.onPersist = { [weak self] key, value in
+                self?.persistence?.saveSettingText(key: key, value: value)
+            }
+            // key 有没有变 —— `@Published` 观察不到钥匙串，得在这里同步一次初值。
+            MiniMaxSettings.shared.refreshHasKey()
             // ⚠️ 这两行的**顺序**不能换:
             //    ① `pruneUnsupported` 会把"不在支持列表里"的旧勾选摘掉（2026-11-06 起只有手册
             //       覆盖的那几个 App 能勾, 见 `ComputerSettings.supported(installed:)`）—— 它靠 `didSet` 落库,

@@ -45,6 +45,19 @@ enum SecretVault {
 
     static func remoteBotKey(_ id: UUID) -> String { "remote.feishu.bot.\(id.uuidString).secret" }
 
+    /// P21: **能力底座**（语音识别 / 生图）的凭据 —— 一把 key 管两件事。
+    ///
+    /// ⚠️ 刻意**不复用** `modelKey("minimax")`，虽然它们可能长得一样、连同一个厂商。
+    ///    文档 §08 列了四个不同：失效面（对话全挂 vs 只是听不见）、计费口径（token vs 时长/张数）、
+    ///    套餐（订阅包不覆盖 ASR）、轮换周期。混成一份的后果不是"少填一次"，而是
+    ///    「语音不响了但对话正常」会被诊断成 key 问题，用户重填一遍 key 之后依然不响。
+    ///
+    /// ⚠️ 新命名空间**对迁移是安全的**：`legacyLocation` 只认 `model.` / `mailbox.` / `remote.`
+    ///    三个前缀，其余返回 nil ⇒ 不会有人去老 service 里找 `capability.` 开头的键。
+    ///    这条靠冒烟断言钉住（`legacyLocation(capabilityKey("minimax")) == nil`）——
+    ///    映射错了的表现是"读不到 ⇒ 界面显示没配过"，**不报错**。
+    static func capabilityKey(_ provider: String) -> String { "capability." + provider }
+
     // MARK: - 老位置（迁移用）
 
     /// 老版本把凭据分成三个 service。这里只做**读**，一个字都不写：

@@ -14,6 +14,10 @@ struct ChatComposer: View {
     /// P18: computer use 的开关与作用域。**和设置页是同一个单例** ⇒ 两处永远一致
     /// (不存在"这边开了、那边还显示关")。
     @ObservedObject private var computer = ComputerSettings.shared
+    /// P21: 语音输入。开关在 `MiniMaxSettings`，录音/识别状态在 `SpeechInput` ——
+    /// 两个都要观察：前者决定按钮在不在，后者决定按钮长什么样。
+    @ObservedObject private var mm = MiniMaxSettings.shared
+    @ObservedObject private var speech = SpeechInput.shared
     /// CompactTextEditor 实测内容高度回调 (SwiftUI 外部 frame 才是权威布局)。
     @State private var editorHeight: CGFloat = Tune.editorMinHeight
     /// 输入框焦点态 —— 占位提示据此**在获得焦点时退场** (见 `inputCard` 里的条件)。
@@ -152,6 +156,13 @@ struct ChatComposer: View {
                 }
             }
 
+            // P21: 录音 / 识别 / 失败那一行。只在这三态下出现 —— `.idle` 时连 padding 都不占
+            // （EmptyView 也会吃 padding，那会在输入框底部留一条看不见的 6pt）。
+            if mm.asrEnabled, speech.state != .idle {
+                SpeechStatusBar(store: store)
+                    .padding(.top, Tune.controlRowTopSpacing)
+            }
+
             HStack(spacing: 4) {
                 plusMenu
                 approvalToggle
@@ -160,6 +171,11 @@ struct ChatComposer: View {
                 computerPill
                 Spacer()
                 modelMenu
+                // P21: 开关关掉就**不出现**（不是置灰）；没 key / 没设备才置灰。
+                // 两种"用不了"要分开表达，见 `SpeechButton.enabled` 的注释。
+                if mm.asrEnabled {
+                    SpeechButton(store: store)
+                }
                 sendButton
             }
             .padding(.top, Tune.controlRowTopSpacing)

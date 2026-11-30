@@ -52,3 +52,13 @@ MODEL · KEYCHAIN
 WORKSPACE
 ASSISTANTS
 SESSIONS
+
+# ── P21 批 1 (2026-11-30) ────────────────────────────────────────────────────
+# ASR 的 `language` 走 **HTTP header（BCP-47）**，这两个是**协议值**不是文案：
+# 翻成"中文"反而会让服务端认不出来（实测：塞进 multipart 表单就静默无效）。
+zh-CN
+en-US
+
+# MiniMax 的**模型名**，发给服务端的 `model` 字段。翻它 = 请求当天就 404
+# （档位 → 模型的映射只写在 `ImageQuality.modelName` 一处）。
+MiniMax-H3-Image

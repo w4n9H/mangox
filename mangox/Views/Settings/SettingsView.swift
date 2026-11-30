@@ -98,6 +98,10 @@ struct SettingsView: View {
                     // 2026-11-28: 声音从「通用」拆出来独立成页（判据见 `SettingsCategory.audio`）。
                     voiceSection
                     keyboardSection
+                    // 2026-11-30 (P21 批 1): MiniMax 能力（语音识别 + 生图）也住这一页 ——
+                    // 两件事共用一把 key，分开会让用户填两遍。**排在最后**是因为上面两块
+                    // 是本地声音（跟厂商无关），下面这块才是外部服务；新东西放末尾不动肌肉记忆。
+                    MiniMaxCapabilitySection()
                 case .model:
                     modelSection
                 case .integration:
@@ -147,23 +151,11 @@ struct SettingsView: View {
     }
 
     // MARK: - 统一行范式: 左标题+说明, 右控件
-
-    private func settingRow<Control: View>(title: LocalizedStringKey, detail: LocalizedStringKey,
-                                           @ViewBuilder control: () -> Control) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(CodexTheme.textPrimary)
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(CodexTheme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control()
-        }
-    }
+    //
+    // 2026-11-30 (P21 批 1): 实体搬到 `SettingsRow.swift`，**调用点一字未改**
+    // （`settingRow(title:detail:){…}` 现在是 `View` 扩展，签名与原私有方法一致）。
+    // 搬的理由：`MiniMaxCapabilitySection` 是独立文件，而 `private` 是文件作用域 ——
+    // 拿不到就把行度量复制一份，那是第二套字号，改一处必漏一处。
 
     // MARK: - 外观 (P10.7: 原侧栏品牌行的 dark/light 按钮移到这里, 并升为三态)
 
