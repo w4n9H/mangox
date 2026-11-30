@@ -26,10 +26,10 @@
 | # | 问题 | 代码位置 | 解决方式 |
 |---|------|---------|---------|
 | 7 | **流式渲染 O(n²)** (最大性能项): 每 chunk → MarkdownView 整条消息全量重新 parse + CodeBlockView 重新语法高亮; 长回复后 CPU 飙升、掉帧 | MarkdownView.swift:14<br>CodeBlockView.swift:49 | parse 结果按 text 缓存 (Equatable 短路); 流式期只重解析最后一个 block; `ForEach id: \.offset` 改稳定 id 复用 block 视图 |
-| 8 | **粗粒度 @Published 单体**: ChatStore 30+ @Published, 流式每 chunk 触发 SidebarView (sorted+分桶+relativeTag)、ChatComposer (模型菜单笛卡尔积) 等无关视图重算 | MockData.swift 全域 | 拆子 store (messages/sidebar 各自 ObservableObject), 或侧栏只订阅投影 |
+| 8 | **粗粒度 `@Published` 单体**: ChatStore 30+ `@Published`, 流式每 chunk 触发 SidebarView (sorted+分桶+relativeTag)、ChatComposer (模型菜单笛卡尔积) 等无关视图重算 | MockData.swift 全域 | 拆子 store (messages/sidebar 各自 ObservableObject), 或侧栏只订阅投影 |
 | 9 | **流式期间滚动劫持**: `onChange(of: store.messages)` 每 chunk 强制 scrollTo bottom → 用户上滑读历史被反复拽回 | ChatView.swift:71-80 | 滚动前判定"是否接近底部" (offset 追踪), 上滑时暂停自动跟随 |
 | 10 | **会话切换全量重放 + 磁盘扫描**: 每次点侧栏会话 = loadMessages 重放全部 events 行 (逐条 JSON decode) + syncWorkspaceContext 扫盘 + scanExtensions + DB 读; events 表只增不减 (每工具 3+ 行 tool_update + 终态再存整条 message) | PersistenceStore.swift:343-404<br>MockData.swift:695-705,2105 | loadMessages 结果按会话缓存 (写入时失效); appendEvent 的 `SELECT MAX(seq)` 改内存游标; 规划 tool_update 历史压缩策略 |
-| 11 | **备份主线程同步执行**: 递归拷贝 attachments/sessions 在 @MainActor, 附件库长大后 UI 冻结 (代码注释已自知) | MockData.swift:466-491 | Task.detached 后台执行 + 完成回主线程刷新摘要; `backupRunning` 防重入保留 |
+| 11 | **备份主线程同步执行**: 递归拷贝 attachments/sessions 在 `@MainActor`, 附件库长大后 UI 冻结 (代码注释已自知) | MockData.swift:466-491 | Task.detached 后台执行 + 完成回主线程刷新摘要; `backupRunning` 防重入保留 |
 | 12 | **附件缩略图同步解码无缓存**: `NSImage(contentsOfFile:)` 每次渲染全图解码, 滚动历史 + 流式重算时反复 IO | ChatView.swift:278,300 | NSCache 按 path 缓存缩略图 (88×66 下采样) |
 | 13 | **QuickCapture 拒绝路径丢输入**: `submit()` 忽略 `submitCapture` 返回值, 被拒时面板照样关闭+清空文本 | QuickCaptureController.swift:218-226 | 返回 nil 时不 hide/不清空, 横幅提示后聚焦输入 |
 
@@ -98,7 +98,7 @@
 | #15 | appIsForeground/appIsActive 合并 | 无 (等价重构) |
 | #16 | persist() 集中包装: 日志 + 一次性横幅 | 写库失败注入 (冒烟只验成功路径不回归) |
 | #14 | ChatStore 拆分 (最大项, 建议单独小批: 先文件改名 → 再拆 SchedulerService/CaptureService) | 全量回归 |
-| #8 | 粗粒度 @Published 拆分 (与 #14 同期做, 拆分即顺手解决) | 全量回归 |
+| #8 | 粗粒度 `@Published` 拆分 (与 #14 同期做, 拆分即顺手解决) | 全量回归 |
 
 - 风险: 高。#14/#8 是结构手术, 建议放本批末位, 且 #14 单独立项为 P9.1 (拆分不动行为, 冒烟全量回归为门禁)。
 - 收口: 冒烟全绿 + 实机验证 (长回复流式流畅度 / 上滑阅读不被拽回 / 多会话切换延迟)。
@@ -111,13 +111,13 @@
 
 ---
 
-## 三、P9.1 — 结构手术计划 (#14 ChatStore 拆分 + #8 @Published 粒度)
+## 三、P9.1 — 结构手术计划 (#14 ChatStore 拆分 + #8 `@Published` 粒度)
 
 > 前提: Batch 1-3 已完成 (333 ALL PASS)。原则: **拆分不动行为** — 每小批以全量冒烟
 > (333 断言) 为门禁, 对外 API 尽量保持外观 (facade), 冒烟与视图改动最小化。
 > 目标终态: `Mock/MockData.swift` (2430 行) 消失, ChatStore 核心收敛到 ~1000 行。
 
-### 拆分目标 (按职责, 各自 @MainActor)
+### 拆分目标 (按职责, 各自 `@MainActor`)
 
 | 子模块 | 承载内容 | 预估行数 | 目标文件 |
 |--------|---------|---------|---------|
@@ -136,7 +136,7 @@
 | b. SchedulerService ✅ 2026-09-16 | 定时任务全链路抽离; ChatStore 持有并**转发** `scheduledTasks` 等 API (facade, 冒烟零改动) | fire 链路与 ChatStore 的 runningTurns/beginTurn 交叉引用 → 服务持有 store 弱引用, 只通过 store 公开接口回调 | 现有 fire/等待型断言回归 + runScheduledFire 无人值守断言 (T-P9b) |
 | c. KnowledgeStore + ModelStore ✅ 2026-09-16 | 知识/模型两域抽离; 物化下发 (refreshPIConfig) 落 ModelStore, ChatStore 转发 | 模型期望值 (userThinkingLevelPinned) 与事件上报归并耦合在 ChatStore delegate → 边界: 归并留 ChatStore, 状态与菜单进 ModelStore | 现有 T21/T22/T22b/T23 + 蒸馏相关断言回归 |
 | d. CaptureService + BackupService ✅ 2026-09-16 (#17 已清) | 两个小域抽离; #17 遗留: ScheduledView "无人值守"开关语义清理 (fire 恒 unattended 后开关无效 → 移除或改为提示文案) | 无 | T27/T28 断言回归 |
-| e. #8 粒度 (收尾) ✅ 2026-09-16 | 子 store 各自 ObservableObject, 视图直订: SidebarView 订阅 chats/projects 投影 (SidebarModel)、ChatComposer 模型菜单直订 ModelStore (ModelMenuSection) — 消除"流式每 chunk 全 UI 重算"。注: 其余面板仍走 facade + objectWillChange 转发 (逐步), 视图接线改动冒烟不可达, 需实机验证 | 视图层改动面大; facade 转发属性不能再是 @Published, 需逐视图核对订阅源 | 全量回归 + 实机: 流式期侧栏/菜单不重算 (Instruments Core AnimationFPS) |
+| e. #8 粒度 (收尾) ✅ 2026-09-16 | 子 store 各自 ObservableObject, 视图直订: SidebarView 订阅 chats/projects 投影 (SidebarModel)、ChatComposer 模型菜单直订 ModelStore (ModelMenuSection) — 消除"流式每 chunk 全 UI 重算"。注: 其余面板仍走 facade + objectWillChange 转发 (逐步), 视图接线改动冒烟不可达, 需实机验证 | 视图层改动面大; facade 转发属性不能再是 `@Published`, 需逐视图核对订阅源 | 全量回归 + 实机: 流式期侧栏/菜单不重算 (Instruments Core AnimationFPS) |
 
 ### 关键约束
 
