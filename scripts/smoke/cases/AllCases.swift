@@ -66,6 +66,7 @@ extension SmokeMain {
             caseSentMemory,
             caseAgentTeam,
             caseBoot,
+            caseSound,
             caseSecretVault,
         ]
     }

@@ -231,6 +231,11 @@ final class ChatStore: ObservableObject {
 
     func setTurnLimitNotice(_ text: String, isError: Bool = true) {
         turnLimitNotice = (text, isError)
+        // ⚠️ 这里**刻意不发声**（2026-11-28 定，语音服务里已经没有 `error` 这一条）。
+        //    它看着像"任务失败"，其实 `isError` 默认 true、13 个调用点里绝大多数是**拦你的操作**：
+        //    并发到上限、模型不支持图片、单条超 N 张图、侧问条件不满足 —— 人就在屏幕前，
+        //    提示条也已经在写，再来一句"这事没成"纯属噪音（一次粘 6 张图就会听见）。
+        //    "这一轮以失败告终"目前**没有信号**；要加得先补那个信号，别挂在这里。
         turnLimitNoticeTask?.cancel()
         turnLimitNoticeTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -884,6 +889,17 @@ final class ChatStore: ObservableObject {
                 typeRaw: store.loadSettingText(key: ComputerSettings.typeKey),
                 keysRaw: store.loadSettingText(key: ComputerSettings.keysKey))
             ComputerSettings.shared.onPersist = { [weak self] key, value in
+                self?.persistence?.saveSettingText(key: key, value: value)
+            }
+            // 声音（2026-11-27 建 / 11-28 扩成语音 + 键盘两族）。与上面同一张表、同一套落盘口子。
+            // ⚠️ 默认全关见 `SoundSettings` 文件头：启动页改成每次都播之后，
+            //    启动音默认开 = 每次开 App 都在办公室里响一声。
+            // 键清单只有 `SoundSettings.allKeys` 一份 —— 以后加一个键不用动这里。
+            SoundSettings.shared.restore(
+                Dictionary(SoundSettings.allKeys.compactMap { k in
+                    store.loadSettingText(key: k).map { (k, $0) }
+                }, uniquingKeysWith: { first, _ in first }))
+            SoundSettings.shared.onPersist = { [weak self] key, value in
                 self?.persistence?.saveSettingText(key: key, value: value)
             }
             // ⚠️ 这两行的**顺序**不能换:
@@ -2810,8 +2826,15 @@ final class ChatStore: ObservableObject {
 
     /// P19: 人拍板（忽略 / 采纳）。`decided_at` 只在**人**这一侧写 —— 模型自己改状态不算决定。
     func setFindingStatus(_ id: UUID, status: FindingStatus) {
+        // ⚠️ 必须在 `reloadFindings()` **之前**读 `findings` —— 之后读到的已经是新状态，
+        //    就永远分不清"人有没有否掉一个带了方案的结论"。
+        // 判据是「**有方案**且被忽略」：只有结论的日报（`plan` 为空）每忽略一条都会误报一次。
+        let declined = status == .dismissed
+            && findings.first(where: { $0.id == id }).map { !$0.plan.isEmpty } == true
         try? persistence?.setFindingStatus(id: id, status: status, at: Date())
         reloadFindings()
+        // 「助理给了方案、人把它否了」= 有始有终但这事没办成 —— 语音服务里唯一的这类时刻。
+        if declined { Sfx.shared.speak(.declined) }
     }
 
     // MARK: - P19.2 S15b 飞书机器人
@@ -3143,7 +3166,13 @@ extension ChatStore: AgentTransportDelegate {
                 setToolPhaseIn(&liveTurns[sid, default: []], toolId, phase)
             }
             persistOrNotify(L("工具相位落库")) { try persistence?.appendToolUpdateEvent(sessionId: sid, toolId: toolId, phase: phase) }
-            if case .awaitingApproval = phase { approvalBlocked.insert(sid) }   // P8-T26
+            if case .awaitingApproval = phase {
+                approvalBlocked.insert(sid)   // P8-T26
+                // 语音（2026-11-28）：回合**卡在这一步等你** —— 最货真价实的一种"等你"，
+                // 而且人往往已经走开了（等它跑完去泡了杯茶）。
+                // 频控在 `Sfx.cooled`（30 秒）：一次能连弹十几张卡，不去重就是连环报。
+                Sfx.shared.speak(.waiting)
+            }
 
         case .extensionNotify(let type, let message):
             // P6.0②: 扩展 fire-and-forget 通知 → 底栏横幅 (8s 自清; error/warning 用错误样式)。
@@ -3249,6 +3278,15 @@ extension ChatStore: AgentTransportDelegate {
                         notifyCompletion(sid: sid, title: title, elapsed: elapsed, projection: proj)
                     }
                 }
+                // 语音（2026-11-28）：**只有够长的回合才说话**。
+                //
+                // 门槛比通知那条（1 秒）高得多，是有意的：20 秒以下的回合，人还在屏幕前盯着，
+                // 说一声「完成了」只是噪音；更糟的是连续问几个问题会连响几次
+                // —— 那是"语音"最快被关掉的方式，而关掉之后连真正该报的那次也一起没了。
+                //
+                // 也**不判前台**：通知是"提醒你在别处"，看前台；语音是"汇报我干完了"，
+                // 你在不在都一样该说 —— 不然设置里那个开关在前台永远试不出效果。
+                if elapsed >= 20 { Sfx.shared.speak(.done) }
             }
             liveTurns[sid] = nil   // 产出已落库, 镜像即弃 (库为准)
             if injectedTurnSid == sid { injectedTurnSid = nil }
@@ -3302,6 +3340,11 @@ extension ChatStore: AgentTransportDelegate {
     /// 频控（同指纹不重发 / 同任务 30 分钟）**不在这里判** —— 判据在 `WatchFindingService.plan`，
     /// 到这里就是"决定已经是要发"。
     func notifyWatchFinding(_ f: AgentFinding, taskName: String) {
+        // 语音（2026-11-28）：**只有真需要你拍板时才说话**。
+        // `plan` 为空 = "只有结论"，那不需要你做什么，报一句"等你"是假警报。
+        // ⚠️ 放在 `completionNotificationsEnabled` 之前：那个开关管的是**系统通知**，
+        //    语音有自己的一套（`voiceEnabled` + 勾选），两件事不该互相牵连。
+        if !f.plan.isEmpty { Sfx.shared.speak(.waiting) }
         guard completionNotificationsEnabled else { return }
         let tail = f.plan.isEmpty ? L("只有结论") : String(format: L("方案 %lld 步"), f.plan.count)
         Task { await CompletionNotifier.shared.postFinding(

@@ -22,6 +22,12 @@ import SwiftUI
 ///    ⇒ 分类的判据不是"代码里 section 的先后"，而是**用户切过去时那一坨有多满**。
 enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     case general     = "通用"
+    /// 2026-11-28: 声音从「通用」里拆出来独立成页。
+    ///
+    /// **为什么紧挨着「通用」而不是排到最后**：它本来就是「通用」里的一段
+    /// （外观 / 语言 / 声音是同一族 —— 这台 App 长什么样、说什么话、发出什么声音）。
+    /// 拆出去的分类紧挨着原位置，用户不会去找。内容也够满：语音服务五个时刻 + 键盘音 + 两档音量。
+    case audio       = "音频"
     case model       = "模型"
     case integration = "集成"
     case data        = "数据"
@@ -39,6 +45,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .general:     "slider.horizontal.3"
+        case .audio:       "speaker.wave.2"
         case .model:       "cpu"
         case .integration: "puzzlepiece.extension"
         case .data:        "externaldrive"

@@ -10,10 +10,11 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var store = ChatStore()
-    /// 启动页的开关。判据在 `BootGate`（只播一次 / 版本号变了才再播 / DEBUG 恒播）。
-    /// ⚠️ 初值必须**同步**求出来（不能用 `onAppear` 再决定）：晚一帧就是"先看见主界面、
-    ///    再被盖住"，闪一下。
-    @State private var showBoot = BootGate.shouldPlay()
+    /// 启动页的开关 —— **恒 true**（2026-11-27 boss 定：每次冷启动都播，不再分"首次/版本变了"）。
+    /// 想跳过一次：任意键鼠 / 右上角 `SKIP`，都是 0 帧消失。
+    /// ⚠️ 初值必须是字面量而不能在 `onAppear` 里再决定：晚一帧就是"先看见主界面、
+    ///    再被盖住"，闪一下。原先这里求 `BootGate.shouldPlay()`，那套 gate 已整层删除。
+    @State private var showBoot = true
 
     var body: some View {
         Group {
@@ -51,6 +52,13 @@ struct ContentView: View {
             }
             MiniWindowController.shared.attach(store: store)
             QuickCaptureController.shared.install(store: store)   // P8-T27: 全局热键 + 捕获条
+            // 声音（2026-11-27）：监听 keyDown/keyUp（开关关着时监听仍在，但一声不响——
+            // 监听器只做记账，真播放由 `Sfx` 内部的开关判）。
+            // ⚠️ 引擎放到 0.1s 之后起：音频 HAL 初始化要几十毫秒，卡在启动页第一帧前面就是白等。
+            KeyboardSound.install()
+            if SoundSettings.shared.keyEnabled || SoundSettings.shared.voiceEnabled {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { Sfx.shared.prepare() }
+            }
             CompletionNotifier.shared.onOpen = { sid in
                 store.selectConversation(sid)
                 if store.miniMode { store.miniMode = false }   // 通知跳转 → 还原主窗口

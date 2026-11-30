@@ -47,6 +47,8 @@ struct SettingsView: View {
     // P18 computer use: 开关与作用域 (单例 —— 与 `AppearanceModel.shared` 同款,
     // spawn 那一侧读的是同一份, 所以改完下一轮就生效, 不需要再往 ChatStore 上补一次)
     @ObservedObject private var computer = ComputerSettings.shared
+    /// 声音（2026-11-27）：键盘音开关 / 轴体 / 音量 / 启动页音效。与 `AppearanceModel` 同款单例。
+    @ObservedObject private var sound = SoundSettings.shared
     /// 「这个 App 上次读成什么样」—— helper 写在磁盘上的观测, 打开设置页时读一次。
     /// ⚠️ 一次读全, 不在行里读: 读健康目录是逐个 bundle 一个文件。
     @State private var computerHealth: [String: ComputerSettings.ReadHealth] = [:]
@@ -92,6 +94,10 @@ struct SettingsView: View {
                     notificationSection
                     residentSection   // P19 S7: 登录项（助理巡检的"常驻"靠它）
                     captureSection
+                case .audio:
+                    // 2026-11-28: 声音从「通用」拆出来独立成页（判据见 `SettingsCategory.audio`）。
+                    voiceSection
+                    keyboardSection
                 case .model:
                     modelSection
                 case .integration:
@@ -1306,6 +1312,82 @@ struct SettingsView: View {
     // MARK: - 并发上限
 
     // MARK: - 锁屏运行 (2026-10-27: 有回合在途时别让机器睡过去)
+
+    // MARK: - 音频（2026-11-28：从「通用」拆出来独立成页）
+
+    /// 语音服务：一个总闸 + 一档音量。
+    ///
+    /// ⚠️ 2026-11-30 砍掉中间那五行（每个时刻一行、带勾选与「试听」）。理由：五句是
+    /// **同一件事的五个时刻**，不存在"这句要那句不要"的真实需求 —— 那五行只是把
+    /// 一个二元开关摊成五份，还顺手给了五个误触面。想听效果就去用它，不用先试听。
+    ///
+    /// ⚠️ **砍界面不等于清数据**：`voiceCues` 仍然读、仍然被 `allows()` 判（P11 判据①）。
+    ///    老库里勾掉的项照样生效；只是不再有入口去改它 —— 现在的语义是"全都开"。
+    private var voiceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            settingRow(title: "语音服务",
+                       detail: "启动页、任务完成、等你拍板、方案被否 —— 四个时刻，助理会用英文说一句") {
+                Toggle("", isOn: $sound.voiceEnabled).labelsHidden()
+            }
+            Divider().overlay(CodexTheme.divider)
+            settingRow(title: "语音音量",
+                       detail: "比键盘音高得多是有意的：人声要隔着桌子听清，键盘音只是陪伴") {
+                HStack(spacing: 10) {
+                    Slider(value: $sound.voiceVolume, in: 0 ... 100, step: 5)
+                        .frame(width: 130)
+                    Text("\(Int(sound.voiceVolume.rounded()))")
+                        .font(CodexTheme.fontMonoXs)
+                        .foregroundStyle(CodexTheme.textMuted)
+                        .frame(width: 24, alignment: .trailing)
+                }
+            }
+        }
+        .settingsCard()
+    }
+
+    /// 键盘音：开关 + 轴体 + 音量。**默认关** —— 干净输入是很多人的默认期待。
+    private var keyboardSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            settingRow(title: "机械键盘音",
+                       detail: "敲键盘时发声：按下是触底、抬起是回弹（红轴那种「咚…哒」两下）。不区分键位——真键盘也不知道你按了哪个键") {
+                Toggle("", isOn: $sound.keyEnabled).labelsHidden()
+            }
+            Divider().overlay(CodexTheme.divider)
+            settingRow(title: "轴体", detail: "四把键盘的音色。换轴会立刻响一下——声音就是一张参数表，改数不改代码") {
+                CodexPillMenu {
+                    // ⚠️ `Menu` 里只能放 Button / Toggle / Picker / Link（放 Text.tag 会整列变灰）
+                    ForEach(SfxAxis.allCases) { a in
+                        Button {
+                            sound.axis = a
+                            Sfx.shared.previewKey(a)
+                        } label: {
+                            Text((sound.axis == a ? "✓ " : "") + a.label)
+                        }
+                    }
+                } label: {
+                    Text(sound.axis.label)
+                }
+                .fixedSize()
+            }
+            Text(sound.axis.hint)
+                .font(.system(size: 11))
+                .foregroundStyle(CodexTheme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().overlay(CodexTheme.divider)
+            settingRow(title: "键盘音量",
+                       detail: "键盘音是陪伴，不该盖过播客。启动页收场时那记落键也走这一档") {
+                HStack(spacing: 10) {
+                    Slider(value: $sound.volume, in: 0 ... 100, step: 5)
+                        .frame(width: 130)
+                    Text("\(Int(sound.volume.rounded()))")
+                        .font(CodexTheme.fontMonoXs)
+                        .foregroundStyle(CodexTheme.textMuted)
+                        .frame(width: 24, alignment: .trailing)
+                }
+            }
+        }
+        .settingsCard()
+    }
 
     private var lockScreenSection: some View {
         VStack(alignment: .leading, spacing: 12) {

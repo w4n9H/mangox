@@ -5,7 +5,12 @@
 //  ── 这一屏的三条硬规矩（设计稿原文，缺一条它就是骗人的）────────────────────
 //  ① **每一行对应一次真实动作** —— 数据全部来自 `BootTrace`，这里**一个假动作都不许有**；
 //  ② **等它真完成才打勾** —— 本视图不推进任何一格，只负责把 `BootTrace` 的相位画出来；
-//  ③ **任意键鼠输入立刻消失**，`SKIP` 常驻右上角，版本号变了才再播一次（`BootGate`）。
+//  ③ **任意键鼠输入立刻消失**，`SKIP` 常驻右上角。
+//
+//  ⚠️ **每次冷启动都播**（2026-11-27 boss 定，推翻了设计稿原始的"只播一次 / 版本变了才再播"）：
+//     那五行本来就是"这一次启动正在恢复什么"的实时汇报，只播一次等于日常启动全程没有遮盖，
+//     用户看到的是半成品界面直接跳成成品。代价是每次多等约 3.5 秒 —— boss 认这个代价。
+//     `boot.lastShownVersion` 这个键**不再有消费者**，留作脏数据（删它要写一次性清理，不值）。
 //
 //  ── 为什么它自己这套配色不搬进 `CodexTheme` ────────────────────────────────
 //  正文那套 token 是**面链**（bgBase < bgSidebar < bgChat < …），改一个全 App 跟着变；
@@ -129,32 +134,6 @@ private enum BC {
         let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         return isDark ? NSColor(white: 1, alpha: 0.045) : NSColor(white: 0, alpha: 0.03)
     })
-}
-
-// MARK: - 只播一次
-
-enum BootGate {
-    /// 记住"上次播过的版本号"。丢了的代价只是多播一次，所以走 `UserDefaults` 就够了。
-    ///
-    /// ⚠️ 之所以不走 settings 表（仓里其它设置都在那儿）：这个判据要在 `ChatStore` 建出来
-    ///    **之前**就有答案 —— 晚一帧就是"先看见主界面、再被盖住"，闪一下。
-    static let versionKey = "boot.lastShownVersion"
-
-    static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-    }
-
-    static func shouldPlay() -> Bool {
-        #if DEBUG
-        return true   // 开发构建恒播：否则每改一点东西都要先 `defaults write` 一次才看得见
-        #else
-        return UserDefaults.standard.string(forKey: versionKey) != appVersion
-        #endif
-    }
-
-    static func markShown() {
-        UserDefaults.standard.set(appVersion, forKey: versionKey)
-    }
 }
 
 // MARK: - 窗口外壳（红绿灯 + 工具栏）
@@ -428,13 +407,18 @@ struct BootView: View {
 
     // MARK: 文案（全部现算，不进 static let —— 见本地化第 ⑨ 条）
 
+    /// 版本号取自 Info.plist。`static let` 只缓存一次：它是构建期常量，不是用户数据，
+    /// 也不参与本地化（第 ⑨ 条禁的是"`L()` 落进 static let"，不是禁一切 static）。
+    private static let appVersion =
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+
     private var versionLine: String {
         #if arch(arm64)
         let chip = "APPLE SILICON"
         #else
         let chip = "INTEL"
         #endif
-        return "v" + BootGate.appVersion + " · " + chip
+        return "v" + BootView.appVersion + " · " + chip
     }
 
     private var counterLine: String {
@@ -462,6 +446,11 @@ struct BootView: View {
                                  "done": "\(trace.doneCount)",
                                  "engine": "\(trace.phase(.engine))",
                                  "slowmo": "\(BS.slowmo)"])
+        Sfx.shared.bootStart()      // 首次说「welcome to Mango X」，之后说「welcome back」（2026-11-28）
+        // ⚠️ 紧跟在 bootStart 之后，且**开关关着也要记**：
+        //    "第几次打开"是产品事实，不是音频的副作用。不记的话，你关着语音用两天再打开，
+        //    会听见「Boss, welcome to Mango X.」—— 仿佛又第一次见面。
+        SoundSettings.shared.markLaunched()
         keepChromeHidden()
         // 任何键鼠输入 ⇒ **0 帧内消失**（设计稿原文："不等动画播完"）。
         monitor = NSEvent.addLocalMonitorForEvents(
@@ -554,11 +543,11 @@ struct BootView: View {
         //    表现是"启动页没了、但工具栏和红绿灯也没了"。
         chromeTask?.cancel(); chromeTask = nil
         paceTask?.cancel(); paceTask = nil
-        BootGate.markShown()
 
         if instant {
             // 0 帧：壳和这一屏同一帧一起下台，不放转场（设计稿："不等动画播完"）。
-            // 也不交焦点 —— 用户已经在动键鼠了，这时候把光标塞进输入框是抢。
+            // 声音也必须**当场断掉** —— 页面没了还在响是最说不过去的一种残留。
+            Sfx.shared.bootStop()
             handOff(focus: false)
             return
         }
@@ -592,7 +581,12 @@ struct BootView: View {
         finished = true
         BootChrome.hide(false)
         onDone()
-        if focus { ComposerAnchor.focus() }
+        if focus {
+            // 收场的最后一声 = **你第一次敲键盘**（红轴那一下）：光标落进输入框，
+            // 声音也从"机器的"交到"你的"手上。
+            Sfx.shared.bootLand()
+            ComposerAnchor.focus()
+        }
     }
 
     /// 稿子那三下：58% 放到 1.45、78% 收到 .84、100% 回 1。
