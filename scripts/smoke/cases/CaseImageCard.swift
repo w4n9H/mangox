@@ -241,11 +241,12 @@ extension SmokeMain {
         //    而钱是按另一档扣的。0.4.1 的夹具写的是**模型名**（`image-01`）而不是 rawValue，
         //    那时只有一档所以看不出来；现在它会解成 `.best`（错的），所以夹具也一并改了。
         let fastCall = imageCall(paths: ["out/x.png"], quality: .fast)
-        check(ImageCardTarget.quality(from: fastCall) == .fast,
-              "T-ICARD ⑤command 里的档位能读回 (实测 \(ImageCardTarget.quality(from: fastCall)))")
         let bestCall = imageCall(paths: ["out/y.png"], quality: .best)
-        check(ImageCardTarget.quality(from: bestCall) == .best,
-              "T-ICARD ⑤反例: best 也读得回（不是恒返回某一个值）")
+        // 一正一反合成一条: fast 读得回 + best 也读得回 —— 后者钉住"不是恒返回某一个值"。
+        checkMirror(ImageCardTarget.quality(from: fastCall) == .fast,
+                    ImageCardTarget.quality(from: bestCall) == .best,
+                    "T-ICARD ⑤command 里的档位两个档都读得回（不是恒返回某一个值）实测 "
+                    + "\(ImageCardTarget.quality(from: fastCall)) / \(ImageCardTarget.quality(from: bestCall))")
         // 没有 command（老消息）⇒ 回落 best，卡头不许空着。
         let noCommand = ToolCall(kind: .imageGen, title: "猫", command: nil,
                                  phase: .done, imagePaths: [])
@@ -295,10 +296,10 @@ extension SmokeMain {
         check(ShareCardText.stripWidth(itemCount: 0) == 0,
               "T-ICARD ⑧没有图 ⇒ 宽度 0（不占位）")
         // 单张**不撑满**：撑满会得到 240×240 的图居中夹在两百多 pt 空白里。
-        check(ShareCardText.stripWidth(itemCount: 1) == Tune.imageCardHeight,
-              "T-ICARD ⑧单张宽度 = 图高（正方形，不撑满内容区）实测 \(ShareCardText.stripWidth(itemCount: 1))")
-        check(ShareCardText.stripWidth(itemCount: 1) < contentW,
-              "T-ICARD ⑧反例: 单张确实比内容区窄（不是恒等于内容宽）")
+        checkMirror(ShareCardText.stripWidth(itemCount: 1) == Tune.imageCardHeight,
+                    ShareCardText.stripWidth(itemCount: 1) < contentW,
+                    "T-ICARD ⑧单张宽度 = 图高且比内容区窄（正方形，不撑满）实测 "
+                    + "\(ShareCardText.stripWidth(itemCount: 1)) / 内容区 \(contentW)")
         check(ShareCardText.stripWidth(itemCount: 2) == Tune.imageCardHeight * 2 + 4,
               "T-ICARD ⑧2 张并排（两格 + 一个缝）实测 \(ShareCardText.stripWidth(itemCount: 2))")
         // 3 张起就超内容宽 ⇒ 封顶。6 张是 3 列 2 行，宽度仍是封顶值（行数不加宽）。

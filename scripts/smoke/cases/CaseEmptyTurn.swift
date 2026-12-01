@@ -135,7 +135,7 @@ extension SmokeMain {
         guard let sid = store.selectedConversationId else {
             check(false, "T-EMPTYTURN 前置: 会话已建"); report()
         }
-        check(store.messages.isEmpty, "T-EMPTYTURN 前置: 新会话无消息")
+        setup(store.messages.isEmpty, "T-EMPTYTURN 前置: 新会话无消息")
 
         store.transport(mock, didEmit: .emptyTurn(model: "minimax/MiniMax-M3.1-Flash-Preview"))
         let shown = store.messages.last

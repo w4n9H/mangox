@@ -71,7 +71,7 @@ extension SmokeMain {
                                     withIntermediateDirectories: true)
             try? "## 目标\n保证 CI 是绿的".write(toFile: p, atomically: true, encoding: .utf8)
         }
-        check(fm.fileExists(atPath: newLedger) && fm.fileExists(atPath: oldLedger),
+        setup(fm.fileExists(atPath: newLedger) && fm.fileExists(atPath: oldLedger),
               "T-LIFE 甲前置: 账本新旧两份都在（旧的那份才是回落的靶子）")
 
         // ── 甲⑤~⑦ 的**前提**：删除半径的后半（jsonl / 库里的三张表 / 快照目录） ──────
@@ -111,7 +111,7 @@ extension SmokeMain {
             && ((try? store.persistence?.loadFindings().count) ?? 0) == 1
             && ((try? store.persistence?.loadFindingActions().count) ?? 0) == 1
             && ((try? store.persistence?.tokenUsage(taskId: aTask.id, day: tokenDay)) ?? 0) == 42
-        check(seedsOK,
+        setup(seedsOK,
               "T-LIFE 甲⑤~⑦ 前置: jsonl / findings+actions / token 日账 / undo 目录 四样都造出来了")
 
         // **传 false** —— 助理这个参数应当被忽略

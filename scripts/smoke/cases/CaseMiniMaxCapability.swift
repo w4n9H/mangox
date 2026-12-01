@@ -131,11 +131,12 @@ extension SmokeMain {
         //    跟着设置走 —— 不同步的后果是"设置改了、真跑的还是老档位"，而那是本轮
         //    那个 bug 的另一种形态（用户以为改了，其实没生效）。
         mm.restore([MiniMaxSettings.imageQualityKey: "fast"])
-        check(mm.imageQualitySnapshot == .fast,
-              "T-MINI ④快照跟随设置（fast）实测 \(mm.imageQualitySnapshot.rawValue)")
+        let snapFast = mm.imageQualitySnapshot
         mm.restore([MiniMaxSettings.imageQualityKey: "best"])
-        check(mm.imageQualitySnapshot == .best,
-              "T-MINI ④反例: 快照也跟着回到 best（不是恒返回某一个值）实测 \(mm.imageQualitySnapshot.rawValue)")
+        let snapBest = mm.imageQualitySnapshot
+        checkMirror(snapFast == .fast, snapBest == .best,
+                    "T-MINI ④快照跟着设置走（fast→best 都跟着变，不是恒返回某一个值）实测 "
+                    + "\(snapFast.rawValue) / \(snapBest.rawValue)")
         mm.restore([MiniMaxSettings.asrLanguageKey: "xx",
                     MiniMaxSettings.imageQualityKey: "4k"])
         check(mm.asrLanguage == .auto && mm.imageQuality == .best,

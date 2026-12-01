@@ -20,50 +20,55 @@ extension SmokeMain {
         print("== T-SPEECH 语音输入: 权限三态 / 电平 / 计时 / 光标插入 / multipart ==")
 
         // ── ① 权限三态 ────────────────────────────────────────────────────────
-        check(SpeechInput.permission(from: .authorized) == .granted, "T-SPEECH ①authorized → granted")
-        check(SpeechInput.permission(from: .notDetermined) == .undetermined,
-              "T-SPEECH ①notDetermined → undetermined (还没问过, 要问)")
-        check(SpeechInput.permission(from: .denied) == .denied, "T-SPEECH ①denied → denied")
-        // `.restricted` 归 denied: 用户改不了（家长控制/策略），但结果一样是用不了。
-        check(SpeechInput.permission(from: .restricted) == .denied,
-              "T-SPEECH ①restricted 也归 denied (结果一样, 别让界面多一种状态)")
+        // 一张表: 系统四态 → 我们的三态。`.restricted` 归 denied —— 用户改不了（家长控制/策略），
+        // 但结果一样是用不了。摊成四条只是把同一个映射写四遍。
+        checkTable("T-SPEECH ①系统四态 → 三态 (restricted 也归 denied)", [
+            ("authorized", "granted", String(describing: SpeechInput.permission(from: .authorized))),
+            ("notDetermined", "undetermined",
+             String(describing: SpeechInput.permission(from: .notDetermined))),
+            ("denied", "denied", String(describing: SpeechInput.permission(from: .denied))),
+            ("restricted", "denied", String(describing: SpeechInput.permission(from: .restricted))),
+        ])
 
         // ── ② 电平 ────────────────────────────────────────────────────────────
-        check(SpeechInput.meterLevel(fromAveragePower: -160) == 0, "T-SPEECH ②-160 dB → 0")
-        check(SpeechInput.meterLevel(fromAveragePower: -50) == 0, "T-SPEECH ②-50 dB 是静音地板 → 0")
-        check(SpeechInput.meterLevel(fromAveragePower: 0) == 1, "T-SPEECH ②0 dB → 1")
-        check(abs(SpeechInput.meterLevel(fromAveragePower: -25) - 0.5) < 0.001,
-              "T-SPEECH ②-25 dB 落在中间 (实测 \(SpeechInput.meterLevel(fromAveragePower: -25)))")
-        check(SpeechInput.meterLevel(fromAveragePower: 12) == 1,
-              "T-SPEECH ②超过 0 dB 夹到 1 (实测会到 +6, 不夹就把条撑出框)")
+        // 一张表: 分贝 → 0…1 的条。静音地板归 0、超过 0 dB 夹到 1（不夹就把条撑出框）。
+        func level(_ db: Double) -> String {
+            String(format: "%.2f", Double(SpeechInput.meterLevel(fromAveragePower: db)))
+        }
+        checkTable("T-SPEECH ②电平归一 (-160/-50/0/-25/+12 dB)", [
+            ("-160 dB", "0.00", level(-160)),
+            ("-50 dB（静音地板）", "0.00", level(-50)),
+            ("0 dB", "1.00", level(0)),
+            ("-25 dB（落在中间）", "0.50", level(-25)),
+            ("+12 dB（夹到上限）", "1.00", level(12)),
+        ])
 
         // ── ③ 计时文案 ─────────────────────────────────────────────────────────
-        check(SpeechInput.clockText(0) == "0:00 / 1:00", "T-SPEECH ③0 秒")
-        check(SpeechInput.clockText(7) == "0:07 / 1:00", "T-SPEECH ③7 秒补零")
-        check(SpeechInput.clockText(59.9) == "0:59 / 1:00", "T-SPEECH ③59.9 向下取整, 不许提前跳 1:00")
-        check(SpeechInput.clockText(60) == "1:00 / 1:00", "T-SPEECH ③到顶")
-        check(SpeechInput.clockText(-3) == "0:00 / 1:00", "T-SPEECH ③负数夹到 0")
-        check(SpeechInput.maxSeconds == 60, "T-SPEECH ③上限 60 秒 (接口允许 500, 产品只要 60)")
+        checkTable("T-SPEECH ③计时文案 (0/7/59.9/60/-3 秒 与上限常量)", [
+            ("0 秒", "0:00 / 1:00", SpeechInput.clockText(0)),
+            ("7 秒（补零）", "0:07 / 1:00", SpeechInput.clockText(7)),
+            ("59.9 秒（向下取整, 不许提前跳 1:00）", "0:59 / 1:00", SpeechInput.clockText(59.9)),
+            ("60 秒（到顶）", "1:00 / 1:00", SpeechInput.clockText(60)),
+            ("-3 秒（夹到 0）", "0:00 / 1:00", SpeechInput.clockText(-3)),
+            ("上限常量（接口允许 500, 产品只要 60）", "60.0", String(SpeechInput.maxSeconds)),
+        ])
 
         // ── ④ 光标插入 ────────────────────────────────────────────────────────
-        var r = TextInsertion.insert("你好", into: "", at: 0)
-        check(r.text == "你好" && r.cursor == 2, "T-SPEECH ④空文本 → 插入, 光标在末尾 (实测 \(r))")
-        r = TextInsertion.insert("三", into: "一二", at: 2)
-        check(r.text == "一二三" && r.cursor == 3, "T-SPEECH ④末尾追加")
-        r = TextInsertion.insert("X", into: "一二三", at: 1)
-        check(r.text == "一X二三" && r.cursor == 2,
-              "T-SPEECH ④**插在中间**, 不覆盖后面的字 (实测 \(r.text))")
-        r = TextInsertion.insert("新", into: "一二三四", at: 1, length: 2)
-        check(r.text == "一新四" && r.cursor == 2,
-              "T-SPEECH ④有选区就**替换** (实测 \(r.text))")
-        r = TextInsertion.insert("尾", into: "一二", at: 99)
-        check(r.text == "一二尾" && r.cursor == 3,
-              "T-SPEECH ④越界 location 夹到末尾 (清空输入框后光标位置可能比文本长)")
-        r = TextInsertion.insert("Y", into: "一二", at: 1, length: 99)
-        check(r.text == "一Y" && r.cursor == 2, "T-SPEECH ④越界选区夹到行尾, 不多删")
-        // emoji 是 2 个 UTF-16 单元 —— 用 Character 计数会错位一格（真实踩法）。
-        r = TextInsertion.insert("Z", into: "🙂", at: 2)
-        check(r.text == "🙂Z" && r.cursor == 3, "T-SPEECH ④emoji 按 UTF-16 算 (实测 \(r))")
+        // 一张表: 插入位置与选区。同一个不变量（插在该在的地方、不覆盖不该覆盖的字），
+        // 只是输入不同。`@` 后面是光标位置 —— 错一格就会出现"插进了上一句中间"。
+        func ins(_ s: String, _ into: String, _ at: Int, _ len: Int = 0) -> String {
+            let r = TextInsertion.insert(s, into: into, at: at, length: len)
+            return "\(r.text)@\(r.cursor)"
+        }
+        checkTable("T-SPEECH ④光标插入 (空 / 末尾 / 中间 / 替换 / 越界 / emoji)", [
+            ("空文本", "你好@2", ins("你好", "", 0)),
+            ("末尾追加", "一二三@3", ins("三", "一二", 2)),
+            ("插在中间, 不覆盖后面的字", "一X二三@2", ins("X", "一二三", 1)),
+            ("有选区就替换", "一新四@2", ins("新", "一二三四", 1, 2)),
+            ("越界 location 夹到末尾", "一二尾@3", ins("尾", "一二", 99)),
+            ("越界选区夹到行尾, 不多删", "一Y@2", ins("Y", "一二", 1, 99)),
+            ("emoji 按 UTF-16 算（Character 计数会错位一格）", "🙂Z@3", ins("Z", "🙂", 2)),
+        ])
 
         // ── ⑤ multipart 字节 ──────────────────────────────────────────────────
         let payload = Data([0x00, 0x01, 0xFF, 0x41])   // 含 NUL 与 0xFF：二进制不许被"字符串化"弄坏

@@ -36,7 +36,7 @@ extension SmokeMain {
         let oldB15 = loaded15.first { $0.name == "B" }
         let oldSharedA15 = oldA15?.children.first { $0.name == "shared.txt" }?.id
         let oldSharedB15 = oldB15?.children.first { $0.name == "shared.txt" }?.id
-        check(oldSharedA15 != nil && oldSharedB15 != nil && oldSharedA15 != oldSharedB15,
+        setup(oldSharedA15 != nil && oldSharedB15 != nil && oldSharedA15 != oldSharedB15,
               "P14 合并 前置: A/B 各有一份同名 shared.txt 且身份本就不同")
 
         // 磁盘变动: A 里新增一个文件 / 删掉 top.txt
@@ -111,7 +111,7 @@ extension SmokeMain {
 
         // 最后这条是"合并 vs 整体替换"的喉咙: 重扫后顶层身份必须一模一样。
         let idsBefore15 = ws15Store.fileTree.map(\.id)
-        check(!idsBefore15.isEmpty, "P14 信号 前置: 顶层身份快照非空")
+        setup(!idsBefore15.isEmpty, "P14 信号 前置: 顶层身份快照非空")
         ws15Store.refreshWorkspace()
         check(ws15Store.fileTree.map(\.id) == idsBefore15,
               "P14 信号: ⌘R 重扫后顶层节点身份不变 (走合并; 回退成整体替换 ⇒ 这里立刻红)")

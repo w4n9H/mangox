@@ -1,8 +1,17 @@
 //
 //  SmokeCore.swift —— 冒烟的基础设施（2026-10-19 从 smokeMain.swift 拆出）
 //
-//  只放**与具体用例无关**的东西: check / report / fixtureDir / waitUntil / hasText / 失败现场修剪。
+//  只放**与具体用例无关**的东西: check / setup / checkMirror / report / fixtureDir / waitUntil /
+//  hasText / 失败现场修剪。
 //  ⚠️ 新用例请放 scripts/smoke/cases/, **不要**回填 smokeMain.swift（那里有体量棘轮门）。
+//
+//  三个记账口径（2026-12-01 压缩冒烟）:
+//   · `check`       —— 产品行为断言，**计入条数**（这才是 `recordedCount` 衡量的东西）。
+//   · `setup`       —— 夹具前置，**不计入条数**，失败照样红。守卫的是"夹具搭好了没有"，
+//                      不提供独立的失败模式；但**不能删**，删了以后一次夹具损坏会变成一屏
+//                      莫名其妙的红。
+//   · `checkMirror` —— 一正一反合成一条，**记为一条**，崩哪一半写在消息里。守的是同一个
+//                      失败模式的两端（"上面那条判据不是恒真的"），分开记只是让条数翻倍。
 //
 
 import Foundation
@@ -50,7 +59,7 @@ extension SmokeMain {
     /// 说明: 条数**不是** CI 时间的主因 —— 2707 条里 2647 条合计只占 5 秒, 耗时在 2 条重
     ///    断言与 `swiftc` 编译。这个数管的是**维护成本**（每条都要有人读、有人判断红了是
     ///    改坏了还是判据过期了）。
-    private static let recordedCount = 3131
+    private static let recordedCount = 3081
 
     @MainActor
     static func check(_ cond: Bool, _ what: String) {
@@ -65,6 +74,54 @@ extension SmokeMain {
         }
         print(line)
         if !cond { failures.append(what) }
+    }
+
+    /// 夹具前置：**不计入断言条数**，但失败照样让本次冒烟红。
+    ///
+    /// 为什么单独一个函数（2026-12-01，压缩冒烟）：这类语句守的是"夹具搭好了没有"，不是
+    /// 产品行为 —— 夹具没搭好时，后面的行为断言本来就会跟着红，所以它不提供**独立的失败
+    /// 模式**（条数记的是维护成本，见 `recordedCount` 的注释）。
+    /// ⚠️ **但不能删**：删了以后一次夹具损坏会变成七八条莫名其妙的红，定位成本反而更高。
+    ///    所以是"移出计数"，不是"移出测试"。
+    /// 成功时不打印（否则日志里一半是"前置 OK"，把真正的断言淹掉）。
+    @MainActor
+    static func setup(_ cond: Bool, _ what: String) {
+        guard !cond else { return }
+        print("FAIL - [前置] " + what)
+        failures.append("[前置] " + what)
+    }
+
+    /// 一正一反**合成一条**断言：正面（该有的有）+ 反面（不该有的没有）。
+    ///
+    /// 为什么合（2026-12-01）：这类成对断言守的是**同一个**失败模式的两端（"上面那条判据
+    /// 不是恒真的"），分开记会让条数翻倍而不增加独立失败模式。
+    /// 合成后**诊断力不降** —— 崩的是哪一半，直接写在消息里。
+    @MainActor
+    static func checkMirror(_ pos: Bool, _ neg: Bool, _ what: String) {
+        checkCount += 1
+        let ok = pos && neg
+        var line = (ok ? "PASS" : "FAIL") + " - " + what
+        if !ok { line += pos ? "（反面崩）" : (neg ? "（正面崩）" : "（两面都崩）") }
+        print(line)
+        if !ok { failures.append(what) }
+    }
+
+    /// 表驱动：**同一个函数**被喂 N 个输入、每个输入各断一条的，合成**一条**。
+    ///
+    /// 为什么合（2026-12-01 压缩冒烟）：这类不是 N 个失败模式，是**一个** —— "这个映射/换算
+    /// 对不对"，只是输入不同。摊成 N 条只让条数翻倍，不增加能红的东西。
+    /// 诊断力不降：失败时把**第一处不符**的输入/期望/实际打出来，一样的定位力。
+    /// ⚠️ 只在"同一函数、同一不变量"时用。`multipartBody` 那种"开头 / 字段序 / 文件名 /
+    ///    收尾 / 二进制原样"是**五个不同失败模式**，不许并表 —— 那会把"哪一面塌了"藏起来。
+    @MainActor
+    static func checkTable(_ what: String, _ rows: [(input: String, want: String, got: String)]) {
+        checkCount += 1
+        if let bad = rows.first(where: { $0.want != $0.got }) {
+            print("FAIL - \(what)（首个不符: \(bad.input) 期望 \(bad.want) 实际 \(bad.got)）")
+            failures.append("\(what)（\(bad.input)）")
+            return
+        }
+        print("PASS - \(what)（\(rows.count) 组）")
     }
 
     @MainActor

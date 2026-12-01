@@ -135,15 +135,15 @@ extension SmokeMain {
                           toolMsg("git status", .bash, parent: cmID),
                           textMsg("跑完了")]
         let bNested = TurnBillBuilder.bill(group: withNested, elapsed: nil, root: root)
-        check(bNested.calls == 1,
-              "T-BILL 内层调用不计数 (实测 \(bNested.calls), 期望 1 —— 3 说明把子卡算成了独立调用)")
         // 反例自证: 同一条消息只去掉 `parentId` ⇒ 它就该被数进去（否则上面的断言可能
-        // 因为"根本没数工具"而假绿）。
+        // 因为"根本没数工具"而假绿）。一正一反合成一条。
         let withoutParent = [textMsg("跑一下脚本", role: .user),
                              toolMsg("ls -la", .bash),
                              textMsg("跑完了")]
-        check(TurnBillBuilder.bill(group: withoutParent, elapsed: nil, root: root).calls == 1,
-              "T-BILL 反例: 没 parentId 的同一条 bash 照样计数 (钉住上一条不是假绿)")
+        let bFlat = TurnBillBuilder.bill(group: withoutParent, elapsed: nil, root: root)
+        checkMirror(bNested.calls == 1, bFlat.calls == 1,
+                    "T-BILL 内层调用不计数，没 parentId 的同一条 bash 照样计数 (实测 "
+                    + "\(bNested.calls) / \(bFlat.calls), 期望都是 1 —— 3 说明把子卡算成了独立调用)")
 
         // ⑪ 落痕（2026-11-26）: 一轮一行, 重启后仍读得出来。
         //    ⚠️ 判据读**每一轮各自的量**而不是汇总: 汇总对得上也可能是把某一行算了两遍,

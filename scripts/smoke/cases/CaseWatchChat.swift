@@ -134,7 +134,7 @@ extension SmokeMain {
         // 先跑一轮把日志会话建出来（`ensureLogSession` 只在 fire 里跑）。
         mock2.scriptedReply = { _ in "结论：达成\n证据：无\n方案：无" }
         store2.runScheduledFire(store2.scheduledTasks[ai2])
-        check(await waitUntil { store2.runningTurns.isEmpty },
+        setup(await waitUntil { store2.runningTurns.isEmpty },
               "T-WATCHCHAT ⑤前置: 第一次 fire 落定")
         guard let log2 = store2.scheduledTasks[ai2].logSessionId else {
             check(false, "T-WATCHCHAT ⑤前置: 日志会话已绑"); report()
@@ -144,7 +144,7 @@ extension SmokeMain {
         mock2.scriptedReply = { _ in String(repeating: "慢。", count: 30) }
         store2.beginTurn(sid: log2, prompt: "人在说话", ephemeral: false,
                          cwd: dir2, unattended: false)
-        check(store2.runningTurns.contains(log2), "T-WATCHCHAT ⑤前置: 对话轮真的在途")
+        setup(store2.runningTurns.contains(log2), "T-WATCHCHAT ⑤前置: 对话轮真的在途")
         let saidBefore = mock2.lastSentPrompt
         store2.runScheduledFire(store2.scheduledTasks[ai2])
         check(mock2.lastSentPrompt == saidBefore,
@@ -175,7 +175,7 @@ extension SmokeMain {
         guard let ci = store3.scheduledTasks.firstIndex(where: { $0.name == "Cron 跑批" }) else {
             check(false, "T-WATCHCHAT ⑥前置: Cron 任务已建"); report()
         }
-        check(store3.scheduledTasks[ci].kind == .execute,
+        setup(store3.scheduledTasks[ci].kind == .execute,
               "T-WATCHCHAT ⑥前置: 这一档是 Cron（不是助理 —— 否则下面那条判的是另一件事）")
         store3.runScheduledFire(store3.scheduledTasks[ci])
         check(mock3.boundSessionId == nil,

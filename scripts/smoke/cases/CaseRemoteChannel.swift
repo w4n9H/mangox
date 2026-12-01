@@ -233,7 +233,7 @@ extension SmokeMain {
 
         check(store.remoteBots.first { $0.id == botId }?.assistantId == assistantId,
               "T-REMOTE ⑤归属落在**机器人行**上（`assistant_id` 单值列 ⇒ 一个机器人只归一个助理）")
-        check(store.scheduledTasks[idx].logSessionId == nil,
+        setup(store.scheduledTasks[idx].logSessionId == nil,
               "T-REMOTE ⑤前置: 这个助理还没有日志会话（第一条飞书消息应当**顺手把它建出来**）")
 
         store.remote.ingest(RemoteInbound(botId: botId.uuidString, chatId: chatId,
@@ -244,7 +244,7 @@ extension SmokeMain {
               "T-REMOTE ⑤这个会话进了「最近来找过机器人」表（诊断用: 它证明连接真的通了；绑定不靠它）")
         guard let sid else { return }
         let began = await waitUntil { store.runningTurns.isEmpty }
-        check(began, "T-REMOTE ⑤这一轮跑完了（前置：后面的断言都依赖落定的回合）")
+        setup(began, "T-REMOTE ⑤这一轮跑完了（前置：后面的断言都依赖落定的回合）")
         // ⚠️ 不用 `filter { }`：Swift 6 的 `Sequence.filter(Predicate)` 重载会把尾随闭包抢走
         //    （报 "trailing closure passed to parameter of type 'Predicate<ChatMessage>'"）。
         func userText(_ m: ChatMessage) -> String? {

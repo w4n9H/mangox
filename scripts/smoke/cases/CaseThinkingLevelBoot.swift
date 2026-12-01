@@ -20,7 +20,7 @@ extension SmokeMain {
 
         // 停靠点: 上报无 supportedLevels (裸态) ⇒ 全集 —— 空集会让滑轨退化成单点、级别再也调不了
         let bare = s.menuModels[0]
-        check(bare.supportedLevels.isEmpty, "T13 上报条目无 supportedLevels (前置)")
+        setup(bare.supportedLevels.isEmpty, "T13 上报条目无 supportedLevels (前置)")
         check(thinkingStops(for: bare) == ThinkingLevel.allCases,
               "T13 裸态停靠点 = 全集 (空 ≠ 无级别可选)")
 

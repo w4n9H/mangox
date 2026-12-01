@@ -134,7 +134,7 @@ extension SmokeMain {
             return
         }
         let tdTask0 = td.scheduledTasks[tdTaskIdx]
-        check(tdTask0.lastRunAt == nil,
+        setup(tdTask0.lastRunAt == nil,
               "P15.9 fire 前置: 这条 dream 任务从没跑过 (下面才能区分\"没写\"与\"写了同一个值\")")
         check(td.scheduler.runTargetedDream(tdItem, stats: tdStats) == .started,
               "P15.9 fire: 正常一场 ⇒ `.started`")

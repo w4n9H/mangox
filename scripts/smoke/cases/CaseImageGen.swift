@@ -208,10 +208,9 @@ extension SmokeMain {
               "T-IMG ③e H3 形状（data[] 对象数组 + b64_json）取得出 base64")
         // ⚠️ 反例: 把 H3 的响应喂给老解析器、把老响应喂给 H3 解析器，**两条都必须失败**。
         //    这条是批 6 的核心判据 —— 两个口混用正是那次 `2013` 的成因，而它当时无灯可红。
-        check((try? MiniMaxImage.extractBase64(h3ok, quality: .fast)) == nil,
-              "T-IMG ③e 反例: H3 的响应被老解析器解，必须解不出来（不许两边都能解）")
-        check((try? MiniMaxImage.extractBase64(okJSON, quality: .best)) == nil,
-              "T-IMG ③e 反例: 老响应被 H3 解析器解，必须解不出来")
+        checkMirror((try? MiniMaxImage.extractBase64(h3ok, quality: .fast)) == nil,
+                    (try? MiniMaxImage.extractBase64(okJSON, quality: .best)) == nil,
+                    "T-IMG ③e 两个口的响应互解不出来（H3→老 / 老→H3 都必须失败，不许两边都能解）")
         // ⚠️ 单张失败：200 里夹着 `data[].error`（H3 的常态，`n>1` 时更是必然）
         let h3rejected = Data(#"{"data":[{"error":{"code":"1027","message":"output image failed content safety check"}}]}"#.utf8)
         do {
@@ -254,12 +253,12 @@ extension SmokeMain {
             check(fast["n"] == nil, "T-IMG ④fast: 不传 n（一次一张）")
             let fastAllowed: Set<String> = ["model", "prompt", "response_format"]
             let fastExtra = Set(fast.keys).subtracting(fastAllowed)
-            check(fastExtra.isEmpty,
-                  "T-IMG ④fast: 请求体不许有名单外的字段 (多出 \(fastExtra.sorted()))")
             var fastDirty = fast
             fastDirty["n"] = 1
-            check(!Set(fastDirty.keys).subtracting(fastAllowed).isEmpty,
-                  "T-IMG ④fast: 反例 —— 多一个 n 时封闭判据会红（否则它是恒真的假门）")
+            // 封闭集合 + 自证合成一条: 名单外的字段一个都不许有，且多插一个 n 时判据必须会红。
+            checkMirror(fastExtra.isEmpty,
+                        !Set(fastDirty.keys).subtracting(fastAllowed).isEmpty,
+                        "T-IMG ④fast: 请求体不许有名单外的字段，多一个 n 时判据会红 (多出 \(fastExtra.sorted()))")
         } else {
             check(false, "T-IMG ④fast: 请求体要能拼出来")
         }
@@ -284,12 +283,12 @@ extension SmokeMain {
             let bestAllowed: Set<String> = ["model", "prompt", "response_format",
                                             "aspect_ratio", "area", "disable_prompt_enhanced"]
             let bestExtra = Set(best.keys).subtracting(bestAllowed)
-            check(bestExtra.isEmpty,
-                  "T-IMG ④best: 请求体不许有名单外的字段 (多出 \(bestExtra.sorted()))")
             var bestDirty = best
             bestDirty["size"] = "4096x4096"
-            check(!Set(bestDirty.keys).subtracting(bestAllowed).isEmpty,
-                  "T-IMG ④best: 反例 —— 多一个 size 时封闭判据会红")
+            checkMirror(bestExtra.isEmpty,
+                        !Set(bestDirty.keys).subtracting(bestAllowed).isEmpty,
+                        "T-IMG ④best: 请求体不许有名单外的字段，多一个 size 时判据会红 "
+                        + "(多出 \(bestExtra.sorted()))")
         } else {
             check(false, "T-IMG ④best: 请求体要能拼出来")
         }

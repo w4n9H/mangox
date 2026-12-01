@@ -348,7 +348,7 @@ struct SmokeMain {
         store.selectConversation(sidC)
         store.draft = "占住并发再跑 fire"
         store.sendDraft()   // 1/1 满载
-        check(store.runningTurns.count == 1, "T9 占满前置")
+        setup(store.runningTurns.count == 1, "T9 占满前置")
         guard let t9i = store.scheduledTasks.firstIndex(where: { $0.name == "巡检" }) else { report() }
         let t9RunsBefore = store.scheduledTasks[t9i].runCount
         store.runScheduledFire(store.scheduledTasks[t9i])   // 巡检任务到点
@@ -1485,7 +1485,7 @@ struct SmokeMain {
             let store23 = ChatStore(transport: mock, dbPath: dir + "/t23mode.db", modelKeyStore: keys22)
             store23.addProject(title: "P7M4", path: dir + "/t23proj")
             let proj23 = store23.projects.first?.id
-            check(proj23 != nil, "T23 前置: smoke 库内真实建项目")
+            setup(proj23 != nil, "T23 前置: smoke 库内真实建项目")
             store23.selectedProjectId = proj23
             check(store23.agentMode == .standard, "T23 默认档 standard")
             store23.agentMode = .minimal
@@ -1691,7 +1691,7 @@ struct SmokeMain {
             store.transport(mock, didEmit: .streamEnded)
             check(!store.approvalBlocked.contains(sid26), "T26 streamEnded 兜底清除")
             store.transport(mock, didEmit: .toolUpdated(ToolCall(kind: .bash, title: "x", phase: .awaitingApproval)))
-            check(store.approvalBlocked.contains(sid26), "T26 重新置位 (删除用例前置)")
+            setup(store.approvalBlocked.contains(sid26), "T26 重新置位 (删除用例前置)")
             store.deleteConversation(sid26, deleteTranscript: false)
             check(!store.approvalBlocked.contains(sid26), "T26 删除会话清除")
 
@@ -1733,11 +1733,11 @@ struct SmokeMain {
             check(ids29.count == 2, "T29 夹具: 项目 + 2 会话")
             let att29 = ids29.map { ImagePipeline.attachmentsDirectory(sessionID: $0).path }
             let tr29  = ids29.map { PiRpcTransport.sessionFilePath(for: $0) }
-            check(att29.allSatisfy { FileManager.default.fileExists(atPath: $0) }
+            setup(att29.allSatisfy { FileManager.default.fileExists(atPath: $0) }
                   && tr29.allSatisfy { FileManager.default.fileExists(atPath: $0) },
                   "T29 前置: 2 个会话的附件目录与 transcript 都已落盘")
             let ps29 = store29.persistenceDebug
-            check(ids29.allSatisfy { ((try? ps29?.loadMessages(sessionId: $0))?.count ?? 0) > 0 },
+            setup(ids29.allSatisfy { ((try? ps29?.loadMessages(sessionId: $0))?.count ?? 0) > 0 },
                   "T29 前置: 带附件的消息已落库")
 
             store29.deleteProject(pid29, deleteTranscript: false)
@@ -1760,7 +1760,7 @@ struct SmokeMain {
             check(ids29b.count == 1, "T29b 夹具: 项目 + 1 会话")
             let att29b = ids29b.map { ImagePipeline.attachmentsDirectory(sessionID: $0).path }
             let tr29b  = ids29b.map { PiRpcTransport.sessionFilePath(for: $0) }
-            check(tr29b.allSatisfy { FileManager.default.fileExists(atPath: $0) }, "T29b 前置: transcript 已落盘")
+            setup(tr29b.allSatisfy { FileManager.default.fileExists(atPath: $0) }, "T29b 前置: transcript 已落盘")
             store29b.deleteProject(pid29b, deleteTranscript: true)
             check(tr29b.allSatisfy { !FileManager.default.fileExists(atPath: $0) },
                   "T29b 选『一并删除』⇒ transcript 已删")
@@ -1892,7 +1892,7 @@ struct SmokeMain {
             check(sid27b != nil && store27.projects[0].items.contains { $0.id == sid27b },
                   "T27 会话归入选定项目")
             check(mock27.lastAskApproval == false, "T27 第二次捕获仍无人值守")
-            check(await waitUntil { store27.runningTurns.isEmpty }, "T27 追加前置收尾")
+            setup(await waitUntil { store27.runningTurns.isEmpty }, "T27 追加前置收尾")
 
             // ④ 追加既有会话: 同 id / 无人值守 / 档位跟随不强改
             let sid27c = store27.submitCapture(text: "再追一条", target: .append(sessionId: sid27!))
@@ -1912,7 +1912,7 @@ struct SmokeMain {
             // 追加不强制 Minimal: 先显式推 .full 作实例基线 (真实池化路径 = 新实例建时带全局档位),
             // 追加后档位应保持 full 而非被改写 minimal
             store27.agentMode = .full
-            check(mock27.lastMode == .full, "T27 前置: 实例档位基线 full")
+            setup(mock27.lastMode == .full, "T27 前置: 实例档位基线 full")
             let sid27e = store27.submitCapture(text: "追加到普通", target: .append(sessionId: sid27d))
             check(sid27e == sid27d && mock27.lastMode == .full,
                   "T27 追加档位跟随会话 (不强改 Minimal)")
@@ -1966,7 +1966,7 @@ struct SmokeMain {
             check(await waitUntil { store9b.runningTurns.isEmpty }, "T-P9b 首回合收尾")
             let sid9b = store9b.selectedConversationId!
             let dbBefore = (try? store9b.persistenceDebug?.loadMessages(sessionId: sid9b))?.count ?? -1
-            check(dbBefore == 2, "T-P9b 前置: 库内 user+assistant 两条")
+            setup(dbBefore == 2, "T-P9b 前置: 库内 user+assistant 两条")
             store9b.regenerate()
             check(await waitUntil { store9b.runningTurns.isEmpty }, "T-P9b 重生成收尾")
             let dbAfter = (try? store9b.persistenceDebug?.loadMessages(sessionId: sid9b)) ?? []
@@ -4245,10 +4245,10 @@ struct SmokeMain {
             // 同族判据: 「持久化键不许是容器里的位置」= 键要**内容派生**, 不是"这次构造的产物"。
             let rootsA = noteStore.knowledge.noteKnowledgeBases
             let rootsB = noteStore.knowledge.noteKnowledgeBases
-            check(rootsA.map(\.id) == rootsB.map(\.id),
-                  "P15.1 T1b: 根 id 跨调用逐字相同 (实测 \(rootsA.map(\.id)) —— 折叠态以它当键)")
-            check(rootsA.allSatisfy { UUID(uuidString: $0.id) == nil },
-                  "P15.1 T1b 反例: 根 id 不是**裸 UUID** (那正是「每次构造都不一样」的形状)")
+            checkMirror(rootsA.map(\.id) == rootsB.map(\.id),
+                        rootsA.allSatisfy { UUID(uuidString: $0.id) == nil },
+                        "P15.1 T1b: 根 id 跨调用逐字相同、且不是**裸 UUID** "
+                        + "(实测 \(rootsA.map(\.id)) —— 折叠态以它当键)")
             // 项目根: 键派生自**项目 id**, 与**标题**无关 —— 标题是显示名、本来就可改;
             // 拿标题当键 ⇒ 改个名就把用户的折叠态丢了（而根还是同一个根）。
             noteStore.addProject(title: "T1b 项目", path: kbDir + "/t1bproj")
@@ -4587,7 +4587,7 @@ struct SmokeMain {
                                     status: .pending, sessionId: "sess-77")
             try? noteStore2.persistence?.appendNoteProposal(prop)
             let propErr = kn.adoptProposal(prop)
-            check(propErr == nil,
+            setup(propErr == nil,
                   "P17 sources 前置: 采纳 insight 提案成功（实测 \(String(describing: propErr))）")
             let propRev = revs(propRel).first { $0.content == "从提案来的内容\n" }
             check(propRev?.sources == propSrc && propRev?.origin == .dream,
@@ -5062,7 +5062,7 @@ struct SmokeMain {
                 // 再补种必须回来, 且只有一条。退回"一次性标记"的写法 ⇒ 这条立刻红。
                 dmRun.scheduler.scheduledTasks.removeAll { SchedulerService.isDreamTask($0) }
                 _ = try? dmRun.persistence?.deleteScheduled(id: dmTask.id)
-                check(dmRun.scheduledTasks.filter { SchedulerService.isDreamTask($0) }.isEmpty,
+                setup(dmRun.scheduledTasks.filter { SchedulerService.isDreamTask($0) }.isEmpty,
                       "P15.3 补种 前置: 那一行已被抹掉（这一步不经守卫, 模拟的是「表里没有」）")
                 dmRun.scheduler.seedDreamTaskIfNeeded()
                 let backCount = dmRun.scheduledTasks.filter { SchedulerService.isDreamTask($0) }.count
@@ -5803,7 +5803,7 @@ struct SmokeMain {
             let p16Dir = fixtureDir("p16panels")
             let p16Store = ChatStore(transport: MockTransport(), dbPath: p16Dir + "/p16.db",
                                      managedExtensionsDir: p16Dir + "/ext")
-            check(p16Store.panelsExclusive,
+            setup(p16Store.panelsExclusive,
                   "P14 互斥 前置: 初始态三块主区面板全关")
 
             // 顺序刻意"开过 Plugins 再点 Knowledge" —— 这正是实测踩到的路径
