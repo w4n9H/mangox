@@ -255,7 +255,7 @@ details.fold[open]>summary{margin-bottom:4px}
 <div class="eyebrow">P21 &nbsp;·&nbsp; 状态 <b>设计已定</b>&nbsp;·&nbsp; 单一来源 <b>本文件</b>&nbsp;·&nbsp; 2026-11-30</div>
 
 <h1>进去一条声音，出来一张图
-  <small>两件小事，<b>两个发起者</b> —— 这是全文唯一的骨架。<b>语音转文字由人发起</b>：它发生在模型<b>之前</b>，模型永远看不见 —— 按下麦克风 → 说话 → 文字 → 填进输入框 → 人改掉专名 → 回车，到"回车"这一步模型才第一次见到这段文字，而且<b>它看不出这是说的还是打的</b>。<b>生图由模型发起</b>：它发生在<b>工具面之内</b>，人永远看得见 —— 模型调 <code>generate_image</code>、花 0.143 元、出图、卡出现在对话区。<b>这个不对称决定了两件事长得完全不一样</b>：前者要一条录音链路 + 一道"绝不自动发送"的护栏（实测 12 句错 3 句，全错在专有名词上）；后者要一个工具 + 一个缓存键 + 一张卡。<b>第三块能力（音频生成）这次不做</b> —— 不是没想清楚，是想清楚之后判定<b>现在没有可用路径</b>：音乐 API 已对新用户下架（实测 <code>410</code> / <code>2153</code>），而剩下的"把字念成声"没有真实需求。整块沉到 §12 当未来计划，连同它的实测数据一起留着。<b>一个 MiniMax 底座，两件事共用一把 key、一套错误码翻译</b> —— 这把 key <b>独立于对话模型那把</b>：它住在 Keychain 的 <code>capability.minimax</code> 名下，在 <b>设置 → 音频</b> 里配，<b>不和 LLM 的 provider key 混用</b>（失效原因、额度、轮换周期都不一样，混成一份之后「为什么听不见了但对话正常」就查不清）。同理也不读 <code>auth.json</code> —— 那只是物化产物。⚠️ <b>img view 不许照抄 html view</b>：后者历史轮次必须退化成一行，因为屏外重建 <code>WKWebView</code> 会让滚动垮掉；前者必须<b>全量渲染</b>，因为 <code>NSImage</code> + 缩略缓存几乎不花钱，而「给你看的东西」被藏成文件名，等于这件事没做。</small>
+  <small>两件小事，<b>两个发起者</b> —— 这是全文唯一的骨架。<b>语音转文字由人发起</b>：它发生在模型<b>之前</b>，模型永远看不见 —— 按下麦克风 → 说话 → 文字 → 填进输入框 → 人改掉专名 → 回车，到"回车"这一步模型才第一次见到这段文字，而且<b>它看不出这是说的还是打的</b>。<b>生图由模型发起</b>：它发生在<b>工具面之内</b>，人永远看得见 —— 模型调 <code>generate_image</code>、花 0.025 元、出图、卡出现在对话区。<b>这个不对称决定了两件事长得完全不一样</b>：前者要一条录音链路 + 一道"绝不自动发送"的护栏（实测 12 句错 3 句，全错在专有名词上）；后者要一个工具 + 一个缓存键 + 一张卡。<b>第三块能力（音频生成）这次不做</b> —— 不是没想清楚，是想清楚之后判定<b>现在没有可用路径</b>：音乐 API 已对新用户下架（实测 <code>410</code> / <code>2153</code>），而剩下的"把字念成声"没有真实需求。整块沉到 §12 当未来计划，连同它的实测数据一起留着。<b>一个 MiniMax 底座，两件事共用一把 key、一套错误码翻译</b> —— 这把 key <b>独立于对话模型那把</b>：它住在 Keychain 的 <code>capability.minimax</code> 名下，在 <b>设置 → 音频</b> 里配，<b>不和 LLM 的 provider key 混用</b>（失效原因、额度、轮换周期都不一样，混成一份之后「为什么听不见了但对话正常」就查不清）。同理也不读 <code>auth.json</code> —— 那只是物化产物。⚠️ <b>img view 与 html view 是同一个形态</b>：最近一轮展开、历史轮次退化成一行 + 「预览」（2026-12-01 改 —— 最初写成"历史也真渲染"，理由是 <code>NSImage</code> 便宜；<b>便宜不等于有用</b>，回看时一张缩略图认不出细节却占掉十几行，见 §04）。<b>两者的高度不同</b>（240 / 400）：400 对一张 1:1 图太大，而 html 需要那么大才看得出页面长什么样。</small>
 </h1>
 
 <div class="metaline">
@@ -263,7 +263,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <span class="tag">语音输入 <b>点一下开始 / 再点结束</b></span>
   <span class="tag">识别结果 <b>填输入框，不发送</b></span>
   <span class="tag">生图 <b>显式工具，一次一张</b></span>
-  <span class="tag">img view <b>历史轮次不退化</b></span>
+  <span class="tag">img view 历史退化<b>成一行</b></span>
   <span class="tag">依赖 <b>零第三方 · 不加库不引 JS</b></span>
   <span class="tag">服务来源 <b>MiniMax · 页内写清</b></span>
   <span class="tag">凭据 <b>独立一把 · 语音图像同页配置</b></span>
@@ -279,14 +279,14 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><th>约束</th><th>为什么</th><th>逼出了什么设计</th></tr>
   <tr><td><b>① 录音只能由人按下才合法</b></td><td>麦克风权限、系统指示灯、以及"它是不是在偷听"这个疑虑，全都挂在<b>那一次点击</b>上。模型没有手，它不能替你按 —— 反过来，你也不会接受它在你没看着的时候自己开麦</td><td>语音输入<b>结构性不是工具</b>：它出现在输入框右边，模型既不能发起、也读不到"这话是说的"这件事</td></tr>
   <tr><td><b>② 说话这件事等不起</b></td><td>实测（2026-11-30）短句往返 <b>628 ms</b>（复用连接后 400–630 ms），而 curl 会报 1.9 s —— 那 1.5 s 是 curl 自己的 TLS 伪影。⚠️ <b>这几个数都是 Python 量的，Swift 侧没测</b></td><td>ASR 复用<b>连接池</b>（长生命周期的 <code>URLSession</code>，<b>零依赖</b>）；<b>预算不写死在文档里</b> —— 先在 App 内量一次再写，现在的数只能当量级</td></tr>
-  <tr><td><b>③ 画一张要花钱</b></td><td>H3 1K <b>0.143 元/张</b>、image-01 <b>0.025 元/张</b>。模型如果自己决定连画十张，就是一块四</td><td>生图<b>必须是显式工具</b>，不能是"检测到'画个图'就自动调"。一次一张，每次调用在卡上都看得见</td></tr>
+  <tr><td><b>③ 画一张要花钱</b></td><td><b>两档</b>：<code>best</code>（H3，1K）<b>0.143 元/张</b>，<code>fast</code>（image-01）<b>0.025 元/张</b> —— 差 5.7 倍。模型如果自己决定连画十张，是一块四或两毛五</td><td>生图<b>必须是显式工具</b>，不能是"检测到'画个图'就自动调"。一次一张，每次调用在卡上都看得见；<b>档位归设置、模型不能选</b>（2026-12-01 改 —— 原来档位是工具参数，而模型几乎总会自己传 <code>fast</code>，于是用户选的「最好」被静默覆盖，卡头写 fast、实际也走 fast、只有用户的选择没生效，差价 5.7 倍），卡头照写单价与档位</td></tr>
 </table></div>
 
 <p>⇒ 所以这不是"加两个功能"，而是<b>各开一头</b>：一头朝里（声音变成文字，进草稿），一头朝外（文字变成图，回对话）。两者唯一的共同点是<b>都在对话这一层收尾</b> —— 前者收在输入框，后者收在轮末那张卡。<b>音频生成本来想当第三头，这次砍掉</b>：音乐 API 已对新用户下架、剩下的语音合成没有真实需求，整块移到 §12。</p>
 
 <div class="call">
   <div class="lbl">一句话</div>
-  <p><b>语音转文字</b>：输入框右下加一支麦克风，点一下开始录、再点结束，识别结果<b>插进光标处、不自动发送</b>（实测 12 句错 3 句，全在专名上）；时长上限 <b>60 秒</b>。<b>生图</b>：新工具 <code>generate_image(prompt, quality?)</code>，<code>quality</code> 两档（<code>best</code> = H3 1K 0.143 元 / <code>fast</code> = image-01 0.025 元），一次一张，结果落进会话附件目录、按 <code>sha256(prompt|quality|model)</code> 会话内去重。<b>img view</b>：与 <code>HtmlPreviewCard</code> 平级的产物卡，<b>所有轮次都真渲染</b>（最近一轮 400pt、历史 200pt），点击复用 <code>ImageFullSheet</code>，悬停出「保存到工作区 / 复制提示词 / 改提示词」。一轮画了几张就<b>全都上卡</b>，按张数自动排成网格（1 张独占 · 2–3 横排 · 4 张 2×2 · 5–6 张 2 行 3 列 · 超出只画前 6 格）。<b>音频生成不做</b>（§12）。</p>
+  <p><b>语音转文字</b>：输入框右下加一支麦克风，点一下开始录、再点结束，识别结果<b>插进光标处、不自动发送</b>（实测 12 句错 3 句，全在专名上）；时长上限 <b>60 秒</b>。<b>生图</b>：新工具 <code>generate_image(prompt, quality?)</code>，<b>两档</b> —— 默认 <code>best</code>（<code>MiniMax-H3-Image</code>，1K，<b>0.143 元/张</b>）、可切 <code>fast</code>（<code>image-01</code>，<b>0.025 元/张</b>），<b>两档走的是两个不同的接口</b>（见 §02 更正块 ①），一次一张，结果落进会话附件目录、按 <code>sha256(prompt|model|session)</code> 会话内去重。<b>img view</b>：与 <code>HtmlPreviewCard</code> 平级的产物卡，<b>最近一轮展开 240pt</b>；<b>历史轮次退化成一行卡头</b>，点「预览」才展开、点「收起」收回（2026-12-01 改，理由见 §04）—— 点击复用 <code>ImageFullSheet</code>，悬停出「保存到工作区 / 复制提示词 / 改提示词」。一轮画了几张就<b>全都上卡</b>，按张数自动排成网格（1 张独占 · 2–3 横排 · 4 张 2×2 · 5–6 张 2 行 3 列 · 超出只画前 6 格）。<b>音频生成不做</b>（§12）。</p>
 </div>
 
 <h2><span class="n">01</span>需求与边界<span class="en">REQUIREMENT</span></h2>
@@ -377,12 +377,62 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><th>项</th><th><code>image-01</code></th><th><code>MiniMax-H3-Image</code></th></tr>
   <tr><td>延迟</td><td><b>17.5–17.9 s</b></td><td><b>6.3 s</b>（<code>area:"1K"</code> + <code>disable_prompt_enhanced:true</code>）</td></tr>
   <tr><td>默认输出</td><td>1024 × 1024</td><td><b>4096 × 4096</b>（不压 <code>area</code> 就是这个；13.2 s）</td></tr>
-  <tr><td>单价</td><td><b>0.025 元/张</b></td><td>1K / 2K <b>0.143</b> · 4K 0.452（限时 5 折 0.226）</td></tr>
+  <tr><td>单价</td><td><b>0.025 元/张</b></td><td>1K <b>0.143</b> · 2K 0.153 · 4K 0.452（限时 5 折 0.226）</td></tr>
   <tr><td>质量</td><td>干净但平：纯色壶身、光影正确、无畸变</td><td>明显高一档：釉面颗粒感、高光层次、壶身有厚度</td></tr>
   <tr><td class="sub">副作用</td><td class="sub">—</td><td class="sub"><b>它会自己加戏</b>：提示词没提，它在壶身画了一个蓝釉三角镶嵌。<code>disable_prompt_enhanced:true</code> 压不住</td></tr>
 </table></div>
 
+<p class="sub"><b>这张表的出处得说清（2026-12-01 复核）：</b>这些数是<b>在复数口 <code>images/generations</code> 上量的</b> —— 否则 H3 那两行根本取不到（单数口只会回 <code>2013</code>）。这反过来证明 H3 一直可用，出问题的是后来 Swift 侧接的那个端点（见下面那个更正块）。⚠️ 量它的脚本没留在仓库里，所以这六个数字<b>目前无法复现</b>；它们与官方价目表逐位吻合、与文档的 <code>area</code> 默认 4K 也一致，先按有效保留，<b>等一次真实生图再校</b>。</p>
+
 <p><b>⇒ 因此 <code>quality</code> 两档，默认 <code>best</code>。</b>价差 5.7 倍听着吓人，但折算到真实场景（生成一次、长期缓存）没有感知；而"快 2.8 倍 + 质量高一档"是每一张都看得见的。<code>fast</code> 留给"一次要好几张、先看构图"的场合。</p>
+
+<div class="call bad">
+  <div class="lbl">2026-12-01 两次更正 —— 第一版把一条错误读反了，砍掉了一整个档位；第二版撤回</div>
+  <p><b>① <code>MiniMax-H3-Image</code> 没有下线。它 2026-11-10 才发布，比 <code>image-01</code> 新一代。</b>
+  当时服务端回的是 <code>status_code 2013</code> / <code>unsupported model: MiniMax-H3-Image</code>，
+  而我把这句话读成了"这个模型没了"。<b>它的意思是"这个<u>端点</u>不认这个模型名"</b> —— 我们打的是
+  <code>POST /v1/image_generation</code>（<b>单数</b>），那个接口的 <code>model</code> 是 enum，
+  <b>可选值只有 <code>image-01</code></b>。H3 有自己的一整套接口：
+  <code>POST /v1/images/generations</code>（<b>复数</b>），enum 是
+  <code>MiniMax-H3-Image</code> / <code>MiniMax-H3-Image-Highspeed</code>。</p>
+  <p><b>怎么核实的</b>（不是读文档推的）：① 官方两站（<code>platform.minimax.cn</code> / <code>.io</code>）的
+  <code>/docs/api-reference/image-generation-t2i</code> 里，<code>model</code> 字段只列 <code>image-01</code>；
+  ② 图片生成指南（<code>/docs/guides/image-generation</code>）明写 H3 走 <code>/v1/images/generations</code>；
+  ③ 无 key 直接打三个地址看返回码 —— 单数口回 <code>200 + base_resp 1004</code>，复数口回
+  <code>401 authorized_error 1004</code>，<b>是"要鉴权"而不是 404</b> ⇒ 两个口在我们的 host 上都活着。</p>
+
+  <div class="tw"><table>
+    <tr><th>同一件事</th><th><code>best</code> → H3 新口</th><th><code>fast</code> → image-01 老口</th></tr>
+    <tr><td>路径</td><td><code>images/generations</code>（复数）</td><td><code>image_generation</code>（单数）</td></tr>
+    <tr><td>要 base64</td><td><code>"response_format": "b64_json"</code></td><td><code>"response_format": "base64"</code></td></tr>
+    <tr><td>base64 在哪</td><td><code>data[]</code> <b>对象数组</b>的 <code>b64_json</code>（每张一项，可带 <code>error</code>）</td><td><code>data.image_base64[]</code>（一个字典里一个数组）</td></tr>
+    <tr><td>尺寸</td><td><code>size:"WxH"</code> 或 <code>aspect_ratio</code> + <code>area</code>（1K/2K/4K，≤20MP）</td><td><code>aspect_ratio</code> 或 <code>width</code>/<code>height</code>（[512,2048]）</td></tr>
+    <tr><td>错误体</td><td><b>真 HTTP 码</b>（401/402/422/500），<b>没有 <code>base_resp</code></b>；单张失败在 <code>data[].error</code></td><td>HTTP 200 + <code>base_resp.status_code</code></td></tr>
+    <tr><td>客户端超时</td><td><b>≥600 s</b>（服务端上限，且<b>不幂等</b>：断开也照画照计费）</td><td>120 s 够</td></tr>
+    <tr><td>单价（1K）</td><td><b>0.143 元/张</b></td><td><b>0.025 元/张</b></td></tr>
+  </table></div>
+
+  <p><b>② "image-01 封顶 1024×1024" 也是同一个错。</b><code>area</code> 这个参数<b>只有 H3 那个口有</b>；
+  老口的尺寸参数是 <code>aspect_ratio</code> / <code>width</code>+<code>height</code>（范围 [512,2048]）。
+  我们往老口上塞了 <code>area:"1K"</code>，它被<b>静默忽略</b> ⇒ 回默认 <code>1:1</code> = 1024×1024。
+  所以那不是账号限制，更不是服务端封顶 —— <b>是我们从来没要过更大的</b>。老口其实能到 2048×2048。</p>
+
+  <p><b>③ 不传 <code>response_format</code> 就白花钱（这一条是对的，但取值随接口走）。</b>
+  服务端默认回 <b>链接</b>（<code>url</code>，24 小时过期），而客户端只认 base64 ⇒ 抛"响应里没有图像字段"。
+  <b>而那一刻图已经生成、已经计费</b> —— 客户端把图丢掉，钱照付。
+  取值：H3 是 <code>b64_json</code>，老口是 <code>base64</code>；<b>写错就是 400</b>。</p>
+
+  <p><b>两次踩的其实是同一个坑的两面：我没核对该端点的 enum 就下了删除结论。</b>
+  第一次是"以为模型没了"（该查 <code>model</code> 可选值），第二次是"以为服务端封顶"（该查该端点的
+  尺寸参数表）。<b>判据：从一句错误里做删除决定之前，先把那个端点的字段表找出来对一遍。</b>
+  代价是那个档位被砍掉一版 —— 而它本来是用户明确说"效果明显更好"的那一档。</p>
+
+  <p><b>这一课怎么过门禁的：</b>两次事故都有共同形状 —— <b>只有一个断言、只覆盖一条路径</b>。
+  现在：① 请求体<b>两套各判一遍</b>，各自<b>封闭断言</b>（名单外多一个字段就红）；② 两套请求体
+  <b>必须不同</b>；③ 交叉反例 —— H3 的响应喂老解析器、老响应喂 H3 解析器，<b>两条都必须失败</b>；
+  ④ 路径与超时按档位各判一次。造过一次反例：把 <code>wire.path</code> 改回单数口 ⇒ <b>恰好 2 红</b>，
+  两处都指在端点上。</p>
+</div>
 
 <h3>推断（未实测，别当结论用）</h3>
 
@@ -489,18 +539,18 @@ details.fold[open]>summary{margin-bottom:4px}
 <p>三条理由，第一条就够：</p>
 
 <ul class="tight">
-  <li><b>它花钱。</b>H3 1K 一张 0.143 元。模型如果自己判断"这个用户想要图"然后连画十张，就是一块四，而且<b>用户完全不知道钱是怎么没的</b>。</li>
+  <li><b>它花钱。</b>一张 0.025 元。模型如果自己判断"这个用户想要图"然后连画十张，也是两毛五 —— 金额不大，但<b>用户仍然有权知道钱是怎么没的</b>，所以卡上照写单价。</li>
   <li><b>模型判断比正则可靠。</b>"把这个流程画出来"该出图，"画一下重点"不该出图 —— 正则分不出这两句，模型能。</li>
   <li><b>可见性。</b>工具调用会进 <code>messages</code>、上工具卡、进轨迹页。它是<b>可数、可回看</b>的。隐式调用什么痕迹都没有。</li>
 </ul>
 
 <h3>签名与归位</h3>
 
-<pre><code>generate_image(prompt: String, quality: "best" | "fast" = "best") -> imagePaths</code></pre>
+<pre><code>generate_image(prompt: String) -> imagePaths</code></pre>
 
 <ul class="tight">
-  <li><b>一次一张。</b>要三张就调三次，每次都在卡上看得见、每次都算得清。<b>不提供 <code>n</code></b>（H3 是否支持一次多张，实测没测过 —— §02 推断栏）。</li>
-  <li><b><code>quality</code> 两档而不是模型名。</b>模型名会变（<code>image-01</code> 已经是"历史模型仍在售"），"最好 / 最快"不会。档位到模型的映射只写在一处。</li>
+  <li><b>一次一张。</b>要三张就调三次，每次都在卡上看得见、每次都算得清。<b>不提供 <code>n</code></b>（一次多张的 `n` 实测没测过 —— §02 推断栏）。</li>
+  <li><b><code>quality</code> 两档，消费面只有三处。</b>档位 → 模型 / 接口 / 单价 只写在 <code>ImageQuality</code> 一处；卡头、设置页、请求体都从它取。<b>批 5 砍过一档、批 6 加回来</b>（理由见 §02 更正块：那次"下线"是我的误读），加回时<b>沿用同名同值</b>（<code>minimax_image_quality</code> / <code>best</code> / <code>fast</code>），所以 0.4.1 里选过 <code>fast</code> 的人继续是 <code>fast</code>。<br><b>⚠️ 批 8：档位的真源是设置，不是工具参数。</b>原来 <code>generate_image</code> 收一个 <code>quality</code> 参数，而模型几乎总会自己传（description 在教它草稿时省钱）⇒ 设置页选的「最好」被静默覆盖。现在<b>工具只收 <code>prompt</code></b>，档位由 <code>MiniMaxSettings.imageQuality</code> 决定，<b>改设置立即生效、不用重启 pi 进程</b>（因为决定发生在 Swift 侧）。后台线程（<code>ImageGenServer</code> 的 <code>acceptQueue</code>）读的是 <code>imageQualitySnapshot</code> —— 一把锁 + 一个值，因为 <code>@Published</code> 不是线程安全的。</li>
   <li><b>新 <code>ToolKind</code> case：<code>imageGen</code>。</b><b>不能复用现有的 <code>.image</code></b> —— 那个是<b>读图</b>（<code>view_image</code> 之类，返回 base64 块、落 <code>imagePaths</code>）。这跟 P18 里 <code>computerRead</code> / <code>computerAct</code> 必须分成两个 case 是同一条判据：<b>标签是回看时唯一的"它干了什么"的痕迹</b>，读图和生图合成一个，事后就分不清"它看了图"还是"它花了钱"。</li>
 </ul>
 
@@ -584,19 +634,20 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td><b>一轮结束才上屏</b>（<code>store.isStreaming</code>）</td><td>一轮里模型常常生成一版、看一眼、再改提示词重生成。中途上屏 = 把草稿推到眼前，而且每次都会闪一下</td></tr>
 </table></div>
 
-<h3>不同 ①：历史轮次<b>必须真渲染</b></h3>
+<h3>不同 ①：一轮多张<b>全都上卡</b></h3>
 
-<div class="call bad">
-  <div class="lbl">这是 P21 唯一一条"不许照抄"的地方，写在这里免得被优化掉</div>
-  <p><b>html 卡为什么必须退化：</b>对话区是 <code>LazyVStack</code>，屏外行会被销毁重建。每张卡挂一个 <code>WKWebView</code> 的话，滚动时页面反复重新加载、内部滚动位置丢失 —— 那是"看起来能用、一滚就垮"。所以历史轮次退化成一行「文件名 + 预览」。</p>
-  <p><b>图片没有这个问题：</b><code>NSImage</code> 走 <code>ImagePipeline.cachedThumbnail</code>（<code>NSCache</code> 兜着，200pt × 2x = 400px 的缩略图），渲染成本几乎为零。<b>而"把图退化成文件名"等于这件事没做</b> —— 人往下翻就是想再看一眼那张图，你给他一行 <code>a1b2c3.png</code>，他得点开才知道是什么。</p>
-  <p>⇒ <b>img view 卡在所有轮次都渲染</b>，区别只在尺寸：最近一轮 <b>400pt</b> 高（与 <code>Tune.htmlPreviewCardHeight</code> 同量级），历史轮次 <b>200pt</b> 高。</p>
+<div class="call warn">
+  <div class="lbl">2026-12-01 更正：历史轮次<b>也</b>退化成一行了 —— 这条最初写反了</div>
+  <p><b>批 4 当时的判断：</b>html 卡历史必须退化是因为 <code>WKWebView</code> 太重；而图片走 <code>NSImage</code> + <code>NSCache</code>，200pt 缩略几乎不花钱，所以<b>历史也要真渲染</b>，理由是「把图退化成文件名等于这件事没做」。</p>
+  <p><b>成本这条没错，但结论错了</b> —— <b>便宜不等于有用</b>。真机上跑出来的样子是：回看历史时，一张 240pt 的缩略图认不出细节，却固定占掉十几行高度，把整条对话拉成一条图片带。<b>这正是"渲染成本"这个判据管不到的那一半</b>。</p>
+  <p><b>现在的形态与 html 卡同口径：</b>历史轮次只画<b>一行卡头</b>（提示词 + 张数 + 档位 + 一个「预览」按钮），点开才展开成 240pt，再点「收起」收回。<b>要看的点开，不看的收起来</b> —— 与 html 卡同一个形态，理由也一样。</p>
 </div>
 
 <div class="tw"><table>
   <tr><th>维度</th><th><code>HtmlPreviewCard</code></th><th><code>ImageCard</code>（P21）</th><th>为什么分岔</th></tr>
-  <tr><td>历史轮次</td><td>退化成一行</td><td><b>真渲染（200pt）</b></td><td><code>WKWebView</code> 贵 / <code>NSImage</code> 便宜</td></tr>
-  <tr><td>渲染实例</td><td>整场对话最多 1 个活着的</td><td>无限制（都是轻量视图）</td><td>同上</td></tr>
+  <tr><td>历史轮次</td><td>退化成一行 + 「预览」</td><td><b>同样退化成一行 + 「预览」/「收起」</b>（展开也是 240）</td><td>同一个理由：见上方更正块</td></tr>
+  <tr><td>高度</td><td>400pt</td><td><b>240pt</b>（2026-12-01 从 400 降下来）</td><td>400 对一张 1:1 图太大，占掉内容区一半多；html 需要那么大才看得出页面长什么样</td></tr>
+  <tr><td>渲染实例</td><td>整场对话最多 1 个活着的</td><td>最近一轮 + 用户已展开的那些</td><td>折叠态不实例化图片视图</td></tr>
   <tr><td>加载失败</td><td>「文件不在了（可能这一轮又把它删了）」</td><td>同样照实说 + 显示一个占位方块</td><td>静默留白会被读成渲染 bug</td></tr>
   <tr><td>刷新</td><td>有「刷新」按钮（重 load）</td><td><b>没有</b></td><td>图片是静态文件，没有"刷新"这个语义；文件变了路径通常也变了</td></tr>
   <tr><td>放大</td><td>自己一套 <code>HtmlPreviewSheet</code></td><td><b>复用 <code>ImageFullSheet</code></b></td><td>看大图这件事<b>已经有实现</b>（<code>ImagePresentation</code> 是单一来源，<code>ToolOutputImages</code> 和正文图片块都在用）。<b>不许在本文件再写一套</b></td></tr>
@@ -618,7 +669,8 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><th>元素</th><th>内容</th><th>说明</th></tr>
   <tr><td>图标</td><td><code>photo</code></td><td>与 <code>globe</code>（html）区分，一眼看出这是图不是页</td></tr>
   <tr><td>标题</td><td><b>提示词原文</b>（单行、尾部省略）</td><td>不写文件名 —— 文件名是哈希，对人没有意义；<b>提示词才是"这是什么"</b></td></tr>
-  <tr><td>档位</td><td>小字「H3 · 1K」或「image-01」</td><td>让人能自己算账（§05 审批那条的配套）</td></tr>
+  <tr><td>档位</td><td>小字「<code>best</code> · ¥0.143」或「<code>fast</code> · ¥0.025」；多张写「N × <code>best</code>」</td><td>让人能自己算账（§05 审批那条的配套）。⚠️ <b>档位来自设置、不来自工具参数</b>（批 8）—— 它和请求体、单价同源（<code>ImageQuality</code>），所以卡上写的必然就是实际扣的那一档</td></tr>
+  <tr><td>历史轮次的折叠</td><td>只留这一行卡头 + 右侧「<b>预览</b>」；点开变「<b>收起</b>」，图片区 240pt</td><td>§04 那条更正的落点。⚠️ 折叠态<b>三键照旧可用</b>（保存 / 复制提示词 / 改提示词）—— 它们跟"要不要看图"没关系，别跟着一起藏</td></tr>
   <tr><td>悬停 · 保存</td><td>存到工作区。<b>单张</b>走保存面板（默认项目根）；<b>多张走选目录</b>，这一轮全部一次拷过去</td><td>生成的图常常要拿去用。这是<b>唯一会把图挪出会话目录</b>的动作，所以必须是人点的。⚠️ 多张时文案变成「保存这一轮全部」，<b>不能只存第一张却沿用单张的文案</b> —— 那是骗人。⚠️ 撞名依次加 <code>-2</code> / <code>-3</code>，<b>绝不覆盖</b>：那是用户的目录，同名文件很可能是他自己放的东西，覆盖是一次静默、不可撤销的删除</td></tr>
   <tr><td>悬停 · 复制提示词</td><td>复制到剪贴板</td><td>想改一个词再生成一张，不用重打</td></tr>
   <tr><td>悬停 · 改提示词</td><td>把提示词填回输入框；<b>不动任何文件</b></td><td><b>不在这里直接再调一次 API</b> —— 那样绕开工具面：不进轨迹、不进轮末账单、不受审批门约束，钱花掉了却没有任何痕迹。填回输入框 ⇒ 人改完再发，仍然走 <code>generate_image</code>。⚠️ 文案也<b>不能叫「重新生成」</b>：那个词在本项目别处指的是"真·再跑一遍"，同一个词两种后果 = 点完等不到图</td></tr>
@@ -630,7 +682,7 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <div class="call bad">
   <div class="lbl">这条推翻了本节初稿：初稿写「一轮只挂一张，取最后生成的那张」，照抄 html 卡</div>
-  <p><b>为什么不能照抄。</b>html 卡的多份产物是<b>同一份东西的不同版本</b> —— 改一版，看一眼，再改一版，最后那版才是结论，前面的确实是草稿。而<b>每一次 <code>generate_image</code> 都是一次独立调用、独立一笔钱</b>：一轮里调了三次就是三张图、三笔账。<b>只显示最后一张，等于把另外两张的钱花掉了、图却看不见。</b>那两张既不在轨迹里（工具卡只有一行 <code>H3 1K · ¥0.143</code>），也不在卡上，用户唯一的感受是"我明明花了三毛钱"。</p>
+  <p><b>为什么不能照抄。</b>html 卡的多份产物是<b>同一份东西的不同版本</b> —— 改一版，看一眼，再改一版，最后那版才是结论，前面的确实是草稿。而<b>每一次 <code>generate_image</code> 都是一次独立调用、独立一笔钱</b>：一轮里调了三次就是三张图、三笔账。<b>只显示最后一张，等于把另外两张的钱花掉了、图却看不见。</b>那两张既不在轨迹里（工具卡只有一行 <code>image-01 · ¥0.025</code>），也不在卡上，用户唯一的感受是"我明明花了三毛钱"。</p>
   <p>⚠️ 但 <b>「一轮一张」与「一次一张」是两件事</b>，别一起改掉：不传 <code>n</code> 那条（§05）说的是<b>单次调用只出一张</b>，模型要三张就调三次。这一节说的是<b>调了三次之后怎么显示</b>。</p>
 </div>
 
@@ -645,7 +697,7 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <p><b>卡高必须固定</b>（<code>Tune.imageCardHeight</code> = 400 / 历史 200），不许让图的比例决定卡高 —— 对话区是 <code>LazyVStack</code>，滚动落点靠<b>估算</b>行高算，行高不定就落错位置、露出白屏（同 <code>Tune.htmlPreviewCardHeight</code> 那条）。所以网格里<b>横向按 <code>fill</code> 裁、纵向由固定高度定死</b>。</p>
 
-<p><b>卡头按总张数报账，不按显示出来的张数。</b>多张时标题写成「提示词 &nbsp;+N」、档位写成「N × best」或「N × fast」，<b>N 是这一轮画出来的总数</b>—— 9 张就写 9，哪怕只画得出 6 格。钱是按画出来的算的，卡上少报两张等于账目对不上。</p>
+<p><b>卡头按总张数报账，不按显示出来的张数。</b>多张时标题写成「提示词 &nbsp;+N」、档位写成「N × <code>image-01</code>」，<b>N 是这一轮画出来的总数</b>—— 9 张就写 9，哪怕只画得出 6 格。钱是按画出来的算的，卡上少报两张等于账目对不上。</p>
 
 <h3>与 html 卡的顺序：图在上，html 在下（固定）</h3>
 
@@ -658,11 +710,14 @@ details.fold[open]>summary{margin-bottom:4px}
 <div class="tw"><table>
   <tr><th>码</th><th>服务端原话（实测）</th><th>给人看的话</th><th>动作</th></tr>
   <tr><td><code>2013</code></td><td>invalid params（如 <code>sample_rate=48000</code>）</td><td>「请求参数不对」+ 具体哪个字段</td><td><b>是我们的 bug</b>，不该由用户看到。带诊断信息</td></tr>
-  <tr><td><code>2049</code></td><td>invalid api key</td><td>「MiniMax 的 key 无效」</td><td>「去设置」按钮 → <b>音频页那把</b>（<b>不是模型页</b> —— 指错地方等于让人白填一遍）</td></tr>
+  <tr><td><code>2049</code> / <code>1004</code></td><td>invalid api key（<b>两个接口给了两个码</b>，见下）</td><td>「MiniMax 的 key 无效」</td><td>「去设置」按钮 → <b>音频页那把</b>（<b>不是模型页</b> —— 指错地方等于让人白填一遍）</td></tr>
   <tr><td><code>2061</code></td><td>your current token plan not support model</td><td>「这个套餐不支持该能力（比如声音克隆）」</td><td>说清是<b>套餐</b>问题，不是 key 问题 —— 让人别去重填 key</td></tr>
   <tr><td><code>2153</code></td><td>This Music API is no longer available to new users（<code>HTTP 410</code>）</td><td>「MiniMax 已对<b>新用户</b>关闭音乐生成」</td><td><b>不引导去改配置</b>，给两条真出路（网页生成 / 本地跑开源模型）。跟 <code>2061</code> 必须分开 —— 后者换套餐有机会解决，这个换什么都没用</td></tr>
   <tr><td><code>2038</code></td><td>未实名认证</td><td>「需要先完成实名认证」</td><td>给个链接，别让人猜</td></tr>
   <tr><td><code>1002</code></td><td>限流</td><td>「太频繁了，稍后再试」</td><td>指数退避重试一次，再失败才报</td></tr>
+  <tr><td><code>1008</code> / <code>HTTP 402</code></td><td>余额不足（新接口用 HTTP 码表达）</td><td>「MiniMax 账户余额不够了」</td><td>给充值链接。⚠️ 生图这条路上它是<b>常态</b>（每张都花钱），必须与"网络问题"分开说</td></tr>
+  <tr><td><code>2056</code><br><span class="sub">老口 <code>200</code> + 码<br>新口 <code>429</code> + 码</span></td><td>reached token plan limit ——<b>与实际撞出来的两种形状都记在这</b>：老口 <code>HTTP 200</code> + <code>base_resp.status_code: 2056</code>；新口 <code>HTTP 429</code> + <code>{"type":"rate_limit_error","message":"… (2056)"}</code></td><td>「MiniMax 的额度用完了」<br>+ 「升套餐或买积分才能继续；<b>给账户充值不会让它恢复</b>」</td><td>给开放平台链接。<b>⚠️ 它与 <code>1008</code> 必须两张脸、两句话</b> —— 见下方方块。<b>不可重试</b>（重试一百次也还是没额度，还可能被算进下一轮用量）</td></tr>
+  <tr><td><code>1006</code> / <code>1026</code> / <code>1027</code> / <code>HTTP 422</code></td><td>输入涉敏 / 输出未过审</td><td>「这张没画出来：内容没过审核」</td><td>引导换描述。<b>这张不计费</b> —— 要说出来，否则人会以为被白扣了</td></tr>
   <tr><td><code>400</code> / <code>413</code></td><td>音频超长 / 超大</td><td>「这段音频太长或太大」</td><td>ASR 侧被 60 秒上限挡在前面，正常走不到</td></tr>
   <tr><td>网络超时</td><td>—</td><td>「连不上 MiniMax」+ 是否离线</td><td>ASR 保留音频可重试；生图不自动重试（<b>重试可能重复扣钱</b>）</td></tr>
   <tr><td>base64 解码失败</td><td>—</td><td>「图生成出来了但拿不回来」</td><td>写进卡里，<b>不能只留一个灰块</b></td></tr>
@@ -671,6 +726,15 @@ details.fold[open]>summary{margin-bottom:4px}
 <div class="call warn">
   <div class="lbl">一条从实测里学到的：错误可能"看起来像成功"</div>
   <p>MiniMax 的多数错误是 <b>HTTP 200 + <code>base_resp.status_code != 0</code></b>。实测里 <code>2061</code>、<code>2049</code>、<code>2013</code> 全是 200。<b>只判 HTTP 状态码会把失败当成成功</b>，然后拿到一个空的 <code>audio</code> 字段。⇒ 判据必须是 <code>status_code == 0</code> <b>且</b> 业务字段非空，两件都要。</p>
+
+  <p><b>⚠️ 但这条只对"老接口"成立。</b>H3 那套（<code>/v1/images/generations</code>）走的是<b>真 HTTP 码</b>，而且<b>响应里根本没有 <code>base_resp</code></b>：<code>401</code> 鉴权、<code>402</code> 余额不足、<code>422</code> 全部未过审、<code>500</code> 其它；单张失败还会夹在 <b>200 响应的 <code>data[].error</code> 里</b>。所以现在的实现是<b>两套错误体都读</b>：先试 <code>base_resp</code>，没有就试 <code>error.message</code>（内部码藏在 message 尾巴的括号里，如 <code>… (1004)</code>）。<b>只读一种的后果是具体而可笑的</b> —— 余额不足会显示成「连不上 MiniMax · HTTP 402」，让人去查网络。</p>
+</div>
+
+<div class="call warn">
+  <div class="lbl">2056 的两个坑：一个是钱，一个是"稍等"</div>
+  <p><b>① <code>2056</code> 不是 <code>1008</code>，虽然它俩都长成"钱不够了"。</b><code>1008</code> 是<b>账户余额</b>见底 —— 充值解决；<code>2056</code> 是<b>套餐额度</b>到顶 —— 升套餐或买积分解决。<b>给账户充值不会让 <code>2056</code> 恢复</b>。合成一句的代价具体而昂贵：人往余额里充了钱，然后继续失败，把账记在 App 头上。所以这两个 case 有各自的标题、各自的说明、各自的动作，冒烟里逐条对账（标题不同 / 说明不同 / 有下一步 / 码是 2056 自己 / 不可重试）。</p>
+  <p><b>② 新接口那边它会伪装成 <code>429</code>。</b>H3 回的是 <code>HTTP 429</code> + <code>rate_limit_error</code>，业务码 <code>2056</code> 只藏在 <code>message</code> 尾巴的括号里。不抠那个尾巴，它就会落进 <code>.rateLimited</code> —— 文案是「请求太频繁 · 稍等几秒再试」，而且 <code>isRetryable = true</code>。<b>对"额度用完"说"稍等几秒"，是让人白等</b>；更糟的是重试还可能被算进下一轮用量。所以判据是<b>业务码优先于 HTTP 码</b>：先看尾巴上的码，<b>只有抠不出来</b>的纯 <code>429</code> 才算限流。这条反例在冒烟里单独立着（纯 <code>429</code> 无业务码 ⇒ 仍是 <code>.rateLimited</code> 且可重试），否则上面那条可以靠"429 一律当额度用完"蒙过 —— 而那会把真限流说成"没额度"。</p>
+  <p><b>顺带一条同族经验</b>：<code>1008</code> 和 <code>2056</code> 都是"这个码没登记"才会暴露的问题 —— 没登记的码统一落进 <code>default: .transport(...)</code>，于是任何不认识的服务端错误都会被说成<b>「连不上 MiniMax」</b>。这不是文案问题，是<b>错误分类把五个不同的世界压成了一个</b>。</p>
 </div>
 
 <h2><span class="n">08</span>设置与开关<span class="en">SETTINGS</span></h2>
@@ -683,8 +747,8 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td><b>MiniMax 密钥</b><br><span class="sub">底座</span></td><td>—</td><td><b>两件事唯一的 key</b>，独立 Keychain 条目 <code>capability.minimax</code>。输入框<b>下方一行</b>：<code>只存在本机钥匙串，不进配置文件、不进备份</code>。⚠️ <b>不复用「模型」页那把</b>，见下</td></tr>
   <tr><td rowspan="2"><b>语音输入</b><br><span class="sub">asr-1.0</span></td><td>语音输入</td><td>开</td><td>关掉后麦克风按钮<b>不出现</b>（<b>不是置灰</b> —— 不用的功能不该占位置）。⚠️ <b>没填 key 时相反：按钮在，置灰</b>（§04）—— 主动关掉和还没配是两件事，前者不用占位，后者得让人看见"这儿本来有个按钮"。开着的时候常驻一行：<b>「点麦克风时，这段录音会发到 MiniMax 识别，识别完即删」</b></td></tr>
   <tr><td>识别语言</td><td>自动检测</td><td>可选 <code>zh</code> / <code>en</code> / 自动。<b>pin 语种在短句上更稳</b>（文档明说），但自动检测能处理中英混说</td></tr>
-  <tr><td rowspan="2"><b>图像生成</b><br><span class="sub">MiniMax-H3-Image / image-01</span></td><td>图像生成</td><td>开</td><td>关掉后 <code>generate_image</code> <b>不出现在工具列表里</b>，不是"调用时回一句已关闭"（判据 §09 #13）。开着的时候常驻一行：<b>「模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元」</b></td></tr>
-  <tr><td>生图档位</td><td>最好（H3 1K）</td><td>可切「最快（image-01）」。<b>旁边标单价</b>，让人知道切了省多少</td></tr>
+  <tr><td rowspan="2"><b>图像生成</b><br><span class="sub">MiniMax-H3-Image / image-01</span></td><td>图像生成</td><td>开</td><td>关掉后 <code>generate_image</code> <b>不出现在工具列表里</b>，不是"调用时回一句已关闭"（判据 §09 #13）。开着的时候有两行：<b>档位下拉（最好 / 最快）</b>，加一句<b>「模型调这个工具时，提示词会发到 MiniMax，每张 0.143 元/张 · H3 · 1K」</b>（跟着下拉变）</td></tr>
+  <tr><td class="sub">（曾删，批 6 加回）生图档位</td><td class="sub">—</td><td class="sub">批 5 砍成一档后删过（"单选项的选择器是纯噪音"—— 那个判断本身没错，错的是前提）；批 6 加回来，两档各指一个接口与一个单价，默认 <code>最好</code></td></tr>
 </table></div>
 
 <p><b>「模型」页这一版不动，它只管对话模型。</b>生图档位原来我写在模型页（"模型相关的东西放模型页"），现在挪过来了 —— 判据换成<b>"谁共用这一把 key"</b>：同一个凭据的消费者挤在一屏里，改 key 和调档位是同一个念头。<b>分类名还是「音频」</b>，见本节末尾那一笔。</p>
@@ -700,7 +764,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td>1</td><td>分组标题下（常驻）</td><td><b>这一页是什么</b></td><td>语音识别与图像生成由 MiniMax 提供，需要你自己的 API key</td></tr>
   <tr><td>2</td><td>key 输入框下（常驻）</td><td><b>这串东西存哪、会不会被传走</b></td><td>只存在本机钥匙串，不进配置文件、不进备份</td></tr>
   <tr><td>3</td><td>每个开关开启后（常驻）</td><td><b>什么数据会离开这台机器</b></td><td>录音 → 去识别，识别完即删；提示词 → 去出图</td></tr>
-  <tr><td>4</td><td>出图卡的小字</td><td><b>这张是谁画的</b></td><td><code>H3 · 1K</code> 或 <code>image-01</code>（§06 已有这一行，现在它多了第二层意思）</td></tr>
+  <tr><td>4</td><td>出图卡的小字</td><td><b>这张是谁画的</b></td><td><code>image-01 · ¥0.025</code>（§06 已有这一行；只剩一档之后它还要回答"这张花了多少"）</td></tr>
 </table></div>
 
 <div class="call">
@@ -716,7 +780,7 @@ details.fold[open]>summary{margin-bottom:4px}
 <div class="tw"><table>
   <tr><th>维度</th><th>对话模型那把</th><th>能力底座这把</th></tr>
   <tr><td><b>失效面</b></td><td>对话全挂</td><td>只是听不见 / 画不出。<b>对话还能用</b></td></tr>
-  <tr><td><b>计费口径</b></td><td>按 token（输入/输出/缓存读）</td><td>按<b>音频时长</b>（$0.38/小时）+ <b>张数</b>（0.143 元/张）</td></tr>
+  <tr><td><b>计费口径</b></td><td>按 token（输入/输出/缓存读）</td><td>按<b>音频时长</b>（$0.38/小时）+ <b>张数</b>（0.025 元/张）</td></tr>
   <tr><td><b>可能根本不是同一个套餐</b></td><td>你现在这把是 <code>sk-cp-</code> 包月（订阅制）</td><td>ASR / 生图实测走的是<b>按量付费</b> —— 订阅包不覆盖 ASR</td></tr>
   <tr><td><b>轮换周期</b></td><td>跟模型额度绑定</td><td>跟用量绑定，可能需要单独充值挂账</td></tr>
 </table></div>
@@ -747,9 +811,9 @@ details.fold[open]>summary{margin-bottom:4px}
 <div class="todos">
   <div class="todo"><span class="tn">01</span><div class="tbody"><div class="tt">模型<b>看不见音频能力</b>：没有 <code>record_audio</code>、没有 <code>speak</code>、没有 <code>generate_audio</code></div><div class="td">本版最容易在某天被"顺手加上"而破坏的一条。加了就等于允许它在你不看着的时候开麦或开口 —— 见 §03</div></div></div>
   <div class="todo"><span class="tn">02</span><div class="tbody"><div class="tt">识别结果<b>只填草稿，永不自动发送</b></div><div class="td">实测 9/12。这条一旦破了，"模型胡说"的锅会记在模型头上</div></div></div>
-  <div class="todo"><span class="tn">03</span><div class="tbody"><div class="tt">img view <b>历史轮次真渲染</b></div><div class="td">不许为了"对齐 html 卡"把它退化成一行。判据是<b>渲染成本</b>，不是<b>长得像</b></div></div></div>
+  <div class="todo"><span class="tn">03</span><div class="tbody"><div class="tt">img view 历史轮次<b>退化成一行</b>（2026-12-01 反转）</div><div class="td">批 4 写的是"不许退化、判据是渲染成本"，<b>那条判据本身是错的</b> —— 用成本回答一个关于"该给什么"的问题，得到的结论必然偏。现在：折叠态<b>不实例化图片视图</b>，但<b>仍然认这张卡</b>（卡头 / 档位 / 三个动作都在）；展开后<b>必须真渲染</b>并复用 <code>ImageFullSheet</code>。判据换成<b>"回看这一屏该给什么"</b></div></div></div>
   <div class="todo"><span class="tn">04</span><div class="tbody"><div class="tt">"看大图"<b>全仓一份实现</b></div><div class="td"><code>ImagePresentation</code> 是单一来源。<code>ImageFullSheet</code> 不许有第二个</div></div></div>
-  <div class="todo"><span class="tn">05</span><div class="tbody"><div class="tt">MiniMax 的成功判据 = <code>status_code == 0</code> <b>且</b> 业务字段非空</div><div class="td">HTTP 200 不代表成功（实测三个错误码都是 200）</div></div></div>
+  <div class="todo"><span class="tn">05</span><div class="tbody"><div class="tt">MiniMax 的成功判据 = <code>status_code == 0</code> <b>且</b> 业务字段非空</div><div class="td">HTTP 200 不代表成功（实测三个错误码都是 200）。⚠️ <b>只对老接口成立</b>：H3 那套用真 HTTP 码且没有 <code>base_resp</code>，还会把单张失败夹在 200 的 <code>data[].error</code> 里 ⇒ <b>两套错误体都要读</b>（§07）</div></div></div>
   <div class="todo"><span class="tn">06</span><div class="tbody"><div class="tt">生图是<b>显式工具</b>，<b>一次一张</b>，不提供 <code>n</code></div><div class="td">花钱的事要可数</div></div></div>
   <div class="todo"><span class="tn">07</span><div class="tbody"><div class="tt">生图落<b>会话附件目录</b>，不落工作区；<b>导出时绝不覆盖同名文件</b></div><div class="td">跟粘贴图同一个根 ⇒ 同一套缩略缓存与回收（"清早了比不回收更坏"）。⚠️ 代价见 §05：<b>删会话会把图一起删掉</b>。导出撞名依次加 <code>-2</code> / <code>-3</code> —— 覆盖是用户的目录里一次静默、不可撤销的删除，比"存成 xxx-2.png"难发现得多（判据 <code>T-ICARD ⑦</code>）</div></div></div>
   <div class="todo"><span class="tn">08</span><div class="tbody"><div class="tt">能力底座这把 key <b>只从 <code>capability.minimax</code> 取</b>，<b>不读 <code>model.minimax</code></b></div><div class="td">两条错路都踩过：① 读 <code>auth.json</code> —— 那是物化产物，会被重建（实测时我自己就先读了它）；② 复用模型页那把 —— 失效面不同，混用之后"语音不响了但对话正常"查不清。见 §08</div></div></div>
@@ -760,6 +824,10 @@ details.fold[open]>summary{margin-bottom:4px}
   <div class="todo"><span class="tn">13</span><div class="tbody"><div class="tt">「图像生成」关掉 ⇒ <code>generate_image</code> <b>不出现在工具列表</b>，不是调用时报"已关闭"</div><div class="td">模型看得见工具就会规划它：先想好一整段"我先画一张再解释"，走到一半被拒 ⇒ 白跑一轮 + 用户看到一张失败卡。撤入口，别设路障</div></div></div>
   <div class="todo"><span class="tn">14</span><div class="tbody"><div class="tt">这把 key <b>只有一个入口</b>：音频页那一个输入框，且所有"去设置"都指向它</div><div class="td">不许在错误卡、引导页、模型页各长一个输入框（§07 那个 <code>2049</code> 按钮已经写成"音频页那把，不是模型页"）。两个入口 = 用户不知道哪份生效</div></div></div>
   <div class="todo"><span class="tn">15</span><div class="tbody"><div class="tt"><b>零第三方运行时</b>：不加 SPM 依赖、不引 WebSocket 库、<code>Resources/</code> 不新增 <code>.js</code> / <code>.cjs</code> / 可执行脚本</div><div class="td">先例就在仓库里：<code>Resources/feishu-bridge.cjs</code>。这条要<b>可审</b>（一条 grep 就能查），不能靠"我记得没加" —— 记性不是门禁</div></div></div>
+  <div class="todo"><span class="tn">16</span><div class="tbody"><div class="tt">生图请求体<b>必须</b>显式要 base64（<b>取值随接口</b>：H3 <code>b64_json</code>、image-01 <code>base64</code>）</div><div class="td">缺它服务端回链接（<code>url</code>，24 小时过期），客户端取不到图，<b>而那一单已经计费</b> —— 每次调用都是"花钱、没图、还报了个看不出病因的错"。ⓘ 这条能过一整版门禁，是因为断言只写了"不传什么"、没写"必须传什么"（§02 更正块）</div></div></div>
+  <div class="todo"><span class="tn">17</span><div class="tbody"><div class="tt"><b>档位 = 接口</b>，不是"换个模型名"</div><div class="td">同一件事在两个口上有<b>三样</b>不同：请求体（<code>b64_json</code> vs <code>base64</code>、<code>area</code> 只 H3 有）、响应体（<code>data[]</code> 对象数组 vs <code>data.image_base64[]</code>）、错误体（真 HTTP 码且<b>无 <code>base_resp</code></b> vs 200 + 业务码）。<b>把 H3 的模型名发到老口上，服务端只会回 <code>2013 unsupported model</code></b> —— 而这句话曾被读成"模型下线了"，砍掉了一整个档位（§02 更正块）。⇒ 路径 / 模型名 / 超时 <b>必须是同一处产出</b>（<code>ImageQuality.Wire</code>），三套解析各自独立，冒烟要<b>交叉喂</b>（H3 的响应喂老解析器必须失败）</div></div></div>
+  <div class="todo"><span class="tn">18</span><div class="tbody"><div class="tt">花多少钱的决定，<b>归用户，不归模型</b></div><div class="td">档位曾经是工具参数。模型几乎总会自己传（description 在教它草稿时省钱）⇒ 设置页选的「最好」被静默覆盖，<b>而每一方都是对的</b>：卡头写 <code>fast</code>、实际也走 <code>fast</code>、账单也是 ¥0.025 —— 只有<b>用户的选择没生效</b>。这类 bug 没有红灯，因为没有任何一处"错"。⇒ 判据是<b>"这个决策需要成本概念吗"</b>：需要，就不能交给一个不知道 ¥0.143 与 ¥0.025 对他意味着什么的组件。<b>反例自证</b>：把卡头改回读参数、把 <code>args</code> 放成相反的档位 ⇒ 必须红</div></div></div>
+  <div class="todo"><span class="tn">19</span><div class="tbody"><div class="tt">判「要不要删」和「删的是谁」必须是<b>同一个对象</b></div><div class="td">会话的附件目录原来按「消息里有没有 <code>attachments</code>」决定删不删，而删的动作是按<b>目录</b>删的。这两件事看着同源，其实差了一列：<code>generate_image</code> 生成的图记在 <code>ToolCall.imagePaths</code>，<b>不进 <code>attachments</code></b> ⇒ 只生过图的会话恒判「没有附件」⇒ 目录整块留下。<b>实测代价</b>：4 个<b>已删除会话</b>的目录还在（36 个文件 / 7.5 MB），而 <code>_trash-20261110/attachments</code> 里躺着<b>604 个</b>以前清出去的 —— 说明这条漏了一个多月。⇒ 判据直接问文件系统（<code>attachmentsExistOnDisk</code>），与 <code>removeSessionAttachments</code> 删的是同一个路径。<b>没放宽的是</b>：transcript 仍然带开关，附件仍然恒删（§05 那条）。<b>反例自证</b>：判据退回读 <code>attachments</code> ⇒ 恰好 1 红，而那 3 条纯函数断言全绿（又一次：纯函数绿 ≠ 接线对）</div></div></div>
 </div>
 
 <h2><span class="n">10</span>执行计划<span class="en">PLAN</span></h2>
@@ -770,9 +838,46 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><th>批</th><th>改什么</th><th>怎么算绿</th></tr>
   <tr><td><b>1</b><br><span class="sub">底座</span></td><td><code>SecretVault.swift</code> 加 <code>capabilityKey(_:)</code><br>新 <code>MiniMaxClient.swift</code>（凭据 / baseURL 取自 <code>ProviderPresets</code> / 超时分档）<br>新 <code>MMError.swift</code>（枚举 + 8 个码的翻译）<br>新 <code>Views/Settings/MiniMaxCapabilitySection.swift</code> + <code>SettingsView.swift</code> 的 <code>case .audio</code> 接上（来源说明 · key · 语音输入/识别语言 · 图像生成/档位）<br>顺手把 <code>settingRow</code> 抽成 <code>Views/Settings/SettingsRow.swift</code> —— 新 section 是独立文件，<code>private</code> 拿不到；不抽就只能复制一套行度量</td><td><code>capabilityKey("minimax") == "capability.minimax"</code> <b>且</b> <code>legacyLocation("capability.minimax") == nil</code> + <b>反例自证</b>（换成 <code>model.</code> 前缀 ⇒ 必须红）<br>8 个码逐个喂；<code>2013</code>「我们的 bug」/ <code>2061</code>「套餐」/ <code>2153</code>「下架」<b>三者不许合并</b><br>开关默认值断言<br><b>双门禁</b>（Persistence + 入口）</td></tr>
   <tr><td><b>2</b><br><span class="sub">语音转文字</span></td><td>新 <code>Sound/SpeechInput.swift</code> —— <b>整条链路封这一个文件</b>（§04）：<code>AVAudioRecorder</code> · 60 秒上限 · 权限三态 · 识别 · 回收 · <code>speechRootOverride</code><br><code>MiniMaxClient</code> 加 <code>transcribe()</code> + multipart 构造器（私有纯函数）· <code>language</code> 走 header<br>新 <code>Views/Chat/SpeechButton.swift</code> + <code>ChatComposer</code> 接线（三件套 · <code>insertAtCursor</code>）</td><td>时限状态机（注入时钟，到 60s 自动停）· 权限三态映射<br>multipart 字节断言（boundary / CRLF / 字段序）<br><b>成功判据双条件</b>：喂「HTTP 200 + <code>status_code != 0</code>」⇒ 必须判失败<br>重定向后<b>不写真实目录</b>；成功删 / 失败才留<br><code>insertAtCursor</code>（空草案 / 有草案 / 光标中间 / 有选区）<br><b>双门禁</b> + <b>★真机测麦克风权限</b></td></tr>
-  <tr><td><b>3</b><br><span class="sub">生图工具</span></td><td><code>PiRpcTransport</code>：<code>imageExtensionFileName</code> / <code>imageExtensionSource</code>（内嵌 <code>mangox-image.ts</code>）/ <code>ensureImageExtensionFile</code> / <code>extensionArguments</code> 新参数<br>新 <code>Agent/ImageGenServer.swift</code>（unix socket 一问一答，闭包绑 <code>sessionID</code>）<br>新 <code>Agent/MiniMaxImage.swift</code>（<code>POST /v1/image_generation</code> → base64 → <code>ImagePipeline.saveOriginal</code>）<br><code>ToolCall.swift</code> 加 <code>case imageGen</code> + 卡头 · <code>kindFor</code> 按名归位 · 缓存键 <code>sha256(prompt|quality|model)</code> · <code>ChatStore</code> 挂载闸门</td><td>扩展源码含 <code>generate_image</code> 且与文件名常量同源（同 <code>webSearchToolNames</code> 那条守）<br>socket 协议：坏 JSON 回错误而不是崩<br>三类假响应（解码失败 / 空图 / 200 假成功）都不当成功<br><code>kindFor("generate_image") == .imageGen</code>（<b>不是</b> <code>.image</code>）· 缓存键同参同键、差一字段不同键<br><b>双门禁</b>（工具归位）</td></tr>
-  <tr><td><b>4</b><br><span class="sub">img view 卡</span></td><td>新 <code>Views/Chat/ImageCard.swift</code>（卡外壳）+ <code>Views/Chat/ImageCardGrid.swift</code>（<b>纯网格层</b>，零 store 依赖，为离屏渲染探针而拆）：布局（图 + 提示词卡头 + 档位小字 + 悬停三键，取图与大图全走 <code>ImagePresentation</code>）· 挂进轮末 · 与 html 卡顺序（图在上）· 最近 400pt / 历史 200pt · 一轮多张<b>全上卡</b>按张数自动排网格</td><td><code>pick</code>：<code>phase != .done</code> 不许选 · <b>正序</b>收集 · 同路径只算一次 · 一轮多张<b>一张都不许漏</b> · 反例：<code>.image</code>（读图）混不进来 · 没有项目根时不猜路径<br>网格规则逐个喂（1/2/3/4/5/6/7）· 末行不满<b>不拉伸</b>（等宽）· 只画前 6 格 · 卡头按<b>总张数</b>报账（9 张写 9，不是 6）<br><b>历史轮次 <code>isLive</code> 必须为真</b>（"不许照抄"的守门）<br><b>双门禁</b> + <b>★人工看</b>：三键不常驻、缺图要<b>说出来</b>（不许留白）、滚回历史图还在且尺寸对<br><b>★离屏渲染探针</b>：<code>scripts/diag/imagecard_probe.py</code> 渲真源码到 PNG，逐张看排列</td></tr>
+  <tr><td><b>3</b><br><span class="sub">生图工具</span></td><td><code>PiRpcTransport</code>：<code>imageExtensionFileName</code> / <code>imageExtensionSource</code>（内嵌 <code>mangox-image.ts</code>）/ <code>ensureImageExtensionFile</code> / <code>extensionArguments</code> 新参数<br>新 <code>Agent/ImageGenServer.swift</code>（unix socket 一问一答，闭包绑 <code>sessionID</code>）<br>新 <code>Agent/MiniMaxImage.swift</code>（<code>POST /v1/image_generation</code> → base64 → <code>ImagePipeline.saveOriginal</code>）<br><code>ToolCall.swift</code> 加 <code>case imageGen</code> + 卡头 · <code>kindFor</code> 按名归位 · 缓存键 <code>sha256(prompt|model)</code> · <code>ChatStore</code> 挂载闸门</td><td>扩展源码含 <code>generate_image</code> 且与文件名常量同源（同 <code>webSearchToolNames</code> 那条守）<br>socket 协议：坏 JSON 回错误而不是崩<br>三类假响应（解码失败 / 空图 / 200 假成功）都不当成功<br><code>kindFor("generate_image") == .imageGen</code>（<b>不是</b> <code>.image</code>）· 缓存键同参同键、差一字段不同键<br><b>双门禁</b>（工具归位）</td></tr>
+  <tr><td><b>4</b><br><span class="sub">img view 卡</span></td><td>新 <code>Views/Chat/ImageCard.swift</code>（卡外壳）+ <code>Views/Chat/ImageCardGrid.swift</code>（<b>纯网格层</b>，零 store 依赖，为离屏渲染探针而拆）：布局（图 + 提示词卡头 + 档位小字 + 悬停三键，取图与大图全走 <code>ImagePresentation</code>）· 挂进轮末 · 与 html 卡顺序（图在上）· 最近 400pt / 历史 200pt（⚠️ <b>批 8 改成 240 + 历史折叠</b>，见下方批 8）· 一轮多张<b>全上卡</b>按张数自动排网格</td><td><code>pick</code>：<code>phase != .done</code> 不许选 · <b>正序</b>收集 · 同路径只算一次 · 一轮多张<b>一张都不许漏</b> · 反例：<code>.image</code>（读图）混不进来 · 没有项目根时不猜路径<br>网格规则逐个喂（1/2/3/4/5/6/7）· 末行不满<b>不拉伸</b>（等宽）· 只画前 6 格 · 卡头按<b>总张数</b>报账（9 张写 9，不是 6）<br><b>历史轮次 <code>isLive</code> 必须为真</b>（"不许照抄"的守门 —— ⚠️ <b>批 8 反转</b>：<code>isLive</code> 现在决定<b>画不画</b>）<br><b>双门禁</b> + <b>★人工看</b>：三键不常驻、缺图要<b>说出来</b>（不许留白）、滚回历史图还在且尺寸对<br><b>★离屏渲染探针</b>：<code>scripts/diag/imagecard_probe.py</code> 渲真源码到 PNG，逐张看排列</td></tr>
+  <tr><td><b>5</b><br><span class="sub">真能出图</span></td><td><b>发版后按实测修的四处断点</b>（见 §02 更正块）：<code>ImageQuality</code> 砍成一档（模型名与单价仍只写这一处）· <code>MiniMaxImage.body</code> 加 <code>response_format</code> · <code>extractBase64</code> 认 <code>image_urls</code> 并单独报错 · <code>MMError</code> 的 <code>2013</code> 透出 <code>status_msg</code> · 新 <code>PiRpcTransport.imageGenPaths</code> + 在 <code>tool_execution_end</code> 里认领产物 · TS 扩展 schema 去掉 <code>quality</code> · 设置页删掉档位下拉</td><td><code>response_format</code> 必须带 —— <b>造过反例</b>（删掉 ⇒ 恰好 1 红，就是它）· 请求体<b>封闭断言</b>（名单外多一个字段就红）· 回执路径认领 6 条（中英两种措辞 / 一段话两个路径 / 三个反例）· <code>2013</code> 带服务端原话 · 老值 <code>best</code> / <code>fast</code> 一律回落唯一一档<br>⚠️ <b>"接线有没有接上"这一条没有断言</b>（私有回调里，冒烟够不着），见 §11<br>⚠️ <b>这一批的前提（H3 下线）是错的，批 6 整批撤回</b></td></tr>
+  <tr><td><b>6</b><br><span class="sub">两个接口</span></td><td><b>H3 接回来 —— 它不是下线，是被发到了<br><code>image-01</code> 的端点上</b>：<code>ImageQuality</code> 加 <code>Wire</code>（路径 / 超时随档位走，H3 是 <code>images/generations</code> + 600 s）· <code>MiniMaxImage</code> 请求体与解码<b>按接口分叉</b>（<code>b64_json</code> / <code>data[]</code> vs <code>base64</code> / <code>data.image_base64[]</code>）· <code>MiniMaxClient</code> 加 <code>apiError</code> / <code>trailingCode</code>（新接口没有 <code>base_resp</code>）· <code>MMError</code> 加「余额不足」「内容未过审」，并把 <code>1004</code> / <code>402</code> / <code>422</code> 接住 · 设置页加回档位下拉（默认 <code>最好</code>）· TS 扩展 schema 加回 <code>quality</code> · 图卡 <code>ImageCardItem.quality</code> 加回</td><td>两套请求体<b>各判一遍</b> + 各自<b>封闭断言</b> + <b>必须不同</b> · <b>交叉反例</b>（H3 响应喂老解析器、老响应喂 H3 解析器，两条都必须失败）· 路径与超时按档位各判一次 · 档位缺失/脏值 ⇒ 默认 <code>best</code>，且明写 <code>fast</code> 要真回 <code>fast</code> · 缓存键差档位 ⇒ 不同键 · 卡头档位能从 <code>command</code> 反解 · <b>造过反例</b>：把 <code>wire.path</code> 改回单数口 ⇒ <b>恰好 2 红</b>，都指在端点上</td></tr>
 </table></div>
+
+<div class="call warn">
+  <div class="lbl">第 7 批：额度用完 —— 一个码没登记，整条链路被说成"连不上"</div>
+  <p><b>这一批没有新功能，只修错误分类</b>，触发它的是真实撞墙：两档都回 <code>2056「已达到 Token Plan 用量上限」</code>，但 <code>2056</code> <b>没登记</b>，于是落进 <code>default: .transport(...)</code>，界面显示<b>「连不上 MiniMax」</b> —— 让人去查网络，而真相是套餐额度用完了。</p>
+  <p><b>改了什么</b>：<code>MMError</code> 加 <code>quotaExhausted</code>（<code>code</code> 回 <code>2056</code>、<code>isRetryable = false</code>），与 <code>insufficientBalance</code>（<code>1008</code>）<b>分成两张脸</b>；<code>rateLimited</code> 的说明里补了额度出口（防"429 只带码不到 2056"时误报限流）。</p>
+  <p><b>判据</b>：码表 8 → <b>10 条</b>，逐条判「码 ↔ case ↔ 可重试」；<code>2056</code> vs <code>1008</code> 五条对账（标题不同 / 说明不同 / 有下一步 / 码回读是 2056 / 不可重试）；<b>两个口的两种 HTTP 形状都喂</b>（<code>200</code>+码、<code>429</code>+尾巴码）落到同一个 case；<b>反例</b>：纯 <code>429</code>（无业务码）仍是 <code>.rateLimited</code> 且可重试。</p>
+  <p><b>造过反例自证</b>：把 <code>case 2056</code> 分支摘掉 ⇒ <b>6 红</b>，全部指在 2056 上，其中一条的实测文案正是用户看到的那句 —— <code>连不上 MiniMax</code>。</p>
+</div>
+
+<div class="call warn">
+  <div class="lbl">第 8 批：真机跑通之后的两条反馈 —— 一条是档位被覆盖，一条是图太大</div>
+  <p><b>这一次真的出图了</b>（首张成功：25.2 s、1024×1024、落进 <code>attachments/92A1E0D7…/</code>、卡也上屏了）。真跑换来的两条反馈，都是光看断言看不出来的。</p>
+  <p><b>① 选了「最好」，实际走 <code>fast</code>。</b>查下来的链条是通的、每一环都对：设置里存的确实是 <code>best</code>（<code>mangox.db</code> 里 <code>minimax_image_quality|best</code>）、实际调用 <code>command: "fast · ¥0.025"</code>、卡头也忠实地写 <code>fast</code>。<b>唯一的错是：</b><code>ImageGenServer</code> 的档位来自<b>工具参数</b>，而模型几乎总会自己传（tool description 在教它在草稿时用 fast）。⇒ <b>设置页那一栏在模型显式传参时 100% 失效。</b><br><b>改法：</b>档位不再进工具协议 —— <code>generate_image</code> 只收 <code>prompt</code>，TS schema / description / payload 里的 <code>quality</code> 全删；<code>ImageGenServer</code> 读 <code>MiniMaxSettings.imageQualitySnapshot</code>（跨线程读要走锁），<code>toolHead</code> 读 <code>imageQuality</code>。所以<b>改设置立即生效，不用重启 pi 进程</b>。</p>
+  <p><b>② 400pt 的图占了内容区一半多。</b>改成 <b>240</b>；并且<b>历史轮次不再渲染</b> —— 只留一行卡头 + 「预览」，点开才展开（同 html 卡的形态）。理由见 §04 那条更正：<b>便宜不等于有用</b>。</p>
+  <p><b>⚠️ 一个连环坑</b>：<code>imageCardHeight</code> 与滚动看门狗是联动的 —— 卡撑开那一下的 <code>gap</code> 约等于卡高，只有 <code>gap &gt; healthyGap</code> 才会被「欠冲」那条接住并补一拍到底。压到 240 时旧阈值（也是 240）正好卡在边界上（<code>240 &gt; 240</code> 为假）⇒ 视口会停在卡下方一带空白。<b>所以 <code>healthyGap</code> 同步降到 200</b>，并新增一条断言钉住 <code>min(两张卡的高度) &gt; healthyGap</code> —— 这条以前<b>一条断言都没有</b>，改坏它零红灯。</p>
+  <p><b>造过反例自证</b>（两处同时撤）：<code>healthyGap</code> 改回 240 + 卡头改回读 <code>args["quality"]</code> ⇒ <b>恰好 3 红</b>，逐条指在改动点上。第一次造完只有 2 红 —— 因为我写的一条断言里 <code>args</code> 恰好也传了 <code>fast</code>，<b>"读设置"和"读参数"都会绿</b>，它区分不了两种实现。改成传<b>相反</b>的档位（设置 fast / 参数 best）之后才红。<b>这条本身是那一轮的教训：能红的断言不等于能区分的断言。</b></p>
+</div>
+
+<div class="call warn">
+  <div class="lbl">第 9 批：分享要带上这一轮的图</div>
+  <p><b>boss 报的：</b>「分享功能没有带上图片，这个需要带上，毕竟 html view 是支持的」。确实是漏的 —— 分享卡的槽位只有 <code>htmlPreview</code>，图片那条从没接进去。</p>
+  <p><b>改了什么：</b><code>ShareCardText</code> 加 <code>imageItems</code> + 一个纯函数 <code>stripWidth(itemCount:)</code>（宽度按张数收窄，不撑满）；<code>MessageImageShare.png/copyImage/layout</code> 各加一个透传参数；<code>ChatView.shareAsImage</code> 把 <code>imageHint?.items</code> 带上。<b>排布直接复用 <code>ImageCardGrid</code></b> —— 与对话区里那张卡同一套列数 / 切片 / 缺图占位规则。</p>
+  <p><b>为什么不用像 html 那样两段式：</b>html 要先异步截屏（<code>HtmlSnapshot</code>）才知道长什么样，所以出图前得先抓图；<b>图片是同步能取到的</b>（<code>ImagePipeline.cachedImage</code> 就是一次 <code>NSCache</code> 查询）⇒ 直接排版即可，<b>分享那条路的异步性一点没变</b>（有 html 才进 <code>Task</code>）。<b>反过来，哪天有人把格子里的取图改成异步加载，这里会静默截到一片空白</b> —— 这条写进注释了。</p>
+  <p><b>判据 + 反例自证：</b>宽度规则 6 条（0 张 = 0 / 单张 = 240 且 <b>确实比内容区窄</b> / 2 张 484 / 3 张与 6 张封顶 668），外加<b>两条真渲染</b>（造一张 64px 夹具图，比较出图前后的像素高度）。<b>把透传处的 <code>imageItems</code> 改成 <code>[]</code> ⇒ 恰好 2 红，而 6 条宽度断言全绿</b> —— 这就是"纯函数判据够不着接线"的实证：只钉住算法，把参数摘掉照样全绿。</p>
+</div>
+
+<div class="call warn">
+  <div class="lbl">第 10 批：删会话不删图 —— 判据少认了一列</div>
+  <p><b>boss 问的：</b>「删除会话时，生成的图片会不会被删除」。查下来答案是<b>不会</b>，而且已经在漏。</p>
+  <p><b>根因：</b><code>diskFootprint.hasAttachments</code> 只看 <code>message.attachments</code>（用户<b>上传</b>的图），而 <code>generate_image</code> 生成的图记在 <code>ToolCall.imagePaths</code>、<b>不在那一列</b>。于是只生过图的会话恒判「没有附件」⇒ <code>if fp.hasAttachments { removeSessionAttachments }</code> 整段跳过 ⇒ 目录留下。</p>
+  <p><b>实测代价：</b>8 个附件目录里 <b>6 个</b>的判据为假；其中 <b>4 个的会话记录已经从 <code>sessions</code> 表里消失</b>，目录和 <b>36 个文件（7.5 MB）</b> 还在 —— 那是"删了会话、图没跟着走"的活证据。另外 <code>_trash-20261110/attachments</code> 里躺着 <b>604 个</b>，说明这条至少漏了一个多月。</p>
+  <p><b>改法：</b>判据直接问文件系统 —— <code>ChatStore.attachmentsExistOnDisk(id)</code>，判的是 <code>ImagePipeline.attachmentsDirectory(sessionID:)</code> 这个路径，与 <code>removeSessionAttachments</code> 删的<b>是同一个东西</b>。原来那条"从消息里推断"的路子能修好这一个 bug，但<b>下一个往附件目录里写东西的功能还会漏</b>。</p>
+  <p><b>判据 + 反例自证：</b>4 条端到端（从没落过盘 ⇒ 假 / 落过盘 ⇒ 真 / 走的是重定向后的临时根 / <b>只生成图的会话删完目录也没了</b>）。<b>把判据退回旧实现 ⇒ 恰好 1 红</b>，正是最后那条；而<b>前 3 条纯函数断言全绿</b> —— 与批 9 同一个形状。<br>⚠️ 已有的断言（<code>T24</code>）走的是 <code>baseDirectory</code> 注入的独立调用，<b>绕开了 <code>deleteConversation</code></b>，所以它从来没测过这条路径。</p>
+  <p><b>清掉的孤儿：</b>按 <code>sessions</code> 表对账，4 个目录移到 <code>~/.mangox/_trash-20261201/attachments/</code>（<b>移走不是删掉</b>，与 App 自己在 11-10 用的机制一致）。</p>
+</div>
 
 <h3>两处必须真机，冒烟管不了</h3>
 
@@ -794,9 +899,15 @@ details.fold[open]>summary{margin-bottom:4px}
   <li><b><code>URLSession</code> 侧的延迟完全没量。</b>§02 那些数是 Python <code>HTTPSConnection</code> 测的（796 ms 冷 / 403–554 ms 复用）；<code>URLSession</code> 的连接池、是否走 HTTP/2、冷启动开销都不一样。<b>判据 10 只要求"别每次新建 session"，不承诺任何毫秒数</b> —— 真要报数字，先在 App 里量一次。</li>
   <li><b>专名识别弱，且没有接口能救。</b><code>TiDB → tiktok</code> 这类错误会让模型去查一个不存在的东西。当前唯一的应对是"不自动发送"（§04）。<b>如果落地后错误率高到影响使用</b>，两条路：① 换原生引擎（<code>SpeechInput.swift</code> 一个文件）；② 做一张<b>自用术语替换表</b>（单人使用，词表可枚举）。<b>哪条都对，但都要先有真实错例数据</b> —— 所以现在不做。</li>
   <li><b>原生引擎完全没测。</b>§02 已标。它可能是更好的选择（免费 / 端上 / 真流式 / 语音不出机器），但没有数据就不改设计。</li>
-  <li><b>H3 会自己加戏。</b>提示词没提的装饰它会补上，<code>disable_prompt_enhanced:true</code> 压不住。<b>要严格可控还得再试负面提示词或参考图</b> —— 那是下一轮的事。</li>
-  <li><b>H3 的 <code>n</code>（一次多张）没测。</b>所以设计成一次一张。如果它支持且便宜，将来可以放宽，但要先把"钱怎么算"想清楚。</li>
-  <li><b>4K 档（0.452 元/张）没测。</b>1K 在 400pt 的卡里够看；要打印或再加工才需要 4K。暂不开放。</li>
+  <li><b>尺寸固定 1:1 · H3 是 1K、<code>image-01</code> 是默认 1024。</b>不是服务端封顶（那条误读已在 §02 撤回）：H3 能到 4K/20MP、<code>image-01</code> 能到 2048×2048，但 4K 单价是 1K 的 3 倍，而聊天里九成是"画个示意图"。<b>尺寸没做成参数</b> —— 它是一个"要花多少钱"的旋钮，偷偷放开就是让人不知不觉多花三倍。真要更大就加档位。</li>
+  <li><b>一次多张（<code>n</code>）没测。</b>所以设计成一次一张。要真支持且便宜，将来可以放宽，但要先把"钱怎么算"想清楚。</li>
+  <li><b>一次完整的生图（真出图 → 落盘 → 上卡），在 2026-12-01 之前从没跑过。</b>第一次真跑时<b>两档都撞在 <code>2056</code>「Token Plan 用量上限」</b>上 —— 那次验到的是<b>前半段</b>：请求确实发出去了、两个端点都活着、档位确实切换到了各自的模型与路径（<code>2013</code> 不会再出现了）。<b>当时没验到的是后半段这四件</b>：<code>b64_json</code> 真的是裸 base64（不是 data URI）、图真的落到 <code>attachments/</code>、回执里的路径真的被 <code>imagePaths</code> 认领、卡真的画出来。</li>
+  <li><b>✅ 2026-12-01 15:04 更新：上面这四件全部验到了。</b>额度恢复后首张成功 —— 25.2 s、1024×1024、落进 <code>~/.mangox/attachments/92A1E0D7…/93DA5780….jpg</code>、<code>imagePaths</code> 认领到了、卡上屏了。<b>但只验了 <code>fast</code>（image-01）这一条口</b>；<code>best</code>（H3 / <code>images/generations</code>）的完整往返<b>仍然没跑过</b>，因为那一档更贵，要单独找一次机会验。（顺带：这一轮之前额度被探掉的那一大半，是我自己烧的 —— 见下一条。）</li>
+  <li><b>这次是花钱验的，而且额度是被我自己烧掉一大半的。</b>查 H3 那条链路时直连 API 探了十来回（成功出图 8 次）。<b>这个成本要说在明处</b>：它不是"验证"的附带损耗，是验证本身的价格 —— 生图每个请求都计费，而 H3 不支持幂等（客户端超时/断开，服务端照样画完照样扣）。<b>以后任何"探一下"的动作，先算一张的价钱再动手。</b></li>
+  <li><b><code>image-01-live</code> 没验过。</b>它和 <code>image-01</code> 同价（0.025），多一个 <code>style</code> 参数（漫画 / 元气 / 中世纪 / 水彩，<code>style_weight</code> 默认 0.8）。<b>没调过、没看图</b>，所以不是现在的第三档 —— 但它是一个<b>几乎免费</b>的风格档候选，比再加一个贵模型划算。⚠️ 它只在<b>国内站</b>文档出现，国际站没有。</li>
+  <li><b>⚠️ 分享图带图（批 9）只在冒烟里渲过，没在真机点过那个按钮。</b>断言覆盖的是"图真的进了那张 PNG"（像素高度从 68 涨到 324）和宽度规则；<b>没有覆盖的</b>：图在分享图里的位置与留白好不好看、多张时格子里的裁切是否合意、带图之后正文长的那些会不会更容易撞上 2100pt 上限（撞上就是"太长 · 改用复制"，不是静默降级）。</li>
+  <li>⚠️ <b>批 8 的两处改动，一屏都没在真机上看过。</b>① <b>历史轮次折叠</b>：「预览」那个按钮的位置/图标、展开收起两次的高度跳变会不会带得滚动抖一下、折叠态还留着三个 hover 按钮会不会挤 —— 全都没看过，只跑了断言（断言管的是"<code>isLive</code> 的语义"和"卡高 &gt; 阈值"，管不了排版）。② <b>240 是不是合适的值</b>：这是 boss 定的数，我只知道它比 400 小、比"认不出"大。<b>眼睛验一次才算数</b>，尤其要连着出三四张、再往上滚回去看折叠态。</li>
+  <li><b>「工具回执里的路径 → <code>imagePaths</code>」这条线只有一半有断言。</b><code>imageGenPaths</code> 本身是纯函数、六条判据（中英回执 / 两个路径 / 三个反例）；但<b>"它真的被接进了 <code>tool_execution_end</code>"这件事没有自动化断言</b> —— 那段在 <code>PiRpcTransport</code> 的私有回调里，冒烟够不着。⇒ 删掉那三行接线，全量冒烟<b>照样全绿</b>，而图又挂不回对话。<b>只能靠真跑一次生图来验。</b></li>
   <li><b>语音输入完全没有真机验证。</b>整个 §04 是<b>设计</b>：录音形态、60 秒上限、三件套可见性、失败六种表现，全部没跑过一次。麦克风权限那条尤其容易踩 —— macOS 首次弹窗、拒绝后再问、以及「设置里勾了但进程没重启」这三种状态，代码路径各不相同。</li>
   <li><b>"说完到出字 600 ms"是网络层实测，不是端到端。</b>实测量的是 HTTP 往返；从"松手"到"文字出现在输入框"还要加录音收尾、编码、写草稿三段时间，没量过。</li>
   <li><b>音频生成的缺口（音乐下架 / 商用条款 / 旁白落点 / 克隆被封）统一挪到 §12</b>，因为那一整块不在本版范围内。</li>
