@@ -286,7 +286,7 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <div class="call">
   <div class="lbl">一句话</div>
-  <p><b>语音转文字</b>：输入框右下加一支麦克风，点一下开始录、再点结束，识别结果<b>插进光标处、不自动发送</b>（实测 12 句错 3 句，全在专名上）；时长上限 <b>60 秒</b>。<b>生图</b>：新工具 <code>generate_image(prompt, quality?)</code>，<code>quality</code> 两档（<code>best</code> = H3 1K 0.143 元 / <code>fast</code> = image-01 0.025 元），一次一张，结果落进会话附件目录、按 <code>sha256(prompt|quality|model)</code> 会话内去重。<b>img view</b>：与 <code>HtmlPreviewCard</code> 平级的产物卡，<b>所有轮次都真渲染</b>（最近一轮 400pt、历史 200pt），点击复用 <code>ImageFullSheet</code>，悬停出「保存到工作区 / 复制提示词 / 重新生成」。<b>音频生成不做</b>（§12）。</p>
+  <p><b>语音转文字</b>：输入框右下加一支麦克风，点一下开始录、再点结束，识别结果<b>插进光标处、不自动发送</b>（实测 12 句错 3 句，全在专名上）；时长上限 <b>60 秒</b>。<b>生图</b>：新工具 <code>generate_image(prompt, quality?)</code>，<code>quality</code> 两档（<code>best</code> = H3 1K 0.143 元 / <code>fast</code> = image-01 0.025 元），一次一张，结果落进会话附件目录、按 <code>sha256(prompt|quality|model)</code> 会话内去重。<b>img view</b>：与 <code>HtmlPreviewCard</code> 平级的产物卡，<b>所有轮次都真渲染</b>（最近一轮 400pt、历史 200pt），点击复用 <code>ImageFullSheet</code>，悬停出「保存到工作区 / 复制提示词 / 改提示词」。一轮画了几张就<b>全都上卡</b>，按张数自动排成网格（1 张独占 · 2–3 横排 · 4 张 2×2 · 5–6 张 2 行 3 列 · 超出只画前 6 格）。<b>音频生成不做</b>（§12）。</p>
 </div>
 
 <h2><span class="n">01</span>需求与边界<span class="en">REQUIREMENT</span></h2>
@@ -542,6 +542,31 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <p><b>缓存键 = <code>sha256(prompt | quality | model)</code>，作用域限本会话。</b>同一轮里模型重试同一个提示词不重复花钱；跨会话不命中（§01 已说不做跨会话缓存）。</p>
 
+<div class="call bad">
+  <div class="lbl">四条与直觉相反的地方 —— 每一条都会让人踩一次，写在这里免得被当成 bug 改回去</div>
+
+  <p><b>① 文件名是随机 UUID，不是提示词。</b><code>ImagePipeline.saveOriginal</code> 用 <code>UUID().uuidString</code> 命名，
+  落下来是 <code>09C7C70D-…-33ED277D2622.png</code> 这种东西。<b>理由</b>：同一句话画两次必须能并存（人常常要比两个版本），
+  而"这张图是什么"由行里的 <code>imagePaths</code> 与提示词认，不靠文件名认。⇒ <b>卡头才必须显示提示词原文</b>：
+  文件名对人没有意义，把 UUID 摆在卡上等于什么都没说。</p>
+
+  <p><b>② 扩展名跟着实际编码走，不写死 <code>png</code>。</b>按字节魔数判 png / jpg / webp，判不出才回落 png。
+  ⚠️ 写死 png 的后果<b>不是"显示不出来"</b> —— 图照样能看（<code>NSImage</code> 按内容解码），而是<b>拖到桌面打不开</b>：
+  文件头是 JPEG、后缀写着 .png，预览器按后缀猜类型就废了。<b>那是最难被发现的一种错</b>，因为屏幕上一切正常。</p>
+
+  <p><b>③ ⚠️ 删会话会连图一起删掉。</b>删除会话时 <code>ChatStore</code> 在 <code>hasAttachments</code> 为真时调
+  <code>ImagePipeline.removeSessionAttachments(sessionID:)</code>，整个 <code>&lt;会话 UUID&gt;/</code> 目录一起没，
+  <b>不可恢复</b>。想留的图必须在删会话<b>之前</b>点「保存到工作区」。
+  —— 这不是疏漏，是"<b>回收判据必须与谁真持有该文件同源</b>"：图归这一场会话，会话没了就没人认领它，
+  留着只会变成谁也删不掉的孤儿。</p>
+
+  <p><b>④ 去重缓存住在内存里，进程重启即失效。</b>缓存是 <code>MiniMaxImage</code> 里的一个字典，<b>不落盘</b>。
+  同一轮里重试同一句不重复花钱；<b>重启 App 后再画同一句，会再收一次钱</b>。
+  这是<b>有意</b>的：落盘确实能让重启后也省下这一笔，但要为此维护一份持久的「缓存 → 文件」索引，
+  而这份索引的正确性依赖<b>"文件什么时候会消失"</b> —— 那正是 ③ 里刚说完会变的东西（删会话）。
+  <b>为省一句提示词的钱，引入一份必须跟着回收一起清理的状态，不值。</b>代价写在这儿，别当成 bug 去"修"。</p>
+</div>
+
 <h3>审批：跟随全局档，不发明新机制</h3>
 
 <p>生图<b>不新增审批门</b>。它跟随现有 <code>ApprovalMode</code>：<code>auto</code> 档不问、<code>confirm</code> 档问。<b>理由</b>：审批门回答的是"这个动作要不要人点头"，生图<b>可逆</b>（不喜欢就再来一张，或者不理它），危害等级远低于 <code>bash</code>。<b>但它花钱</b> —— 所以卡上必须显示用了哪一档，让人能自己算账。<b>"花钱"和"危险"是两件事，不该用同一道门。</b></p>
@@ -550,17 +575,16 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <p>这一节是 P21 最容易写错的地方 —— 因为它长得像 <code>HtmlPreviewCard</code>，而<b>照抄它会做出一个错误的东西</b>。</p>
 
-<h3>同：四件事照抄</h3>
+<h3>同：三件事照抄</h3>
 
 <div class="tw"><table>
   <tr><th>照抄的</th><th>理由（来自 html 卡）= 同样成立</th></tr>
   <tr><td>挂在该轮<b>末条 assistant 正文</b>下面，与轮末账单同一个宿主</td><td>产物归属于"这一轮"，不归属于某条消息</td></tr>
   <tr><td>只认 <code>phase == .done</code></td><td>工具卡在模型<b>决定</b>调用的那一刻就进了 <code>messages</code>，那时文件还不存在。不过滤 ⇒ 显示"图不在了"且<b>永不自己恢复</b>（缓存键只看路径，路径没变）</td></tr>
   <tr><td><b>一轮结束才上屏</b>（<code>store.isStreaming</code>）</td><td>一轮里模型常常生成一版、看一眼、再改提示词重生成。中途上屏 = 把草稿推到眼前，而且每次都会闪一下</td></tr>
-  <tr><td>一轮<b>只挂一张卡</b>，取最后生成的那张</td><td>同 html 那条：多份产物时<b>没有依据</b>知道用户要看哪个，取最后那个是唯一说得通的选择</td></tr>
 </table></div>
 
-<h3>不同：历史轮次<b>必须真渲染</b></h3>
+<h3>不同 ①：历史轮次<b>必须真渲染</b></h3>
 
 <div class="call bad">
   <div class="lbl">这是 P21 唯一一条"不许照抄"的地方，写在这里免得被优化掉</div>
@@ -595,12 +619,33 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td>图标</td><td><code>photo</code></td><td>与 <code>globe</code>（html）区分，一眼看出这是图不是页</td></tr>
   <tr><td>标题</td><td><b>提示词原文</b>（单行、尾部省略）</td><td>不写文件名 —— 文件名是哈希，对人没有意义；<b>提示词才是"这是什么"</b></td></tr>
   <tr><td>档位</td><td>小字「H3 · 1K」或「image-01」</td><td>让人能自己算账（§05 审批那条的配套）</td></tr>
-  <tr><td>悬停 · 保存</td><td>存到工作区（弹目录选择，默认项目根）</td><td>生成的图常常要拿去用。这是<b>唯一会把图挪出会话目录</b>的动作，所以必须是人点的</td></tr>
+  <tr><td>悬停 · 保存</td><td>存到工作区。<b>单张</b>走保存面板（默认项目根）；<b>多张走选目录</b>，这一轮全部一次拷过去</td><td>生成的图常常要拿去用。这是<b>唯一会把图挪出会话目录</b>的动作，所以必须是人点的。⚠️ 多张时文案变成「保存这一轮全部」，<b>不能只存第一张却沿用单张的文案</b> —— 那是骗人。⚠️ 撞名依次加 <code>-2</code> / <code>-3</code>，<b>绝不覆盖</b>：那是用户的目录，同名文件很可能是他自己放的东西，覆盖是一次静默、不可撤销的删除</td></tr>
   <tr><td>悬停 · 复制提示词</td><td>复制到剪贴板</td><td>想改一个词再生成一张，不用重打</td></tr>
-  <tr><td>悬停 · 重新生成</td><td>用同一提示词再调一次</td><td><b>不覆盖旧图</b> —— 旧的那张留在原地，新的一张成为"这一轮最新的"，于是卡上换新、旧的还能在轨迹里找到</td></tr>
+  <tr><td>悬停 · 改提示词</td><td>把提示词填回输入框；<b>不动任何文件</b></td><td><b>不在这里直接再调一次 API</b> —— 那样绕开工具面：不进轨迹、不进轮末账单、不受审批门约束，钱花掉了却没有任何痕迹。填回输入框 ⇒ 人改完再发，仍然走 <code>generate_image</code>。⚠️ 文案也<b>不能叫「重新生成」</b>：那个词在本项目别处指的是"真·再跑一遍"，同一个词两种后果 = 点完等不到图</td></tr>
 </table></div>
 
 <p><b>三个按钮只在悬停时出现</b>，常驻会跟"这一轮改了什么"抢注意力，而它们 95% 的时间不会被点 —— 同 <code>HtmlPreviewCard</code> 那条取舍。</p>
+
+<h3>不同 ②：一轮画几张就上几张（自动网格）</h3>
+
+<div class="call bad">
+  <div class="lbl">这条推翻了本节初稿：初稿写「一轮只挂一张，取最后生成的那张」，照抄 html 卡</div>
+  <p><b>为什么不能照抄。</b>html 卡的多份产物是<b>同一份东西的不同版本</b> —— 改一版，看一眼，再改一版，最后那版才是结论，前面的确实是草稿。而<b>每一次 <code>generate_image</code> 都是一次独立调用、独立一笔钱</b>：一轮里调了三次就是三张图、三笔账。<b>只显示最后一张，等于把另外两张的钱花掉了、图却看不见。</b>那两张既不在轨迹里（工具卡只有一行 <code>H3 1K · ¥0.143</code>），也不在卡上，用户唯一的感受是"我明明花了三毛钱"。</p>
+  <p>⚠️ 但 <b>「一轮一张」与「一次一张」是两件事</b>，别一起改掉：不传 <code>n</code> 那条（§05）说的是<b>单次调用只出一张</b>，模型要三张就调三次。这一节说的是<b>调了三次之后怎么显示</b>。</p>
+</div>
+
+<div class="tw"><table>
+  <tr><th>这一轮的张数</th><th>排列</th><th>单格</th><th>为什么</th></tr>
+  <tr><td><b>1</b></td><td>独占整卡</td><td><b><code>fit</code>，不裁</b></td><td>单张时图就是主角。裁掉构图等于改了它的题</td></tr>
+  <tr><td><b>2 – 3</b></td><td>横排（2 或 3 列）</td><td>等宽等高，<code>fill</code></td><td>并排才看得出"这一轮在比较什么"</td></tr>
+  <tr><td><b>4</b></td><td>2 × 2</td><td>等宽等高</td><td>四个方格里一眼扫完</td></tr>
+  <tr><td><b>5 – 6</b></td><td>2 行 × 3 列</td><td>等宽等高，<b>末行不满就留空</b></td><td>⚠️ 不是拉伸填满 —— 最后一行若拉宽，宽度就和上一行不一样，看着像两张卡拼错了（探针 <code>grid-5</code> 实测）</td></tr>
+  <tr><td><b>&gt; 6</b></td><td>只画前 6 格</td><td>—</td><td>卡高是<b>固定值</b>，格子越多每格越小，再多就认不出画的是什么。总张数写在卡头（见下）</td></tr>
+</table></div>
+
+<p><b>卡高必须固定</b>（<code>Tune.imageCardHeight</code> = 400 / 历史 200），不许让图的比例决定卡高 —— 对话区是 <code>LazyVStack</code>，滚动落点靠<b>估算</b>行高算，行高不定就落错位置、露出白屏（同 <code>Tune.htmlPreviewCardHeight</code> 那条）。所以网格里<b>横向按 <code>fill</code> 裁、纵向由固定高度定死</b>。</p>
+
+<p><b>卡头按总张数报账，不按显示出来的张数。</b>多张时标题写成「提示词 &nbsp;+N」、档位写成「N × best」或「N × fast」，<b>N 是这一轮画出来的总数</b>—— 9 张就写 9，哪怕只画得出 6 格。钱是按画出来的算的，卡上少报两张等于账目对不上。</p>
 
 <h3>与 html 卡的顺序：图在上，html 在下（固定）</h3>
 
@@ -706,7 +751,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <div class="todo"><span class="tn">04</span><div class="tbody"><div class="tt">"看大图"<b>全仓一份实现</b></div><div class="td"><code>ImagePresentation</code> 是单一来源。<code>ImageFullSheet</code> 不许有第二个</div></div></div>
   <div class="todo"><span class="tn">05</span><div class="tbody"><div class="tt">MiniMax 的成功判据 = <code>status_code == 0</code> <b>且</b> 业务字段非空</div><div class="td">HTTP 200 不代表成功（实测三个错误码都是 200）</div></div></div>
   <div class="todo"><span class="tn">06</span><div class="tbody"><div class="tt">生图是<b>显式工具</b>，<b>一次一张</b>，不提供 <code>n</code></div><div class="td">花钱的事要可数</div></div></div>
-  <div class="todo"><span class="tn">07</span><div class="tbody"><div class="tt">生图落<b>会话附件目录</b>，不落工作区</div><div class="td">跟粘贴图同一个根 ⇒ 同一套缩略缓存与回收（"清早了比不回收更坏"）</div></div></div>
+  <div class="todo"><span class="tn">07</span><div class="tbody"><div class="tt">生图落<b>会话附件目录</b>，不落工作区；<b>导出时绝不覆盖同名文件</b></div><div class="td">跟粘贴图同一个根 ⇒ 同一套缩略缓存与回收（"清早了比不回收更坏"）。⚠️ 代价见 §05：<b>删会话会把图一起删掉</b>。导出撞名依次加 <code>-2</code> / <code>-3</code> —— 覆盖是用户的目录里一次静默、不可撤销的删除，比"存成 xxx-2.png"难发现得多（判据 <code>T-ICARD ⑦</code>）</div></div></div>
   <div class="todo"><span class="tn">08</span><div class="tbody"><div class="tt">能力底座这把 key <b>只从 <code>capability.minimax</code> 取</b>，<b>不读 <code>model.minimax</code></b></div><div class="td">两条错路都踩过：① 读 <code>auth.json</code> —— 那是物化产物，会被重建（实测时我自己就先读了它）；② 复用模型页那把 —— 失效面不同，混用之后"语音不响了但对话正常"查不清。见 §08</div></div></div>
   <div class="todo"><span class="tn">09</span><div class="tbody"><div class="tt">录音<b>不长期留</b>：识别成功即删，失败才留到重试成功或用户放弃</div><div class="td">语音是私密的，落一份"你说过什么"的音频，收益不明而代价确定。但失败时不许删 —— 删了就得重说一遍</div></div></div>
   <div class="todo"><span class="tn">10</span><div class="tbody"><div class="tt">ASR 走<b>长生命周期的 <code>URLSession</code></b>（默认 <code>.shared</code>），<b>不许每次录音新建 <code>.ephemeral</code></b></div><div class="td"><b>不是"连接常驻"</b> —— HTTP 的 keep-alive 会被回收，能常驻的是<b>连接池</b>，而这活儿 <code>URLSession</code> 自己干，<b>不用加任何依赖</b>。796→403 ms 那个差值是 <b>Python</b> 量的、Swift 侧没测（§11），别搬过来当承诺。将来真拆独立 session，理由也是<b>隔离</b>（<code>httpMaximumConnectionsPerHost</code> 默认 6，流式对话会长期占一条），不是复用</div></div></div>
@@ -726,7 +771,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td><b>1</b><br><span class="sub">底座</span></td><td><code>SecretVault.swift</code> 加 <code>capabilityKey(_:)</code><br>新 <code>MiniMaxClient.swift</code>（凭据 / baseURL 取自 <code>ProviderPresets</code> / 超时分档）<br>新 <code>MMError.swift</code>（枚举 + 8 个码的翻译）<br>新 <code>Views/Settings/MiniMaxCapabilitySection.swift</code> + <code>SettingsView.swift</code> 的 <code>case .audio</code> 接上（来源说明 · key · 语音输入/识别语言 · 图像生成/档位）<br>顺手把 <code>settingRow</code> 抽成 <code>Views/Settings/SettingsRow.swift</code> —— 新 section 是独立文件，<code>private</code> 拿不到；不抽就只能复制一套行度量</td><td><code>capabilityKey("minimax") == "capability.minimax"</code> <b>且</b> <code>legacyLocation("capability.minimax") == nil</code> + <b>反例自证</b>（换成 <code>model.</code> 前缀 ⇒ 必须红）<br>8 个码逐个喂；<code>2013</code>「我们的 bug」/ <code>2061</code>「套餐」/ <code>2153</code>「下架」<b>三者不许合并</b><br>开关默认值断言<br><b>双门禁</b>（Persistence + 入口）</td></tr>
   <tr><td><b>2</b><br><span class="sub">语音转文字</span></td><td>新 <code>Sound/SpeechInput.swift</code> —— <b>整条链路封这一个文件</b>（§04）：<code>AVAudioRecorder</code> · 60 秒上限 · 权限三态 · 识别 · 回收 · <code>speechRootOverride</code><br><code>MiniMaxClient</code> 加 <code>transcribe()</code> + multipart 构造器（私有纯函数）· <code>language</code> 走 header<br>新 <code>Views/Chat/SpeechButton.swift</code> + <code>ChatComposer</code> 接线（三件套 · <code>insertAtCursor</code>）</td><td>时限状态机（注入时钟，到 60s 自动停）· 权限三态映射<br>multipart 字节断言（boundary / CRLF / 字段序）<br><b>成功判据双条件</b>：喂「HTTP 200 + <code>status_code != 0</code>」⇒ 必须判失败<br>重定向后<b>不写真实目录</b>；成功删 / 失败才留<br><code>insertAtCursor</code>（空草案 / 有草案 / 光标中间 / 有选区）<br><b>双门禁</b> + <b>★真机测麦克风权限</b></td></tr>
   <tr><td><b>3</b><br><span class="sub">生图工具</span></td><td><code>PiRpcTransport</code>：<code>imageExtensionFileName</code> / <code>imageExtensionSource</code>（内嵌 <code>mangox-image.ts</code>）/ <code>ensureImageExtensionFile</code> / <code>extensionArguments</code> 新参数<br>新 <code>Agent/ImageGenServer.swift</code>（unix socket 一问一答，闭包绑 <code>sessionID</code>）<br>新 <code>Agent/MiniMaxImage.swift</code>（<code>POST /v1/image_generation</code> → base64 → <code>ImagePipeline.saveOriginal</code>）<br><code>ToolCall.swift</code> 加 <code>case imageGen</code> + 卡头 · <code>kindFor</code> 按名归位 · 缓存键 <code>sha256(prompt|quality|model)</code> · <code>ChatStore</code> 挂载闸门</td><td>扩展源码含 <code>generate_image</code> 且与文件名常量同源（同 <code>webSearchToolNames</code> 那条守）<br>socket 协议：坏 JSON 回错误而不是崩<br>三类假响应（解码失败 / 空图 / 200 假成功）都不当成功<br><code>kindFor("generate_image") == .imageGen</code>（<b>不是</b> <code>.image</code>）· 缓存键同参同键、差一字段不同键<br><b>双门禁</b>（工具归位）</td></tr>
-  <tr><td><b>4</b><br><span class="sub">img view 卡</span></td><td>新 <code>Views/Chat/ImageCard.swift</code>：<code>ImageCardTarget.pick(in:root:)</code> · 布局（图 + 提示词卡头 + 档位小字 + 悬停三键，取图与大图全走 <code>ImagePresentation</code>）· 挂进轮末 · 与 html 卡顺序（图在上）· 最近 400pt / 历史 200pt</td><td><code>pick</code>：<code>phase != .done</code> 不许选 · 一轮多张取最后一张<br><b>历史轮次 <code>isLive</code> 必须为真</b>（"不许照抄"的守门）<br><b>双门禁</b> + <b>★人工看</b>：三键不常驻、失败显示占位、滚回历史图还在且尺寸对</td></tr>
+  <tr><td><b>4</b><br><span class="sub">img view 卡</span></td><td>新 <code>Views/Chat/ImageCard.swift</code>（卡外壳）+ <code>Views/Chat/ImageCardGrid.swift</code>（<b>纯网格层</b>，零 store 依赖，为离屏渲染探针而拆）：布局（图 + 提示词卡头 + 档位小字 + 悬停三键，取图与大图全走 <code>ImagePresentation</code>）· 挂进轮末 · 与 html 卡顺序（图在上）· 最近 400pt / 历史 200pt · 一轮多张<b>全上卡</b>按张数自动排网格</td><td><code>pick</code>：<code>phase != .done</code> 不许选 · <b>正序</b>收集 · 同路径只算一次 · 一轮多张<b>一张都不许漏</b> · 反例：<code>.image</code>（读图）混不进来 · 没有项目根时不猜路径<br>网格规则逐个喂（1/2/3/4/5/6/7）· 末行不满<b>不拉伸</b>（等宽）· 只画前 6 格 · 卡头按<b>总张数</b>报账（9 张写 9，不是 6）<br><b>历史轮次 <code>isLive</code> 必须为真</b>（"不许照抄"的守门）<br><b>双门禁</b> + <b>★人工看</b>：三键不常驻、缺图要<b>说出来</b>（不许留白）、滚回历史图还在且尺寸对<br><b>★离屏渲染探针</b>：<code>scripts/diag/imagecard_probe.py</code> 渲真源码到 PNG，逐张看排列</td></tr>
 </table></div>
 
 <h3>两处必须真机，冒烟管不了</h3>

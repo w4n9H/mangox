@@ -74,7 +74,10 @@ struct ExtensionItem: Identifiable {
                                            "mangox-feishu-attach", "mangox-followup",
                                            // P20 (2026-11-24): 派活。同族坑: 漏登记零红灯,
                                            // 后果是面板给它一个**删除按钮**（点一下下次 spawn 又回来）。
-                                           "mangox-delegate"]
+                                           "mangox-delegate",
+                                           // P21 (2026-12-01): 生图。同族坑同上 —— 漏登记就带
+                                           // 删除按钮，点一下下次重扫又回来（打地鼠）。
+                                           "mangox-image"]
 
     /// 自带扩展里**连启停开关都不给**的那些 —— approval 四档恒挂、codemode 由**档位轴**决定、
     /// dream 只在那次 fire 挂、computer 由**作用域开关**决定。
@@ -96,7 +99,11 @@ struct ExtensionItem: Identifiable {
                                                  "mangox-feishu-attach", "mangox-followup",
                                                  // P20: 派活同族 —— per-turn 轴（只挂 main 那一轮）,
                                                  // 面板那个 enabled 开关碰不到它。
-                                                 "mangox-delegate"]
+                                                 "mangox-delegate",
+                                                 // P21: 生图。它真正的开关在 **设置 → 音频**
+                                                 // （`MiniMaxSettings.imageEnabled` + key 有没有填）,
+                                                 // 面板这个开关碰不到它 ⇒ 给开关就是说谎。
+                                                 "mangox-image"]
 
     /// 内置扩展**注册出来的工具名**, 按扩展名查 —— 面板在那一行下面展开它们。
     ///
@@ -117,6 +124,8 @@ struct ExtensionItem: Identifiable {
         "mangox-followup": PiRpcTransport.followUpToolNames,
         // P20 (2026-11-24): 派活 —— 只有 main 的那一轮挂（worker 结构上没有这个工具）。
         "mangox-delegate": PiRpcTransport.delegateToolNames,
+        // P21 (2026-12-01): 生图 —— 只有一个工具，名字由 `imageToolNames` 定死。
+        "mangox-image": PiRpcTransport.imageToolNames,
     ]
 
     /// 内置扩展里**按需挂载**的那几个。不在这张名单里的内置 = **恒挂**（approval 就是）。
@@ -136,6 +145,20 @@ struct ExtensionItem: Identifiable {
         /// P10.1b: 自建联网搜索扩展没配博查 API Key。挂上它也**必然每次调用都回"未启用"**,
         /// 所以干脆不挂 —— 这是"能由产品回答的问题不要拿去问用户"那条的正面应用。
         case needsBochaKey
+
+        /// P21: 生图扩展没配 MiniMax 能力 key。与 `.needsBochaKey` 同一条判据，
+        /// 但**去的地方不同**（设置 → 音频），所以必须是独立一档：合成一个
+        /// "未配置 Key" 会让用户去错的页面里找。
+        case needsMiniMaxKey
+
+        /// P21: 用户在**设置 → 音频**里把「图像生成」关掉了。
+        ///
+        /// ⚠️ 与上面两档的区别：那两档是"你还缺一步"，这一档是"你自己说不要"。
+        /// 分成独立 case 是为了胶囊能说对话 —— 关掉的人不需要被告知"去补 Key"。
+        /// ⚠️ 它是 `BlockedReason` 而不是"停用态"（`disabledExtensionPaths`）:
+        ///    真正的开关不在这张面板上（见 `unswitchableNames`），用停用态表达就等于
+        ///    "面板说关着、设置页说开着"，两个真源。
+        case imageGenOff
     }
 
     /// 非 nil = 这一项挂不上（原因见 `BlockedReason`）⇒ `enabled` 会被强制压成 false。

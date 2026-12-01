@@ -241,6 +241,15 @@ final class PiRpcTransport: AgentTransport {
     ///    (实测有一个跑了 1 小时 33 分), `~/.mangox/` 里的死 socket 越攒越多。
     private let computerHost = ComputerHost()
 
+    /// P21 批 3: 生图的一问一答 socket 服务 —— 与 `computerHost` 同一条纪律：
+    /// **一个会话一份**，会话结束必须 `stop()`（否则 `~/.mangox/imagegen-*.sock` 会越攒越多，
+    /// 而那些死路径在排查时看起来像"进程还没起"）。
+    ///
+    /// ⚠️ `nil` = 这个会话还没起过（或生图被关掉了）。`spawnProcess` 里按
+    /// `MiniMaxSettings.shared.allowsImageTool` 决定起不起 —— 起不来（bind 失败）
+    /// 也留 nil，扩展就不挂，模型根本看不到这个工具。
+    private var imageServer: ImageGenServer?
+
     /// P7-M3: 接收自管模型物化产物 (ChatStore 在模型变更时推送)。
     func updatePIConfig(_ output: ModelMaterializer.Output?) {
         piConfig = output
@@ -357,6 +366,7 @@ final class PiRpcTransport: AgentTransport {
                                    followUpExtensionPath: String? = nil,
                                    delegateExtensionPath: String? = nil,
                                    computerExtensionPath: String? = nil,
+                                   imageExtensionPath: String? = nil,
                                    enabled: [String]) -> [String] {
         var args = ["--no-extensions", "--extension", builtinLlamaExtension,
                     "--extension", hostedExtensionPath]
@@ -366,6 +376,10 @@ final class PiRpcTransport: AgentTransport {
         if let follow = followUpExtensionPath { args += ["--extension", follow] }
         if let delegatePath = delegateExtensionPath { args += ["--extension", delegatePath] }
         if let computer = computerExtensionPath { args += ["--extension", computer] }
+        // P21: 生图与 computer 同属**第三类** —— 挂载与档位无关，听的是设置里那两个开关。
+        // ⚠️ 别并进下面那个 `enabled`（业务扩展）：那个列表被 `mountsBusinessExtensions`
+        //    挡着，而"能不能画图"跟档位没有关系。
+        if let image = imageExtensionPath { args += ["--extension", image] }
         for path in enabled { args += ["--extension", path] }
         return args
     }
@@ -2596,6 +2610,235 @@ final class PiRpcTransport: AgentTransport {
         return path
     }
 
+    // MARK: - P21 批 3 生图 (自建扩展 + Swift 侧 socket 服务)
+
+    /// P21: 生图扩展注册出来的工具名 —— 与 `imageExtensionSource` **同源同改**
+    /// （冒烟断言"每个名字都能在源码里找到 `name: "<名字>"`"，同 `webSearchToolNames` 那条守）。
+    nonisolated static let imageToolName = "generate_image"
+    nonisolated static let imageToolNames: [String] = [imageToolName]
+
+    /// 自建生图扩展的**文件名** —— 三处要用（落地 / spawn 前的挂载保底 / 面板侧拼路径），
+    /// 写死三次就会漂。
+    nonisolated static let imageExtensionFileName = "mangox-image.ts"
+
+    /// socket 路径的 env 名 —— **契约 token**：逐字进子进程 env，`mangox-image.ts` 那侧读的就是它。
+    /// 改它 = 两边一起改（同 `webSearchKeyEnvKey` / `ComputerHost.sockEnvKey`）。
+    static let imageSockEnvKey = "MANGOX_IMAGE_SOCK"
+
+    /// P21 批 3: 自建生图扩展 —— **哑转发**, 一次一问一答。
+    ///
+    /// ⚠️ **这个扩展是哑的**（同 computer / dream 那条纪律）: 读 env → 连 socket → 发一行 → 收一行。
+    ///    "能不能画 / 画多大 / 落哪儿 / 花多少钱" 全在 Swift 侧（`ImageGenServer` / `MiniMaxImage`）。
+    ///    判据写在 TS 里 ⇒ 冒烟断言不到（扩展不参与 Swift 编译），只能靠肉眼看。
+    ///
+    /// ⚠️ **图不经这里**（这是整条设计里最要紧的一条）: 1K 图 base64 约 **1.5 MB**。
+    ///    交回模型等于每次生图烧掉一大截上下文，而模型对那串字符什么也做不了。
+    ///    ⇒ 扩展只回一句"图存这儿了"，图本身走 Swift → 磁盘 → `ImagePipeline`。
+    ///
+    /// ⚠️ **双闸门**（同 webSearch / computer）: ① 挂载闸门 —— 开关关掉或没配 key 时
+    ///    `spawnProcess` 根本不挂扩展; ② 激活闸门 —— 只有那一次 spawn 设 `MANGOX_IMAGE_SOCK`。
+    ///    两条都要: 只挂不给 env ⇒ 工具每次回"未启用"; 只给 env 没挂 ⇒ 模型看不到这个工具。
+    ///
+    /// ⚠️ **超时必须大于 Swift 侧那个**（`MiniMaxClient.Call.generateImage` 的 120 s）,
+    ///    否则这道闸永远看不见: Swift 那边还在等一张十几秒就能出来的图，这边先 destroy 了
+    ///    socket ⇒ 模型看到 `no reply` 这种**故障**，会重试 —— 而每次重试都再花一毛四。
+    ///    180 s = 120 s + 生图本身的抖动余量（实测 17.9 s / 6.3 s，见文档 §02）。
+    ///    `run.sh` ③ 钉着"这个数 > 那边那个数"，改一个忘了另一个会红。
+    static let imageExtensionSource: String = #"""
+        // Auto-deployed by MangoX (P21). Dumb forwarder: one JSON line in, one
+        // JSON line out, over a unix socket only MangoX itself can reach.
+        //
+        // Deliberately dumb: this file decides nothing. Whether the tool is mounted at
+        // all, which model the chosen tier maps to, where the file lands -- all of that
+        // lives in Swift (ImageGenServer / MiniMaxImage), where a counterexample can be
+        // written against it.
+        //
+        // Why the image never travels through here: a 1K image is roughly 1.5 MB of
+        // base64. Handing that back to the model burns a large slice of the context
+        // window, and the model can do nothing with those characters. So the model gets
+        // one line ("saved at ...") and the bytes go Swift -> disk.
+        import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+        import { Type } from "typebox";
+        import { connect } from "node:net";
+
+        const SOCK_ENV = "MANGOX_IMAGE_SOCK";
+
+        // Must be larger than the Swift side's own timeout (120s), or this end gives up
+        // first and the model sees "no reply" instead of the real outcome -- then retries,
+        // and every retry costs money.
+        //
+        // ⚠️ 常量名与 computer 扩展那个（`TIMEOUT_MS`）**故意不同**: `run.sh` ③w 用 awk
+        //    按 `const TIMEOUT_MS = <数字>;` 抓"两边的等待上限"，同名的第二个值会让那条门
+        //    拿到两行、当场判红（那是对的 —— 它没法知道该比哪一个）。各叫各的，各抓各的。
+        const IMAGE_WAIT_MS = 180000;
+
+        function ok(text) {
+            return { content: [{ type: "text", text: text }], details: undefined };
+        }
+
+        // Framing is one JSON object per line: a request is one line, a reply is one line.
+        function ask(sockPath, payload) {
+            return new Promise(function (resolve, reject) {
+                const socket = connect(sockPath);
+                // ⚠️ Accumulate BYTES and decide only once a full line is in hand. Socket
+                // chunk boundaries have nothing to do with character boundaries; decoding
+                // each chunk as it arrives splits a multi-byte character in half and both
+                // halves become U+FFFD -- so the prompt silently grows replacement
+                // characters and the picture is drawn of the wrong thing.
+                let buffer = Buffer.alloc(0);
+                let settled = false;
+                const fail = function (message) {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    socket.destroy();
+                    reject(new Error(message));
+                };
+                const timer = setTimeout(function () {
+                    fail("no reply from the image service within " + IMAGE_WAIT_MS + "ms");
+                }, IMAGE_WAIT_MS);
+                socket.on("error", function (error) { fail(String(error)); });
+                socket.on("connect", function () {
+                    socket.write(JSON.stringify(payload) + "\n");
+                });
+                socket.on("data", function (chunk) {
+                    if (settled) return;
+                    buffer = Buffer.concat([buffer, chunk]);
+                    const idx = buffer.indexOf(0x0A);
+                    if (idx < 0) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    socket.end();
+                    const line = buffer.subarray(0, idx).toString("utf8");
+                    let reply;
+                    try {
+                        reply = JSON.parse(line);
+                    } catch (error) {
+                        fail("the image service sent a line that is not JSON: " + line);
+                        return;
+                    }
+                    resolve(reply);
+                });
+            });
+        }
+
+        export default function (pi: ExtensionAPI) {
+            pi.registerTool({
+                name: "generate_image",
+                label: "Generate an image",
+                description: [
+                    "Draw one picture from a text description. The image is generated by MiniMax",
+                    "and saved to this conversation's attachment folder; you get back the path,",
+                    "the pixel size and the file size -- not the picture itself.",
+                    "",
+                    "It costs real money, per picture, so call it when the user actually wants a",
+                    "picture -- not to illustrate an answer that reads fine as text. One call",
+                    "makes one picture: three pictures means three calls, and each one shows up",
+                    "as its own card with its own price tag.",
+                    "",
+                    "`quality` picks the tier, not the model. `best` (default) is the highest",
+                    "quality at about 0.143 CNY per picture. `fast` is cheaper and quicker",
+                    "(about 0.025 CNY), good when you want to try a few compositions before",
+                    "committing to one. Model names change; these two will not.",
+                    "",
+                    "Write the prompt as a description of the final image: subject, style, medium,",
+                    "composition, colours, lighting. Vague prompts get generic pictures. Text",
+                    "inside the image is unreliable -- say \"a poster with a large heading\" rather",
+                    "than quoting exact wording you need rendered.",
+                    "",
+                    "Do not call this to look at an image the user gave you: this tool only",
+                    "creates new ones, and it cannot see anything.",
+                ].join("\n"),
+                parameters: Type.Object({
+                    prompt: Type.String({
+                        description: "What the picture should show. Subject, style, composition.",
+                    }),
+                    quality: Type.Optional(Type.String({
+                        enum: ["best", "fast"],
+                        description: "`best` (default, ~0.143 CNY, highest quality)"
+                            + " or `fast` (~0.025 CNY, quicker, good for trying compositions).",
+                    })),
+                }, { additionalProperties: false }),
+
+                async execute(_toolCallId, params) {
+                    const sock = process.env[SOCK_ENV];
+                    if (!sock) {
+                        // Second gate -- the first is MangoX not mounting this extension at
+                        // all. Reaching here means mount and env disagree, so say so rather
+                        // than letting the model retry a tool that cannot work.
+                        return ok("generate_image is not enabled in this session: no "
+                            + SOCK_ENV + " was provided.");
+                    }
+                    let reply;
+                    try {
+                        reply = await ask(sock, {
+                            prompt: params.prompt || "",
+                            quality: params.quality === undefined ? "best" : String(params.quality),
+                        });
+                    } catch (error) {
+                        // A transport failure is a failure, not an answer.
+                        throw new Error("could not reach the image service: " + String(error));
+                    }
+                    if (!reply || typeof reply !== "object") {
+                        throw new Error("the image service sent something that is not an object.");
+                    }
+                    if (reply.ok !== true) {
+                        // A refusal IS an answer. Hand back MangoX's own wording verbatim:
+                        // it has already turned the error code into something a person can
+                        // act on ("this plan does not include that feature"), and rephrasing
+                        // it here would only lose that.
+                        return ok("Could not draw that: " + (reply.text || "no reason given."));
+                    }
+                    return ok(typeof reply.text === "string"
+                        ? reply.text
+                        : "(the image service returned no text)");
+                },
+            });
+        }
+        """#
+
+    /// 把 `imageExtensionSource` 写到 `<dir>/mangox-image.ts`, 返回路径。
+    ///
+    /// 幂等（内容相等就不写）。两个调用点：
+    ///   ① `ChatStore.scanExtensions()` —— 无条件落地, 与 webSearch 同判据。这条保证
+    ///      "面板恒有一行"：没配 key 时那一行挂胶囊说明去哪儿补，否则新用户在插件面板里
+    ///      根本看不到有这个能力。
+    ///   ② `spawnProcess()` —— **挂载前保底**，这条不能省：`-e` 列表里有它而文件不在 ⇒
+    ///      pi 会 `Error: Failed to load extension` **直接起不来**。
+    ///
+    /// ⚠️ `dir` 必须能指到别处（默认才是生产目录）—— 同 `ensureWebSearchExtensionFile` 那条。
+    static func ensureImageExtensionFile(dir: String? = nil) -> String {
+        let dir = dir ?? (NSHomeDirectory() + "/.mangox/extensions")
+        let path = dir + "/" + Self.imageExtensionFileName
+        let source = Self.imageExtensionSource
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let existing = try? String(contentsOfFile: path, encoding: .utf8)
+        if existing != source {
+            try? source.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        return path
+    }
+
+    /// 把「生图 socket 该怎么进子进程环境」抽成**纯函数** —— 门禁要能对四种组合变红
+    /// （同 `webSearchEnvironment` 那条"提成 static 纯函数是为了这条判据能变红"）。
+    ///
+    /// 返回 `nil` = **不要碰 `p.environment`**：谁也不提这个变量时就不该凭空造一份环境字典
+    /// （那会把父进程的整个环境连带复制进去，含义就变了）。
+    ///
+    /// ⚠️ **两个方向都要管**，只写"有 socket 就设进去"是不够的：
+    ///   · `socketPath != nil` ⇒ 设进去；
+    ///   · `socketPath == nil` 且**父进程环境里已有同名变量** ⇒ 必须**删掉**。
+    ///     反例：用户在终端 `export MANGOX_IMAGE_SOCK=…` 之后从这个 shell 起 App ⇒ 子进程继承它，
+    ///     于是「面板说生图没开」与「扩展其实连上了一条 socket」**同时为真**，而且零红灯。
+    static func imageEnvironment(existing: [String: String]?,
+                                 socketPath: String?,
+                                 inherited: [String: String]) -> [String: String]? {
+        if socketPath == nil, inherited[imageSockEnvKey] == nil { return nil }
+        var env = existing ?? inherited
+        env[imageSockEnvKey] = socketPath   // nil = 移除该键（Swift 字典下标赋 nil 即删除）
+        return env
+    }
+
     // MARK: - AgentTransport
 
     func send(prompt: String, images: [OutgoingImage]) {
@@ -2881,6 +3124,10 @@ final class PiRpcTransport: AgentTransport {
         //    每开一个会话多一个握着辅助功能 + 屏幕录制的子进程, 直到 App 退出。
         //    `stop()` 是幂等的(没起过就是空操作), 所以不必先判断"这次到底借过没有"。
         computerHost.stop()
+        // P21: socket 服务同理 —— 它只持有 fd 与一个文件，没有子进程要管，
+        // 但死 socket 的危害一样（同 `ComputerHost.stop` 那条注释）。
+        imageServer?.stop()
+        imageServer = nil
     }
 
     func refreshCapabilities() {
@@ -3057,6 +3304,23 @@ final class PiRpcTransport: AgentTransport {
             type: ComputerSettings.shared.typeEnabled,
             keys: ComputerSettings.shared.keysEnabled)
         let computerExtPath = computerSock != nil ? Self.ensureComputerExtensionFile() : nil
+        // P21 批 3: 生图 —— 与 computer 同属**第三类**：挂载听**设置里那两个开关**
+        // （`imageEnabled` ∧ 有 key），与 `approvalMode` 无关。
+        //
+        // ⚠️ 每次 spawn 都**重建**服务，不复用上一代: socket 路径带随机后缀，
+        //    而 `stop()` 会 unlink 掉旧路径 —— 复用等于让旧路径一直活到一个不确定的时刻，
+        //    那正是"文件在、没人在听"的来源。
+        // ⚠️ 起不来（bind 失败 / 目录不可写）⇒ `imageSock` 为 nil ⇒ 扩展不挂。
+        //    这是**双闸门的第一道**：模型连这个工具都看不到，而不是看到了却每次回"未启用"。
+        imageServer?.stop()
+        imageServer = nil
+        var imageSock: String? = nil
+        if MiniMaxSettings.shared.allowsImageTool {
+            let server = ImageGenServer(sessionID: imageOwnerId)
+            imageSock = server.start()
+            imageServer = (imageSock != nil) ? server : nil
+        }
+        let imageExtPath = imageSock != nil ? Self.ensureImageExtensionFile() : nil
         var args = spec.scriptArgs + ["--mode", "rpc"]
         // P12.1b + P13: 扩展参数 (关自动发现 + 补回内置 provider + 挂托管扩展 + codemode 层)。
         // 业务扩展仅完整档挂载 (P7-M4); 系统扩展 (审批桥) 四档恒挂。
@@ -3073,6 +3337,7 @@ final class PiRpcTransport: AgentTransport {
             followUpExtensionPath: followUpExtPath,
             delegateExtensionPath: delegateExtPath,
             computerExtensionPath: computerExtPath,
+            imageExtensionPath: imageExtPath,
             enabled: desiredMode.mountsBusinessExtensions ? desiredExtensions : [])
         if let fork = desiredForkSource {
             // P6.3.1: 侧问首回合 — fork 源快照 (互斥分支: 不带 --session/--no-session)。
@@ -3253,6 +3518,15 @@ final class PiRpcTransport: AgentTransport {
                                               keys: ComputerSettings.shared.keysEnabled,
                                               peerPid: ProcessInfo.processInfo.processIdentifier,
                                               inherited: ProcessInfo.processInfo.environment) {
+            p.environment = env
+        }
+        // P21 批 3: 生图 socket 路径（双闸门的第二道）。⚠️ 同上面那条守卫 ——
+        // `p.environment` 此时可能还是 nil，那时 `p.environment?[k] = v` 是**静默空操作**
+        // ⇒ 扩展挂上了却读不到路径，每次调用回"未启用"，而门禁全绿。
+        // ⚠️ 判据不写成 `if let sock = imageSock`: 那会漏掉"父进程里残留了同名变量"这一半。
+        if let env = Self.imageEnvironment(existing: p.environment,
+                                           socketPath: imageSock,
+                                           inherited: ProcessInfo.processInfo.environment) {
             p.environment = env
         }
         p.arguments = args
@@ -4317,6 +4591,22 @@ final class PiRpcTransport: AgentTransport {
         //    是通用的"搜索"档, 将来别的搜索工具的参数未必叫 `query` —— 拿它去猜就是"把 A 的
         //    字段喂给 B"。`kind == .codemode` 那条敢按 kind 写, 是因为 codemode 只会有一个生产方。
         if Self.webSearchToolNames.contains(name) { return (args["query"] as? String ?? name, nil) }
+        // P21 生图: 要留的是**两件事** —— 画的是什么 + 花了哪一档的钱。
+        // 走通用式的话 `title` 会退成工具名 `generate_image`、`command` 变成首个标量参数
+        // （按 key 排序是 `prompt`）⇒ **档位整个消失**，而用户事后要算账时唯一能看的就是它。
+        // ⚠️ 带上单价而不是只写档位: §05 那条"花钱和危险是两件事"要求卡上能自己算账，
+        //    而 `best` / `fast` 对不记得价目表的人不构成信息。`¥` 是符号，不进词表。
+        if Self.imageToolNames.contains(name) {
+            let prompt = (args["prompt"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let quality = ImageQuality.resolve(args["quality"] as? String)
+            // ⚠️ **不截断**（与上面 `computerType` 的 60 字符那条相反，这是有意的）:
+            //    这里的 title 不只是给人看的一行 —— `ImageCard` 的「复制提示词」与
+            //    「改提示词」都读它。截断的提示词复制出去就废了，而卡头显示本来就有
+            //    `lineLimit(1)` 管着，长不长不影响排版。
+            return (prompt.isEmpty ? name : prompt,
+                    quality.rawValue + " · " + quality.unitPrice)
+        }
         // 2026-11-23: 自建扩展的三个工具 —— 与 codemode / bocha 同一条理由(关键参数既不是
         // `path` 也不是 `command`), 但丢的东西各不相同:
         //   · `follow_up`: 唯一的信息是 `why`(醒来时要看什么) —— 走通用式它会整个消失,
@@ -4387,6 +4677,20 @@ final class PiRpcTransport: AgentTransport {
         return nil
     }
 
+    /// 冒烟缝：`kindFor` 是 private，而"`generate_image` 归到哪一档"是必须能判的判据
+    /// （落 `.other` 的后果见 `ToolKind.imageGen` 那条注释）。只读、无副作用。
+    ///
+    /// ⚠️ 不把 `kindFor` 本身改成 internal: 它有 5 个调用点在事件解析的热路径上，
+    ///    放宽访问级别换来的只是"少一个三行函数"，而那会让"谁在归位工具"变得不可枚举。
+    func smokeKindFor(_ name: String) -> ToolKind { kindFor(name) }
+
+    /// 冒烟缝：`toolHead` 是 private static —— 卡头决定"审批时人看到什么"，
+    /// 而 `.other` 那条兜底一旦吃掉某档，卡上就只剩真名（P18 踩过三次）。
+    static func smokeToolHead(kind: ToolKind, name: String, args: [String: Any])
+        -> (title: String, command: String?) {
+        toolHead(kind: kind, name: name, args: args)
+    }
+
     private func kindFor(_ toolName: String) -> ToolKind {
         // P18: computer 的三个工具 —— 同 codemode / `bocha_web_search` 那条, **按名归位**, 不落
         // other。落 other 不只是标签难看: `toolHead` 对 `.other` 走"真名占 title"的兜底 ⇒
@@ -4411,6 +4715,9 @@ final class PiRpcTransport: AgentTransport {
         if Self.followUpToolNames.contains(toolName) { return .followUp }
         if Self.attachToolNames.contains(toolName) { return .feishuAttach }
         if Self.dreamToolNames.contains(toolName) { return .noteProposal }
+        // P21: 生图 —— 按名归位（同 codemode / bocha 那条）。用常量比较而不是字面量：
+        // 名字改了忘了同步，这里立刻两边不一致（冒烟拿 `imageToolNames` 当工具名发 RPC）。
+        if Self.imageToolNames.contains(toolName) { return .imageGen }
         switch toolName {
         case "bash", "powershell": return .bash   // P6.0④: powershell 是 Windows 同族
         case "read": return .read

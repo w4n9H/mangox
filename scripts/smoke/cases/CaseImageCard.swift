@@ -1,0 +1,235 @@
+//
+//  CaseImageCard.swift
+//  P21 批 4: 图片卡的**选图**与**排版**（2026-12-01）。
+//
+//  ── 这个文件判什么 ───────────────────────────────────────────────────────────
+//  ① **网格规则**（boss 定的）：1 张放大、2–3 张横排、4 张 2×2、5–6 张 2×3。
+//     这几条是**产品决定**，写错了没有编译信号 —— 1 张排成 2 列、5 张排成 4 列，
+//     界面照常出来，只是看着不对。
+//  ② **选图**：只认 `.imageGen`（不是 `.image`，那是读图）、只认 `.done`（否则图上屏时
+//     文件还不存在）、按**生成顺序**、同路径去重。
+//  ③ **档位解析**：从卡头那句 `best · ¥0.143` 取，格式变了回落 `best`。
+//  ④ **上屏时机**：最后一组在跑时不挂；历史轮次 `isLive = false`（只影响尺寸）。
+//  ⑦ **多张保存**：撞名依次加序号，**绝不覆盖**用户目录里的同名文件。
+//
+//  ⚠️ 文案不判（`L()` 吃用户语言设置，钉死中文会在英文环境下假红）。
+//
+
+import Foundation
+
+extension SmokeMain {
+
+    /// 造一张"画完的"生图工具卡。
+    static func imageCall(paths: [String], prompt: String = "一只猫",
+                          quality: String = "best", phase: ToolPhase = .done,
+                          kind: ToolKind = .imageGen) -> ToolCall {
+        ToolCall(kind: kind,
+                 title: prompt,
+                 command: quality + " · ¥0.143",
+                 phase: phase,
+                 imagePaths: paths)
+    }
+
+    static func imageMessages(_ calls: [ToolCall]) -> [ChatMessage] {
+        calls.map { ChatMessage(role: .assistant, content: .tool($0)) }
+    }
+
+    @MainActor
+    static func caseImageCard() async {
+        print("== T-ICARD 图片卡: 网格规则 / 选图 / 档位 / 上屏时机 ==")
+
+        // ── ① 网格规则 ────────────────────────────────────────────────────────
+        // (张数, 期望列数, 期望行数)
+        let table: [(Int, Int, Int)] = [
+            (1, 1, 1),
+            (2, 2, 1),
+            (3, 3, 1),
+            (4, 2, 2),
+            (5, 3, 2),   // 3 + 2
+            (6, 3, 2),   // 3 + 3
+        ]
+        for (n, cols, rows) in table {
+            let gotCols = ImageGrid.columns(for: n)
+            let gotRows = ImageGrid.rows(for: n)
+            check(gotCols == cols && gotRows == rows,
+                  "T-ICARD ①\(n) 张 ⇒ \(cols) 列 × \(rows) 行 (实测 \(gotCols) × \(gotRows))")
+        }
+        // 反例自证: 如果 `columns` 恒返回 3，上面 1/2/4 张那三行会红 —— 验一下它真的分档。
+        check(Set([ImageGrid.columns(for: 1), ImageGrid.columns(for: 2),
+                   ImageGrid.columns(for: 3), ImageGrid.columns(for: 4)]).count == 3,
+              "T-ICARD ①列数真的分档（不是恒等于某一个值）")
+
+        // 2×3 的「3」是**列**不是行 —— 屏幕是宽的，列先满。
+        check(ImageGrid.columns(for: 5) == 3 && ImageGrid.rows(for: 5) == 2,
+              "T-ICARD ①5 张 = 3 列 2 行（不是 2 列 3 行）")
+
+        // 行切片: 5 张按 3 列切 = [3, 2]（最后一行不满）
+        check(ImageGrid.rowSizes(for: 5) == [3, 2],
+              "T-ICARD ①5 张切成 [3, 2] (实测 \(ImageGrid.rowSizes(for: 5)))")
+        check(ImageGrid.rowSizes(for: 4) == [2, 2],
+              "T-ICARD ①4 张切成 [2, 2]")
+        check(ImageGrid.rowSizes(for: 3) == [3],
+              "T-ICARD ①3 张一行放下")
+        check(ImageGrid.rowSizes(for: 1) == [1],
+              "T-ICARD ①单张就是单格")
+
+        // 上限 6 格；超过只画前 6 张
+        check(ImageGrid.maxCells == 6, "T-ICARD ①一屏最多 6 格")
+        check(ImageGrid.visibleCount(9) == 6, "T-ICARD ①9 张只画前 6 张")
+        check(ImageGrid.visibleCount(6) == 6 && ImageGrid.visibleCount(2) == 2,
+              "T-ICARD ①没超上限就全画")
+
+        // ── ② 选图 ────────────────────────────────────────────────────────────
+        let a = "/tmp/mx-card-a.png", b = "/tmp/mx-card-b.png", c = "/tmp/mx-card-c.png"
+
+        // 正序: 画一张、再画一张 ⇒ 卡上顺序与生成顺序一致
+        let ordered = ImageCardTarget.pick(
+            in: imageMessages([imageCall(paths: [a], prompt: "第一张"),
+                               imageCall(paths: [b], prompt: "第二张")]),
+            root: nil)
+        check(ordered.map(\.path) == [a, b],
+              "T-ICARD ②按生成顺序（正序），不是倒序 (实测 \(ordered.map(\.path)))")
+        check(ordered.first?.prompt == "第一张", "T-ICARD ②提示词跟着那张图走")
+
+        // ⚠️ 反例: 读图（`kind == .image`）**不许**混进来。
+        //    它也有 `imagePaths`，判据只写 `imagePaths 非空` 的话，读过的图会全部跑到卡上。
+        let withRead = ImageCardTarget.pick(
+            in: imageMessages([imageCall(paths: [c], kind: .image)]),
+            root: nil)
+        check(withRead.isEmpty,
+              "T-ICARD ②反例: 读图 (.image) 不进生图卡 (实测 \(withRead.count) 张)")
+
+        // ⚠️ 只认 `.done`：还在跑的那张图文件还不存在，上屏就是"文件不在了"且永不恢复。
+        let running = ImageCardTarget.pick(
+            in: imageMessages([imageCall(paths: [a], phase: .running)]),
+            root: nil)
+        check(running.isEmpty, "T-ICARD ②还在跑 (.running) 的不上卡")
+        let queued = ImageCardTarget.pick(
+            in: imageMessages([imageCall(paths: [a], phase: .queued)]),
+            root: nil)
+        check(queued.isEmpty, "T-ICARD ②排队中 (.queued) 的不上卡")
+
+        // 同路径去重（模型"用这张改一下"生成同一路径时会出现）
+        let dup = ImageCardTarget.pick(
+            in: imageMessages([imageCall(paths: [a]), imageCall(paths: [a])]),
+            root: nil)
+        check(dup.count == 1, "T-ICARD ②同路径只出现一次 (实测 \(dup.count) 次)")
+
+        // 一张卡里多条 imagePaths 也都要收（一次调用落了两张的老数据）
+        let multi = ImageCardTarget.pick(in: imageMessages([imageCall(paths: [a, b])]), root: nil)
+        check(multi.map(\.path) == [a, b], "T-ICARD ②同一条卡的多个路径都收")
+
+        // 相对路径按 root 解析；解析不出来就跳过（不猜）
+        let rel = ImageCardTarget.pick(in: imageMessages([imageCall(paths: ["out/x.png"])]),
+                                       root: "/work")
+        check(rel.first?.path == "/work/out/x.png",
+              "T-ICARD ②相对路径按项目根解析 (实测 \(rel.first?.path ?? "nil"))")
+        let noRoot = ImageCardTarget.pick(in: imageMessages([imageCall(paths: ["out/x.png"])]),
+                                          root: nil)
+        check(noRoot.isEmpty, "T-ICARD ②没有基准就不猜（跳过而不是拼一个错的）")
+
+        // ── ③ 档位解析 ────────────────────────────────────────────────────────
+        check(ImageCardTarget.quality(from: imageCall(paths: [a], quality: "best")) == .best,
+              "T-ICARD ③best 取得出来")
+        check(ImageCardTarget.quality(from: imageCall(paths: [a], quality: "fast")) == .fast,
+              "T-ICARD ③fast 取得出来")
+        // 反例: 格式变了（没有那个空格）⇒ 回落 best，而不是崩或空
+        var weird = imageCall(paths: [a])
+        weird.command = "fast¥0.025"
+        check(ImageCardTarget.quality(from: weird) == .best,
+              "T-ICARD ③格式变了回落 best（宁可多标一毛四，也不让卡头空着）")
+        var nilCommand = imageCall(paths: [a])
+        nilCommand.command = nil
+        check(ImageCardTarget.quality(from: nilCommand) == .best, "T-ICARD ③没有 command 也回落 best")
+
+        // ── ④ 上屏时机 ────────────────────────────────────────────────────────
+        let items = ImageCardTarget.pick(in: imageMessages([imageCall(paths: [a])]), root: nil)
+        check(ImageCardTarget.hint(isLastGroup: true, turnRunning: true, items: items) == nil,
+              "T-ICARD ④最后一组还在跑 ⇒ 不挂（同 html 卡那条）")
+        check(ImageCardTarget.hint(isLastGroup: false, turnRunning: true, items: items) != nil,
+              "T-ICARD ④历史组不受「在跑」影响")
+        check(ImageCardTarget.hint(isLastGroup: true, turnRunning: false,
+                                   items: []) == nil,
+              "T-ICARD ④这一轮没画东西 ⇒ 不挂")
+        let live = ImageCardTarget.hint(isLastGroup: true, turnRunning: false, items: items)
+        check(live?.isLive == true, "T-ICARD ④最近一轮 isLive = true（400pt）")
+        let past = ImageCardTarget.hint(isLastGroup: false, turnRunning: false, items: items)
+        check(past?.isLive == false, "T-ICARD ④历史轮次 isLive = false（200pt，但**照样渲染**）")
+
+        // ── ⑤ 卡头文案 ────────────────────────────────────────────────────────
+        // 这两句是用户会读的字。⚠️ 判的是**规则**不是"复述实现"：
+        //   `+N` 的 N 必须是"总数 − 1"（不是总数、也不是显示张数 − 1）。
+
+        // 单张: 就是提示词，不追加 +0
+        check(ImageCardTarget.headerTitle(firstPrompt: "一只猫", totalCount: 1) == "一只猫",
+              "T-ICARD ⑤单张不加 +0（一句完整的话后面挂个零像坏了）")
+        // 5 张: +4（后面还有 4 张）
+        let t5 = ImageCardTarget.headerTitle(firstPrompt: "一只猫", totalCount: 5)
+        check(t5.hasSuffix("+4"), "T-ICARD ⑤5 张后缀是 +4 (实测 \(t5))")
+        // ⚠️ 反例: 常见错法是写成总数（+5，把第一张也算了）。这条专门钉它。
+        check(!t5.hasSuffix("+5"), "T-ICARD ⑤反例: 不是 +5（第一张不能算进「还有几张」）")
+        // 超过 6 张也只画 6 格，但"一共几张"要照实说: 9 张 ⇒ +8
+        let t9 = ImageCardTarget.headerTitle(firstPrompt: "猫", totalCount: 9)
+        check(t9.hasSuffix("+8"),
+              "T-ICARD ⑤9 张后缀是 +8（按总数算，不是按显示的 6 张算 +5）实测 \(t9)")
+
+        // 档位: 单张带单价
+        let one = ImageCardTarget.headerTier(qualities: [.best], totalCount: 1)
+        check(one.contains("best") && one.contains("0.143"),
+              "T-ICARD ⑤单张 best 带单价 (实测 \(one))")
+        let oneFast = ImageCardTarget.headerTier(qualities: [.fast], totalCount: 1)
+        check(oneFast.contains("fast") && oneFast.contains("0.025"),
+              "T-ICARD ⑤单张 fast 带它自己的单价 (实测 \(oneFast))")
+        // 多张同档: N × 档位
+        let threeSame = ImageCardTarget.headerTier(qualities: [.best, .best, .best], totalCount: 3)
+        check(threeSame.contains("3") && threeSame.contains("best"),
+              "T-ICARD ⑤3 张同档 ⇒ `3 × best` (实测 \(threeSame))")
+        // ⚠️ 混档: **不许**写档位（一句 "3 × best" 在两档混着画时是假话）
+        let mixed = ImageCardTarget.headerTier(qualities: [.best, .fast, .best], totalCount: 3)
+        check(!mixed.contains("best") && !mixed.contains("fast"),
+              "T-ICARD ⑤混档不写档位 (实测 \(mixed))")
+        check(mixed.contains("3"), "T-ICARD ⑤混档至少写清张数")
+        // ⚠️ 超出 6 张时 N 用**总数**：钱按画出来的算，不是按显示出来的算。
+        //    第一版这里写的是 `shown.count`，9 张会少报 3 张的钱。
+        let many = ImageCardTarget.headerTier(qualities: Array(repeating: .fast, count: 9),
+                                              totalCount: 9)
+        check(many.contains("9"),
+              "T-ICARD ⑤9 张报 9（不是显示出来的 6）实测 \(many)")
+
+        // ── ⑥ 与 html 卡的顺序 ────────────────────────────────────────────────
+        // 顺序写在 `MessageBlockView.body` 里（图在前、html 在后）。判据是**两个 hint 同时
+        // 存在时都能读到** —— 顺序本身由源码保证（那条注释写明"不许按时间排"）。
+        // ⚠️ 这条判的是"两张卡不互斥"，不是顺序 —— 顺序没有纯函数可判，记在未验项里。
+        let both = ImageCardTarget.hint(isLastGroup: true, turnRunning: false, items: items)
+        check(both != nil, "T-ICARD ⑥与 html 卡互不排斥（同一轮可以两张卡都有）")
+
+        // ── ⑦ 多张保存：撞名**绝不覆盖** ──────────────────────────────────────
+        // 规则在 `ImageCardTarget.availableDestination`。⚠️ 覆写用户的同名文件是一次
+        // 静默、不可撤销的删除 —— 比"存成 a-2.png"难发现得多，所以要钉住。
+        // `exists` 用闭包注入 ⇒ 这条判据不碰文件系统。
+        let dir = URL(fileURLWithPath: "/tmp/icard-⑦")
+        var taken: Set<String> = []
+        func dest(_ name: String) -> String {
+            ImageCardTarget.availableDestination(in: dir, filename: name) { taken.contains($0) }
+                .lastPathComponent
+        }
+
+        let d1 = dest("a.png")
+        check(d1 == "a.png", "T-ICARD ⑦空目录用原名 (实测 \(d1))")
+
+        taken.insert(dir.appendingPathComponent(d1).path)
+        let d2 = dest("a.png")
+        check(d2 == "a-2.png", "T-ICARD ⑦撞一次 ⇒ a-2.png (实测 \(d2))")
+        // ⚠️ 反例：常见写法是 `-1`，但"出现同名"意味着原件 + 副本，`-1` 读起来像"第一张"。
+        check(d2 != "a-1.png", "T-ICARD ⑦反例: 不是 a-1.png（从 2 开始）")
+
+        taken.insert(dir.appendingPathComponent(d2).path)
+        let d3 = dest("a.png")
+        check(d3 == "a-3.png", "T-ICARD ⑦撞两次 ⇒ a-3.png（连续递增，不是一直 -2）(实测 \(d3))")
+
+        // 没有扩展名的文件不许拼出 "name-2." 这种尾巴。
+        taken.insert(dir.appendingPathComponent(dest("README")).path)
+        let dNoExt = dest("README")
+        check(dNoExt == "README-2", "T-ICARD ⑦无扩展名不产生尾部点 (实测 \(dNoExt))")
+    }
+}

@@ -70,6 +70,8 @@ extension SmokeMain {
             caseSecretVault,
             caseMiniMaxCapability,
             caseSpeechInput,
+            caseImageGen,
+            caseImageCard,
         ]
     }
 

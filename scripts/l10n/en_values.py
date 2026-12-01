@@ -1646,4 +1646,48 @@ VALUES = {
     '去设置': 'Open Settings',
     '先在「设置 → 音频」里填 MiniMax 的 key': 'Add your MiniMax key in Settings → Audio first',
     '（到 60 秒自动停了，后面的没录上）': ' (stopped at 60 seconds — the rest was not recorded)',
+
+    # ── P21 批 3（2026-12-01）生图 ──────────────────────────────────────────
+    # 面板那行胶囊的两个新原因。⚠️ 「已关闭」与「未配置 Key」**不许合并成一句**:
+    # 前者是"你自己说不要", 后者是"你还缺一步", 说错用户就去错的页面里找解药。
+    '已关闭': 'Turned off',
+    '图像生成扩展没配 MiniMax 的 key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 音频 里填一把 key, 它就会挂上（语音识别用的是同一把）。':
+        'The image extension has no MiniMax key yet — mounting it would only ever answer '
+        '"not enabled", so it stays off. Add a key in Settings → Audio and it mounts; '
+        'speech recognition uses the same key.',
+    '你在 设置 → 音频 里关掉了「图像生成」, 所以这个工具不给模型。想让它回来就去那一页重新打开。':
+        'You turned off Image Generation in Settings → Audio, so the model does not get this '
+        'tool. Turn it back on there to bring it back.',
+
+    # 生图链路的诊断与回执。⚠️ 这些是**给模型和错误面板**的话, 不是句式片段 ——
+    # 后半截数字拼在 `L()` 外面（`+ " (16)"`）, 所以每条 key 都是**完整的半句话**,
+    # 译成英文时必须仍然是能接在数字前面的形式。
+    '图已存好': 'Image saved',
+    '提示词是空的': 'The prompt is empty',
+    '扩展递来的不是一段 JSON': 'The extension sent something that is not JSON',
+    '生图没有返回任何结果': 'Image generation returned nothing at all',
+    '回来的不是一张图': 'That is not an image',
+    '响应里没有图像字段': 'The response has no image field',
+    '图像字段是空的': 'The image field is empty',
+    '图像数据不是合法的 base64': 'The image data is not valid base64',
+    '图像数据解码后是空的': 'The image data decoded to nothing',
+
+    # ── P21 批 4（2026-12-01）图片卡 ────────────────────────────────────────
+    # 卡头悬停三按钮。⚠️ 第三个**不是**再调一次 API —— 它把提示词填回输入框,
+    # 所以不能复用别处的「重新生成」（gen_strings 会因同词不同义判红）,
+    # 也不能译成 "Regenerate": 点完以为图正在重画, 而其实什么都没发生。
+    '保存到工作区': 'Save to Workspace',
+    '复制提示词': 'Copy prompt',
+    '提示词已复制': 'Prompt copied',
+    '改提示词': 'Edit prompt',
+    '提示词已填回输入框': 'Prompt put back in the composer',
+    '已保存': 'Saved',
+    '存不进去：': 'Could not save: ',
+    '文件不在了': 'File is gone',
+    # 多张时保存的是**这一轮全部**（选目录），所以文案不能沿用单张那句。
+    '保存这一轮全部': 'Save all of this turn',
+    '存到这里': 'Save Here',
+    '选一个目录，这一轮画的图都存进去': 'Choose a folder — every image from this turn goes into it',
+    '这一轮的图都存好了': 'All images from this turn saved',
+    '有图没存进去': 'Some images could not be saved',
 }

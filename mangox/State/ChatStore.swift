@@ -631,6 +631,9 @@ final class ChatStore: ObservableObject {
     private var modelCancellable: AnyCancellable?
     private var captureCancellable: AnyCancellable?
     private var backupCancellable: AnyCancellable?
+    /// P21: MiniMax 两个开关的**派生量**（`imageEnabled ∧ hasKey`）一变就重扫扩展。
+    private var miniMaxCancellable: AnyCancellable?
+    private var miniMaxGateCancellable: AnyCancellable?
 
     // P19: 收件档（邮箱哨兵）整套删除 —— 域逻辑与门面一起走。
     // 留下的只有底层邮件通道（`MailTransport` / `CurlMailTransport` / `MailboxCredentialStore`）,
@@ -690,14 +693,28 @@ final class ChatStore: ObservableObject {
         //      于是"删除"变成点一下又回来。真正的根因是"自动维护的文件不许删", 已在
         //      `ExtensionItem.builtInNames` 里解决（web-search 归自带 ⇒ 删除按钮根本不给）。
         _ = PiRpcTransport.ensureWebSearchExtensionFile(dir: managedExtensionsDir)
+        // P21 批 3: 生图扩展**同样无条件落地**（同 webSearch 那两条理由: 面板才有一行可看,
+        // 也才有一颗"去设置里补 key"的胶囊挂得上）。真正挡它挂载的是下面的 `imageBlocked`。
+        _ = PiRpcTransport.ensureImageExtensionFile(dir: managedExtensionsDir)
         // 没配 key ⇒ 挂不上（原因见 `ExtensionItem.BlockedReason.needsBochaKey`）。
         let searchBlocked: ExtensionItem.BlockedReason? = searchKey == nil ? .needsBochaKey : nil
+        // P21: 生图有两个"挂不上"的原因，且它们指向**不同的下一步动作** —— 所以是两个 case。
+        //
+        // ⚠️ 判据用 `MiniMaxClient.isConfigured`（现读钥匙串）而**不是** `MiniMaxSettings.hasKey`
+        //    那个 `@Published` 缓存: 后者要靠 `refreshHasKey()` 才更新，而扫掠会被很多路径触发
+        //    （切面板 / spawn 前 / 导入扩展），任何一次跑在缓存刷新之前就会显示"未配置 Key"。
+        //    同 `bochaKey` 那条: 每次扫掠过一遍真源，标记不许比事实说得多。
+        let imageBlocked: ExtensionItem.BlockedReason? =
+            !MiniMaxSettings.shared.imageEnabled ? .imageGenOff
+            : (MiniMaxClient.isConfigured ? nil : .needsMiniMaxKey)
         // 托管区
         for f in scanDir(managedExtensionsDir) where f.hasSuffix(".ts") || f.hasSuffix(".js") {
             // ⚠️ 判据是**文件名**, 不是"这个托管项注册了工具": 后者会把用户自己导入的第三方
             //    扩展一起卷进"缺 key 就不给开关"里 —— 别人家的扩展不归我们的 key 管。
             let blocked: ExtensionItem.BlockedReason? =
-                (f == PiRpcTransport.webSearchExtensionFileName) ? searchBlocked : nil
+                (f == PiRpcTransport.webSearchExtensionFileName) ? searchBlocked
+                : (f == PiRpcTransport.imageExtensionFileName) ? imageBlocked
+                : nil
             items.append(managedItem(name: (f as NSString).deletingPathExtension,
                                      path: managedExtensionsDir + "/" + f,
                                      blockedReason: blocked))
@@ -1031,6 +1048,24 @@ final class ChatStore: ObservableObject {
         modelCancellable = model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         captureCancellable = capture.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         backupCancellable = backup.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        // P21: 设置页那两个开关与那把 key 变了 ⇒ 插件面板那行要跟着翻（"未配置 Key" / "已关闭"
+        // ↔ 正常）。
+        //
+        // ⚠️ 判据取的是**派生量**（`imageEnabled ∧ hasKey`，即 `allowsImageTool` 的等价），
+        //    不是三个 `@Published` 各发一次: 只切语言 / 只调档位也会触发 `objectWillChange`，
+        //    拿它去重扫等于每动一下下拉框就重写一遍 `.ts` 文件。
+        // ⚠️ `removeDuplicates` 必须在 `dropFirst` **之前**: 反过来的话"初值 X → 第一个真变化
+        //    也是 X"会被当成变化放行（`refreshHasKey()` 在 `onAppear` 里每次都跑）。
+        // ⚠️ `scanExtensions()` 是**幂等**的（文件内容相等就不写），所以这里不用防抖。
+        miniMaxCancellable = MiniMaxSettings.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        miniMaxGateCancellable = Publishers.CombineLatest(MiniMaxSettings.shared.$imageEnabled,
+                                                         MiniMaxSettings.shared.$hasKey)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.scanExtensions() }
         // P15.3: 预置那条 dream 任务 (**默认关**)。放在 attach 之后是因为它要读 `scheduledTasks`
         // (上一行 492 已经载完) 与 settings KV; 摆在 attach 外面是**刻意的** ——
         // `attach` 是纯接线, 种数据不该藏在接线里（同"一件事只有一个地方做"那条）。

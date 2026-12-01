@@ -15,6 +15,15 @@ enum ToolKind: String, Hashable, Codable, CaseIterable {
     case write
     case fetch
     case image
+    /// P21: **生图**（`generate_image`，把文字画成图、花钱、落盘、进会话附件目录）。
+    ///
+    /// ⚠️ **不许复用上面的 `.image`**。那个是**读图**（`view_image` 之类，返回 base64 块、
+    ///    落 `imagePaths`）。判据与 P18 里 `computerRead` / `computerAct` 必须分成两个 case
+    ///    是同一条：**标签是回看时唯一的"它干了什么"的痕迹** —— 读图和生图合成一个，
+    ///    事后就分不清"它看了图"还是"它花了钱"。
+    /// ⚠️ 落 `.other` 的后果同 codemode 那条：`toolHead` 对 `.other` 先一步 return，
+    ///    卡头会变成 `OTHER · generate_image · prompt=…`，而"用了哪一档"（钱花在哪）消失。
+    case imageGen
     /// 通用"搜索"档。当前**唯一**生产方 = P10.1b 的自建联网搜索扩展（工具名 `bocha_web_search`,
     /// 真源在 `PiRpcTransport.webSearchToolNames`, 由 `kindFor` 按名归位到这里）。
     case search
@@ -97,7 +106,10 @@ enum ToolKind: String, Hashable, Codable, CaseIterable {
         // 「还没落地的产出」: 图还没回来 / 约定还没到点 / 提案还没被采纳。
         // ⚠️ `noteProposal` **不许**用 `toolDone` —— 那支绿的语义是"已经改了"，
         //    而提案在被人点采纳之前，笔记一个字节都没动。
-        case .image, .followUp, .noteProposal: return CodexTheme.thinking
+        // ⚠️ `imageGen` 与 `.image` **同色**是有意的: 它们确实同族（都关于"图"），
+        //    要区分的是**标签**（生图 vs 读图），不是颜色 —— 给它单开一支颜色只会让
+        //    轨迹页多一个"这个色是什么意思"的问题。
+        case .image, .imageGen, .followUp, .noteProposal: return CodexTheme.thinking
         case .other: return CodexTheme.textSecondary
         }
     }

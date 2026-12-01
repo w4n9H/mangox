@@ -891,8 +891,14 @@ struct ChatView: View {
         /// 与账单同一个宿主、同一份 `touched` 口径（`AgentTouched.paths`，工作区也在用它）。
         /// **键是宿主消息而不是轮**: 消息跟着行住，换会话 / 懒加载都不用额外索引。
         let htmlPreviews: [UUID: HtmlPreviewHint]
+        /// 宿主消息 id → 这一轮**所有**画完了的图（P21 批 4）。与 `htmlPreviews` 同一个宿主。
+        ///
+        /// ⚠️ 与 html 那项的差别是"一个" vs "一组" —— 每张图都是一次独立的调用、独立的一笔钱，
+        ///    只显示最后一张等于把另外两张的钱画掉了却让人看不见。
+        let imageCards: [UUID: ImageCardHint]
 
-        static let empty = ProjectedChat(blocks: [], bills: [:], children: [:], htmlPreviews: [:])
+        static let empty = ProjectedChat(blocks: [], bills: [:], children: [:],
+                                        htmlPreviews: [:], imageCards: [:])
     }
 
     private var projectedChat: ProjectedChat {
@@ -1002,6 +1008,8 @@ struct ChatView: View {
         // （`isLive`）—— 理由见 `HtmlPreview.swift` 文件头 ①：LazyVStack 会销毁屏外行，
         // 每张活卡都挂一个 WKWebView 会让滚动变成反复重载。
         var htmlPreviews: [UUID: HtmlPreviewHint] = [:]
+        // P21 批 4: 这一轮画出来的图 —— 与 html 同一个宿主、同一套"轮末才上屏"判据。
+        var imageCards: [UUID: ImageCardHint] = [:]
         let sid = store.selectedConversationId
         let lastGroup = groups.count - 1
         for (gi, group) in groups.enumerated() {
@@ -1026,9 +1034,16 @@ struct ChatView: View {
                                              root: store.activeProjectPath)) {
                 htmlPreviews[host.message.id] = hint
             }
+            if let hint = ImageCardTarget.hint(
+                isLastGroup: gi == lastGroup,
+                turnRunning: store.isStreaming,
+                items: ImageCardTarget.pick(in: group.map(\.message),
+                                            root: store.activeProjectPath)) {
+                imageCards[host.message.id] = hint
+            }
         }
         return ProjectedChat(blocks: out, bills: bills, children: children,
-                             htmlPreviews: htmlPreviews)
+                             htmlPreviews: htmlPreviews, imageCards: imageCards)
     }
 
     /// `You` / `MangoX` 是**角色标签, 原样保留英文**（与 Chat / Trace 同族，见 `Tune.authorLabelSpacing`）。
@@ -1055,7 +1070,8 @@ struct ChatView: View {
                         MessageBlockView(message: row.message, store: store,
                                          bill: proj.bills[row.message.id],
                                          children: proj.children[row.message.id] ?? [],
-                                         htmlPreview: proj.htmlPreviews[row.message.id])
+                                         htmlPreview: proj.htmlPreviews[row.message.id],
+                                         imageHint: proj.imageCards[row.message.id])
                     }
                     // 回合首间距同理：收据那一步已经加过了，这里再加就是双份。
                     .padding(.top, (row.isTurnStart && !headTaken)
@@ -1312,6 +1328,8 @@ struct MessageBlockView: View {
     var children: [ToolCall] = []
     /// 这一轮写过的 html（2026-11-26）—— 与 `bill` 同一个宿主，理由也同一个：跟着行走。
     var htmlPreview: HtmlPreviewHint? = nil
+    /// 这一轮画出来的图（P21 批 4）—— 同宿主。**它排在 html 前面渲染**（见 body 里那条注释）。
+    var imageHint: ImageCardHint? = nil
     @State private var hovering: Bool = false
     /// P7-M6c: 大图预览 (sheet, 不开独立 NSWindow — P4.2 尺寸控制坑)。
     @State private var previewAttachment: Attachment?
@@ -1335,6 +1353,15 @@ struct MessageBlockView: View {
                 attachmentRow(atts)
             }
             content
+            // P21 批 4: 这一轮画出来的图 —— **排在 html 上面**，顺序写死。
+            //
+            // 理由（§06）: **视觉先于阅读**，而且固定顺序让人记得住位置。按产生时间排会让
+            // 位置每次都变，"我上次看到的那张图在这儿"就再也不成立了。
+            if let imageHint {
+                ImageCard(hint: imageHint, store: store)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
             // 这一轮的 html 产物（2026-11-26）—— **夹在正文和账单之间**。
             //
             // 位置是 boss 定的（第一版放在最末、账单下面，被否）: 正文讲的是"我做了什么"，

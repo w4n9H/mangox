@@ -463,6 +463,21 @@ enum Tune {
     ///    240 ⇒ 看门狗补一拍把它追到底。也就是说**每次出卡都会多一次 retry, 那是它该干的活**,
     ///    不是抖动。如果把卡高压到 240 以下, 这笔就不会被接住, 视口会停在一段空白带上。
     static let htmlPreviewCardHeight: CGFloat = 400
+
+    /// P21 批 4: 图片卡的**图片区**高度（不含卡头 30pt）。
+    ///
+    /// ⚠️ **必须固定，不许跟着图片比例自适应** —— 理由与 `htmlPreviewCardHeight` 完全相同：
+    ///    对话区是 `LazyVStack`，屏外行只拿估算高度；一旦卡高由内容决定（每张图比例不同），
+    ///    估算就失真 ⇒ 滚动落点用错基准 ⇒ 白屏。
+    /// ⚠️ 与上面那个 400 同值是有意的：「最近一轮的产物卡」在两处应该一样高，
+    ///    一轮里同时出了图和 html 时，两张卡不会一高一矮。
+    static let imageCardHeight: CGFloat = 400
+    /// 历史轮次的图片区高度。
+    ///
+    /// ⚠️ 与 html 卡**不同**：html 的历史轮次退化成一行（`WKWebView` 太贵），
+    ///    而图片必须真渲染（`NSImage` + `NSCache` 便宜）。200 是"看一眼就够"的尺寸 ——
+    ///    再小人就认不出画的是什么，那等于退化成文件名。
+    static let imageCardHistoryHeight: CGFloat = 200
     /// 空态欢迎页距顶 (**只在侧问空态 `sideEmptyState` 用** —— 主空态已改成整块垂直居中)
     static let welcomeTopPadding: CGFloat  = 160
     /// 派生: 消息列 frame 宽 = 内容 + 2×水平内边距。

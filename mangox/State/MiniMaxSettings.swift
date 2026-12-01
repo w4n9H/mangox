@@ -53,45 +53,6 @@ enum ASRLanguage: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - 生图档位
-
-/// **两档，不是模型名**。模型名会变（`image-01` 已经是"历史模型仍在售"），"最好 / 最快"不会。
-/// 档位 → 模型的映射只写在这里一处。
-enum ImageQuality: String, CaseIterable, Identifiable {
-    case best
-    case fast
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .best: return L("最好")
-        case .fast: return L("最快")
-        }
-    }
-
-    /// 界面上必须标单价 —— 让用户自己算账（文档 §05 审批那条的配套）。
-    var priceNote: String {
-        switch self {
-        case .best: return L("0.143 元/张 · H3 · 1K")
-        case .fast: return L("0.025 元/张 · image-01")
-        }
-    }
-
-    /// 真正发给 MiniMax 的模型名。⚠️ 只在 `MiniMaxImage` 里用，别外泄到卡头文案
-    /// （卡头显示档位小字，不是模型名 —— 模型名对人没有意义）。
-    var modelName: String {
-        switch self {
-        case .best: return "MiniMax-H3-Image"
-        case .fast: return "image-01"
-        }
-    }
-
-    static func resolve(_ raw: String?) -> ImageQuality {
-        raw.flatMap(ImageQuality.init(rawValue:)) ?? .best
-    }
-}
-
 // MARK: - 设置本体
 
 final class MiniMaxSettings: ObservableObject {

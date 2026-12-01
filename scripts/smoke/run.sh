@@ -390,6 +390,25 @@ if [ "$JS_WAIT_MS" -le $((HELPER_WAIT_S * 1000)) ]; then
     exit 1
 fi
 
+# ③w2 生图那一对同样的关系 (2026-12-01, P21 批 3)。
+#    扩展等 180 秒, Swift 侧 `Call.generateImage` 等 120 秒 ⇒ 后者先放弃会回一句人话;
+#    反过来则是扩展先 destroy, 模型看到 "no reply" 这种**故障** ⇒ 它会重试,
+#    而每次重试都是一毛四。
+#    ⚠️ 两个数住在两种语言里, 没有编译器替你看着 —— 同 ③w 那条。
+#    ⚠️ 常量名故意与 computer 那个分开 (`IMAGE_WAIT_MS`), 否则 ③w 的 awk 会抓到两行。
+JS_IMAGE_WAIT_MS="$(awk '/const IMAGE_WAIT_MS = [0-9]+;/ { for (i = 1; i <= NF; i++) { gsub(/;/, "", $i); if ($i ~ /^[0-9]+$/) print $i } }' mangox/Agent/PiRpcTransport.swift)"
+SWIFT_IMAGE_WAIT_S="$(awk '/case .generateImage: return / { for (i = 1; i <= NF; i++) { gsub(/[^0-9.]/, "", $i); if ($i ~ /^[0-9]+(\.[0-9]+)?$/) print int($i) } }' mangox/Agent/MiniMaxClient.swift)"
+if [ -z "$JS_IMAGE_WAIT_MS" ] || [ -z "$SWIFT_IMAGE_WAIT_S" ]; then
+    echo "FAIL - 取不到生图两边的等待上限 (JS ${JS_IMAGE_WAIT_MS:-?} / Swift ${SWIFT_IMAGE_WAIT_S:-?}s)" >&2
+    echo "       取不到 = 常量被改名或挪走 ⇒ 这条判据当场失效, 必须一起改" >&2
+    exit 1
+fi
+if [ "$JS_IMAGE_WAIT_MS" -le $((SWIFT_IMAGE_WAIT_S * 1000)) ]; then
+    echo "FAIL - 生图扩展等 ${JS_IMAGE_WAIT_MS}ms, 而 Swift 侧 ${SWIFT_IMAGE_WAIT_S}s 就放弃 ⇒ 两边都会超时" >&2
+    echo "       模型看到的是故障而不是结果 ⇒ 重试 ⇒ 每重试一次再花一毛四" >&2
+    exit 1
+fi
+
 # ③v 「某个 App 读起来不一样」只许写在 `ComputerAppProfile` 的表里 (2026-11-09, 收口那一步)。
 #    加 Safari 那轮的全部差异只有**渲染上限**一件事, 但它被写成了一句按 bundle 字面量分叉的
 #    三元表达式, 藏在 AXSnapshot 里。再加一个浏览器就会变成 `bundle == A || bundle == B ? … : …`

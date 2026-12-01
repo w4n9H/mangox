@@ -209,9 +209,21 @@ struct ExtensionsView: View {
     /// `String`, 用 `Text(LK(x))` 会变 **verbatim 渲染** ⇒ 英文界面下这颗胶囊恒中文。
     /// ⚠️ `switch` 不带 `default`: 加第二档时**编不过**（这是我们想要的 —— 静默走 default
     /// 会让新档位沿用上一档的措辞, 而那是"标记说错话"）。
+    /// 冒烟缝：这两张表是 private static，而"三档 blocked 是不是三句不同的话"是判据
+    /// （合成一句会让人去错的页面里找解药）。只读、无副作用。
+    static func smokeBlockedLabel(_ reason: ExtensionItem.BlockedReason) -> String {
+        blockedLabel(reason)
+    }
+
+    static func smokeBlockedHelp(_ reason: ExtensionItem.BlockedReason) -> String {
+        blockedHelp(reason)
+    }
+
     private static func blockedLabel(_ reason: ExtensionItem.BlockedReason) -> String {
         switch reason {
         case .needsBochaKey: return L("未配置 Key")
+        case .needsMiniMaxKey: return L("未配置 Key")
+        case .imageGenOff: return L("已关闭")
         }
     }
 
@@ -220,6 +232,10 @@ struct ExtensionsView: View {
         switch reason {
         case .needsBochaKey:
             return L("联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 联网搜索 里填一个 Key 并保存, 它就会挂上。")
+        case .needsMiniMaxKey:
+            return L("图像生成扩展没配 MiniMax 的 key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 音频 里填一把 key, 它就会挂上（语音识别用的是同一把）。")
+        case .imageGenOff:
+            return L("你在 设置 → 音频 里关掉了「图像生成」, 所以这个工具不给模型。想让它回来就去那一页重新打开。")
         }
     }
 
