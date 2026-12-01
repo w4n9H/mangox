@@ -287,5 +287,52 @@ extension SmokeMain {
         taken.insert(dir.appendingPathComponent(dest("README")).path)
         let dNoExt = dest("README")
         check(dNoExt == "README-2", "T-ICARD ⑦无扩展名不产生尾部点 (实测 \(dNoExt))")
+
+        // ── ⑧ 分享图必须带上这一轮的图（2026-12-01）────────────────────────────
+        // 用户报的："分享出去只有正文，图没跟走 —— html view 都支持了"。
+        // ⚠️ 这一段是那条需求的守门：没有它，"把 imageItems 从分享链路里摘掉"零红灯。
+        let contentW = Tune.shareWidth - Tune.sharePadding * 2
+        check(ShareCardText.stripWidth(itemCount: 0) == 0,
+              "T-ICARD ⑧没有图 ⇒ 宽度 0（不占位）")
+        // 单张**不撑满**：撑满会得到 240×240 的图居中夹在两百多 pt 空白里。
+        check(ShareCardText.stripWidth(itemCount: 1) == Tune.imageCardHeight,
+              "T-ICARD ⑧单张宽度 = 图高（正方形，不撑满内容区）实测 \(ShareCardText.stripWidth(itemCount: 1))")
+        check(ShareCardText.stripWidth(itemCount: 1) < contentW,
+              "T-ICARD ⑧反例: 单张确实比内容区窄（不是恒等于内容宽）")
+        check(ShareCardText.stripWidth(itemCount: 2) == Tune.imageCardHeight * 2 + 4,
+              "T-ICARD ⑧2 张并排（两格 + 一个缝）实测 \(ShareCardText.stripWidth(itemCount: 2))")
+        // 3 张起就超内容宽 ⇒ 封顶。6 张是 3 列 2 行，宽度仍是封顶值（行数不加宽）。
+        check(ShareCardText.stripWidth(itemCount: 3) == contentW,
+              "T-ICARD ⑧3 张封顶到内容宽实测 \(ShareCardText.stripWidth(itemCount: 3))")
+        check(ShareCardText.stripWidth(itemCount: 6) == contentW,
+              "T-ICARD ⑧6 张（3 列）宽度不超内容区实测 \(ShareCardText.stripWidth(itemCount: 6))")
+
+        // 真渲染一张 —— 上面几条只钉住"宽度算得对"，钉不住"图真的画进去了"。
+        let px = 64
+        let img = NSImage(size: NSSize(width: px, height: px))
+        img.lockFocus()
+        NSColor.systemOrange.setFill()
+        NSRect(x: 0, y: 0, width: px, height: px).fill()
+        img.unlockFocus()
+        if let tiff = img.tiffRepresentation,
+           let bm = NSBitmapImageRep(data: tiff),
+           let pngData = bm.representation(using: .png, properties: [:]) {
+            let f = dir.appendingPathComponent("share-fixture.png")
+            try? pngData.write(to: f)
+            let one = ImageCardItem(path: f.path, prompt: "一只猫", quality: .best)
+            let plain = try? MessageImageShare.png(text: "一只猫", basePath: nil,
+                                                   caption: nil, dark: false)
+            let withImg = try? MessageImageShare.png(text: "一只猫", basePath: nil,
+                                                     caption: nil, imageItems: [one], dark: false)
+            let h0 = plain.flatMap { NSImage(data: $0) }?.size.height ?? 0
+            let h1 = withImg.flatMap { NSImage(data: $0) }?.size.height ?? 0
+            check(h0 > 0 && h1 > h0,
+                  "T-ICARD ⑧带上图之后分享图更高（真渲染）实测 \(h0) → \(h1)")
+            // 增量必须接近图片区，不能是"多了一行空白"。
+            check(h1 - h0 >= Tune.imageCardHeight,
+                  "T-ICARD ⑧多出来的高度至少是整个图片区（实测 +\(h1 - h0)，期望 ≥ \(Tune.imageCardHeight)）")
+        } else {
+            check(false, "T-ICARD ⑧夹具图造不出来（PNG 编码失败）")
+        }
     }
 }

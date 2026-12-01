@@ -19,6 +19,14 @@ struct ShareCardText: View {
     var caption: String? = nil
     /// 这一轮的网页产物（2026-11-26）; nil = 不画那一块。
     var htmlPreview: ShareHtmlPreview? = nil
+    /// 这一轮画出来的图（2026-12-01）；空 = 不画那一块。
+    ///
+    /// ⚠️ 与 html 那块**不同**：html 要异步截屏才知道长什么样，图是**同步**能取到的
+    ///    （`ImagePipeline.cachedImage` 是纯同步的 `NSCache` 查询）⇒ 这里直接把
+    ///    `ImageCardGrid` 拿来用，不需要"先抓图再排版"那一套两段式。
+    /// ⚠️ 尺寸按**张数**收窄，不是撑满：单张撑满 668 宽会得到一张 240×240 的图居中
+    ///    夹在两条 400pt 的空白里。列数只借 `ImageGrid.columns`，**不另算一套**。
+    var imageItems: [ImageCardItem] = []
 
     /// 分享图里那块「网页预览」。
     ///
@@ -39,6 +47,13 @@ struct ShareCardText: View {
                 .padding(.horizontal, Tune.sharePadding)
                 .padding(.top, Tune.sharePadding)
             // 位置与对话区一致：**正文之后、落款之前**（正文讲"做了什么"，这块就是那件事本身）。
+            // ⚠️ 图片排在 html **前面** —— 与对话区里两张卡的上下顺序同一个理由（图是"这一轮的
+            //    产物"，网页是它的说明书）。
+            if !imageItems.isEmpty {
+                imageStrip
+                    .padding(.horizontal, Tune.sharePadding)
+                    .padding(.top, 16)
+            }
             if let htmlPreview {
                 htmlPreviewBlock(htmlPreview)
                     .padding(.horizontal, Tune.sharePadding)
@@ -65,6 +80,34 @@ struct ShareCardText: View {
             Color.clear.frame(height: Tune.sharePadding * (caption == nil ? 1 : 0.6))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - 图片块
+
+    /// 这一轮的图。复用 `ImageCardGrid`（含切片 / 列数 / 缺图占位那套规则），
+    /// 只是把容器宽度按张数收窄。
+    ///
+    /// ⚠️ `ImageCardGrid` 里取图是**同步**的（`ImagePipeline.cachedImage` / `cachedThumbnail`），
+    ///    所以离屏渲染这一趟能直接拿到像素。**哪天真把它改成异步加载，这里会静默截到一片空白**
+    ///    —— 那正是 html 那边要单独走 `HtmlSnapshot` 两段式的原因。
+    /// 分享图里这一轮图片条的**宽度**（纯函数，冒烟直接打）。
+    ///
+    /// ⚠️ 按**张数**收窄，不撑满内容区：单张撑满 668 会得到一张 240×240 的图，
+    ///    两边各留 214pt 空白 —— 看起来像排版崩了。列数只借 `ImageGrid.columns`，
+    ///    不在这里另算一套（两套规则迟早会分叉）。
+    static func stripWidth(itemCount: Int) -> CGFloat {
+        guard itemCount > 0 else { return 0 }
+        let cols = ImageGrid.columns(for: ImageGrid.visibleCount(itemCount))
+        // 4 = `ImageCardGrid.gap`（那里是 private，这里按同一口径算）。
+        let ideal = Tune.imageCardHeight * CGFloat(cols) + 4 * CGFloat(max(cols - 1, 0))
+        return min(Tune.shareWidth - Tune.sharePadding * 2, ideal)
+    }
+
+    private var imageStrip: some View {
+        // 分享图里没有交互 ⇒ 点开给个空实现（图已经是"看得到"的最终形态）。
+        ImageCardGrid(items: imageItems, height: Tune.imageCardHeight) { _ in }
+            .frame(width: Self.stripWidth(itemCount: imageItems.count),
+                   height: Tune.imageCardHeight)
     }
 
     // MARK: - 网页预览块

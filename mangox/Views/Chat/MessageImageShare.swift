@@ -72,6 +72,7 @@ enum MessageImageShare {
     /// 降级而不是直接拒 —— 分享的主体是正文，网页那块是附赠；整张图不出是最差的结果。
     /// 两条都超 ⇒ 还是拒（"不出半张图"这条没松）。
     static func png(text: String, basePath: String?, caption: String?,
+                    imageItems: [ImageCardItem] = [],
                     htmlName: String? = nil, htmlSnapshot: NSImage? = nil,
                     dark: Bool) throws -> Data {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,10 +84,12 @@ enum MessageImageShare {
         }
 
         var preview = htmlName.map { ShareCardText.ShareHtmlPreview(name: $0, snapshot: htmlSnapshot) }
-        var laid = layout(trimmed, basePath: basePath, caption: caption, preview: preview, dark: dark)
+        var laid = layout(trimmed, basePath: basePath, caption: caption,
+                          imageItems: imageItems, preview: preview, dark: dark)
         if laid.height > Tune.shareMaxHeight, preview?.snapshot != nil {
             preview?.snapshot = nil
-            laid = layout(trimmed, basePath: basePath, caption: caption, preview: preview, dark: dark)
+            laid = layout(trimmed, basePath: basePath, caption: caption,
+                          imageItems: imageItems, preview: preview, dark: dark)
         }
         // ⚠️ **长图上限: 超了就不出图** (2026-10-22 boss「超过 3 屏的就可以不出了」)。
         // 只能在**这里**判 —— 高度只有真排版才准 (折行/表格/图片都算在里头), 按字符数预估会说谎,
@@ -118,12 +121,14 @@ enum MessageImageShare {
     /// 抽出来是为了加网页预览时能排**两遍**（带图 / 降级成条）而不把下面这套
     /// "4 拍 RunLoop + 重取高度"抄第二份 —— 那几条注释每一条都是踩坑踩出来的。
     private static func layout(_ text: String, basePath: String?, caption: String?,
+                               imageItems: [ImageCardItem],
                                preview: ShareCardText.ShareHtmlPreview?,
                                dark: Bool)
         -> (host: NSHostingView<AnyView>, win: NSWindow, height: CGFloat) {
 
         let card = AnyView(
-            ShareCardText(text: text, basePath: basePath, caption: caption, htmlPreview: preview)
+            ShareCardText(text: text, basePath: basePath, caption: caption,
+                          htmlPreview: preview, imageItems: imageItems)
                 .frame(width: Tune.shareWidth, alignment: .topLeading)
                 .background(CodexTheme.bgChat)
                 .environment(\.colorScheme, dark ? .dark : .light)
@@ -190,10 +195,12 @@ enum MessageImageShare {
     /// 网页那张快照是**在外面**抓好的（`HtmlSnapshot` 是异步的，而这里是同步的排版+出图）——
     /// 快照失败传 nil 即可，那会降级成文件名条，不会让整张图失败。
     static func copyImage(text: String, basePath: String?, caption: String?, dark: Bool,
+                          imageItems: [ImageCardItem] = [],
                           htmlName: String? = nil, htmlSnapshot: NSImage? = nil,
                           to pb: NSPasteboard = .general) -> Result {
         do {
             let png = try png(text: text, basePath: basePath, caption: caption,
+                              imageItems: imageItems,
                               htmlName: htmlName, htmlSnapshot: htmlSnapshot, dark: dark)
             try copyToPasteboard(png, to: pb)
             return .copied

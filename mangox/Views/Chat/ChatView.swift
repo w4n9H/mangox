@@ -1645,21 +1645,23 @@ struct MessageBlockView: View {
     ///
     /// 2026-11-26 起这一条**可能**是异步的: 这一轮带网页产物时要先离屏截一张图
     /// （`HtmlSnapshot`，异步、几百毫秒）。所以先置 `rendering`，抓图与出图都在 `Task` 里跑。
-    /// 没有网页产物时行为与原来完全一致（不进 Task 的那段耗时）。
+    /// 2026-12-01 起**图片也进分享图**（`imageHint`）—— 但图是同步取的
+    /// （`ImagePipeline.cachedImage` 是纯 `NSCache` 查询），所以它**不改变**这条路的异步性：
+    /// 有网页产物才进 `Task`，只有图的时候仍然是原来那条同步快路。
     private func shareAsImage(_ raw: String) {
+        let items = imageHint?.items ?? []
+        let caption = message.timestamp.formatted(date: .numeric, time: .shortened)
+        let dark = colorScheme == .dark
         let hint = htmlPreview
         guard let hint, let root = store.activeProjectPath, !root.isEmpty else {
-            // 老路径：纯正文，同步出图。
+            // 老路径：纯正文（+ 这一轮的图），同步出图。
             apply(MessageImageShare.copyImage(
-                text: raw, basePath: store.activeProjectPath,
-                caption: message.timestamp.formatted(date: .numeric, time: .shortened),
-                dark: colorScheme == .dark))
+                text: raw, basePath: store.activeProjectPath, caption: caption,
+                dark: dark, imageItems: items))
             return
         }
         shareState = .rendering
         let basePath = store.activeProjectPath
-        let caption = message.timestamp.formatted(date: .numeric, time: .shortened)
-        let dark = colorScheme == .dark
         let name = (hint.path as NSString).lastPathComponent
         Task { @MainActor in
             // 快照尺寸 = 卡片里那块图的逻辑尺寸；2x 位图由 `HtmlSnapshot` 自己出。
@@ -1671,7 +1673,7 @@ struct MessageBlockView: View {
             // 快照失败（nil）不报错 —— 降级成文件名条, 图照样出（判据在 `MessageImageShare.png`）。
             apply(MessageImageShare.copyImage(
                 text: raw, basePath: basePath, caption: caption, dark: dark,
-                htmlName: name, htmlSnapshot: snap))
+                imageItems: items, htmlName: name, htmlSnapshot: snap))
         }
     }
 
