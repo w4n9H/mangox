@@ -9,12 +9,16 @@
 //       文件还不存在；不过滤就会显示"图不在了"且**永不自己恢复**（缓存键只看路径）；
 //    ③ **一轮结束才上屏**（`store.isStreaming`）—— 中途上屏 = 把草稿推到眼前。
 //
-//  不同（两条"不许照抄"，写在这里免得被优化掉）：
-//    ① 历史轮次**真渲染**。html 卡历史轮次必须退化成一行，因为 `LazyVStack` 会销毁
-//       屏外行、每张活卡都挂一个 `WKWebView` ⇒ 一滚就反复重载。**图片没有这个问题**：
-//       `NSImage` 走 `NSCache`，压到 200pt 的缩略渲染成本几乎为零 —— 而"把图退化成
-//       文件名"等于这件事根本没做。⇒ 区别只在**尺寸**：最近一轮 400pt、历史 200pt。
-//    ② 一轮多张**全都上卡**（见下）。
+//  不同（一条"不许照抄"，写在这里免得被优化掉）：
+//    ① 一轮多张**全都上卡**（见下）。html 一轮只产出一个页面，图不是。
+//
+//  ── ⚠️ 历史轮次不渲染图（2026-12-01 改，与 html 卡同口径）────────────────────
+//  批 4 当时的判断是"历史也要真渲染"，理由是 `NSImage` 走 `NSCache`、200pt 缩略成本
+//  几乎为零，而"把图退化成文件名"等于这件事根本没做。
+//  **成本这条没错，但结论错了** —— 成本低不等于有用：回看历史时一张 240pt 的缩略图
+//  认不出细节，却固定占掉十几行高度，把整条对话拉成一条图片带。⇒ 现在历史轮次
+//  只画**一行卡头**（提示词 + 张数 + 档位），要看内容得点「预览」展开，展开仍是 240。
+//  这与 html 卡同一个形态：**要看的点开，不看的收起来。**
 //
 //  ── 一轮出多张：不是"取最后一张" ────────────────────────────────────────────
 //  生图和写 html 不一样：**每张图都是一次独立的调用、独立的一笔钱**，模型往往是
@@ -24,7 +28,8 @@
 //  ── 高度必须是固定值 ────────────────────────────────────────────────────────
 //  同 `Tune.htmlPreviewCardHeight` 那条：对话区是 `LazyVStack`，屏外行只拿**估算**高度。
 //  一旦卡高由图片内容决定（每张图比例不同），估算就失真 ⇒ 滚动落点用错基准 ⇒ 白屏。
-//  ⇒ 卡的总高恒为 `图片区高 + 卡头`，网格自己去分配格子。
+//  ⇒ 卡高只有**两个确定的取值**：折叠 = 卡头 30；展开 = 卡头 30 + 图片区 240。
+//    任何一档都不看图片的宽高比，网格自己去分配格子。
 //
 //  ── 为什么"再来一张"不是直接再调一次 API ─────────────────────────────────
 //  文档初稿写的是"用同一提示词再调一次"。**没这么做**：那样会绕开工具面 —— 一次真花了钱
@@ -89,7 +94,8 @@ enum ImageCardTarget {
     ///
     /// ⚠️ **回合还在跑就先不挂**（同 html 卡，2026-11-26 boss 定）：图的时机是"画完了给我看"，
     ///    不是"边画边直播"。判据用 `store.isStreaming`（会话级回合在途），**不是**"文件写完没"。
-    /// ⚠️ `isLive` 只影响**尺寸**（400 / 200），不影响"画不画" —— 这一点与 html 卡不同。
+    /// ⚠️ `isLive` 决定**画不画图片区**（历史只留一行，要展开得点「预览」）——
+    ///    2026-12-01 起与 html 卡同口径，不再是"只影响尺寸"。
     static func hint(isLastGroup: Bool, turnRunning: Bool, items: [ImageCardItem]) -> ImageCardHint? {
         guard !items.isEmpty else { return nil }
         if isLastGroup && turnRunning { return nil }
@@ -115,8 +121,8 @@ enum ImageCardTarget {
     /// · 多张**混档**：只写张数。一句"3 × best"在两档混着画时是**假话**，
     ///   而算账看的是每张自己的工具卡（轨迹里有）。
     ///
-    /// ⚠️ N 同样是**总数**：钱是按**画出来的**算，不是按显示出来的算 —— 9 张里显示了 6 张，
-    ///    另外 3 张的钱一样花了。第一版这里写的是 `shown.count`，超出 6 张就会少报账。
+    /// ⚠️ N 是**总数**不是"显示出来的张数"：超出 6 格只画 6 张，但钱是按 9 张花的。
+    ///    （2026-12-01 之前这里写的是 `shown.count`，9 张会少报 3 张的账。）
     static func headerTier(qualities: [ImageQuality], totalCount: Int) -> String {
         if totalCount == 1, let one = qualities.first {
             return one.rawValue + " · " + one.unitPrice
@@ -156,7 +162,12 @@ enum ImageCardTarget {
 
 struct ImageCardHint: Equatable {
     let items: [ImageCardItem]
-    /// 是不是"最近一轮" —— 只影响尺寸（400pt / 200pt），**不影响画不画**。
+    /// 是不是"最近一轮"。
+    ///
+    /// ⚠️ 2026-12-01 改了语义：原来它**只影响尺寸**（400 / 200）、历史照样真渲染缩略图；
+    ///    现在它与 html 卡同口径 —— **历史只画一行卡头**，要看内容得点「预览」展开。
+    ///    理由：240pt 的缩略图对"回看历史"没有信息量（认不出细节、还占三行高度），
+    ///    而它每次滚动都要走一遍解码与布局。要看就点开，不看就一行。
     let isLive: Bool
 }
 
@@ -172,11 +183,14 @@ struct ImageCard: View {
     @State private var hovering = false
     @State private var zoomTarget: ZoomTarget?
     @State private var savedNote: String?
+    /// 历史轮次的展开态。**只对历史有意义** —— 最近一轮恒展开（`isLive`）。
+    @State private var expanded = false
 
-    /// 图片区的总高（不含卡头）。⚠️ 固定值（理由见文件头）。
-    private var contentHeight: CGFloat {
-        hint.isLive ? Tune.imageCardHeight : Tune.imageCardHistoryHeight
-    }
+    /// 画不画图片区：最近一轮恒画，历史要用户点过「预览」才画。
+    private var showsGrid: Bool { hint.isLive || expanded }
+
+    /// 图片区的总高（不含卡头）。⚠️ 固定值（理由见 `Tune.imageCardHeight`）。
+    private var contentHeight: CGFloat { Tune.imageCardHeight }
 
     private static let gap: CGFloat = 4
 
@@ -187,13 +201,15 @@ struct ImageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            Divider().overlay(CodexTheme.divider)
-            // 网格是**独立的一层**（`ImageCardGrid`）：它只吃 items + 高度，零 store 依赖，
-            // 于是 `scripts/diag/imagecard_probe.py` 能把真源码离屏渲成 PNG 看排列。
-            ImageCardGrid(items: hint.items, height: contentHeight) { item in
-                zoomTarget = ZoomTarget(path: item.path)
+            if showsGrid {
+                Divider().overlay(CodexTheme.divider)
+                // 网格是**独立的一层**（`ImageCardGrid`）：它只吃 items + 高度，零 store 依赖，
+                // 于是 `scripts/diag/imagecard_probe.py` 能把真源码离屏渲成 PNG 看排列。
+                ImageCardGrid(items: hint.items, height: contentHeight) { item in
+                    zoomTarget = ZoomTarget(path: item.path)
+                }
+                .padding(Self.gap)
             }
-            .padding(Self.gap)
         }
         .background(CodexTheme.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -227,6 +243,15 @@ struct ImageCard: View {
             Text(verbatim: tierText)
                 .font(.system(size: 10))
                 .foregroundStyle(CodexTheme.textTertiary)
+            // 历史轮次只留一行 ⇒ 它唯一的主动作就是"点开看看"。
+            // ⚠️ 与下面三个 hover 按钮**并存**（不像 html 卡那样互斥）：历史图照样能保存、
+            //    复制提示词、改提示词 —— 那些动作跟"展开"没有关系。
+            if !hint.isLive {
+                action(expanded ? L("收起") : L("预览"),
+                       expanded ? "chevron.up" : "eye") {
+                    expanded.toggle()
+                }
+            }
             if hovering && savedNote == nil {
                 // 三个按钮只在悬停时出现 —— 常驻会跟"这一轮画了什么"抢注意力，
                 // 而它们 95% 的时间不会被点（同 `HtmlPreviewCard` / `footerToolbar` 那条取舍）。
@@ -267,10 +292,10 @@ struct ImageCard: View {
                                     totalCount: totalCount)
     }
 
-    /// 档位。规则与"为什么混档只写张数"见 `ImageCardTarget.headerTier`。
+    /// 卡头那行小字。规则见 `ImageCardTarget.headerTier`。
     ///
-    /// ⚠️ 传的是**全部** items 而不是 `shown`：判"档位是否一致"必须看全 —— 第 7 张如果是
-    ///    另一档，拿前 6 张去判会得出"一致"，然后写一句 `9 × best` 的假话。
+    /// ⚠️ 传**全部 items** 的档位（不是 `shown`）：混档判断要按整轮算，而 `shown` 被
+    ///    6 格上限截短了 —— 9 张里后 3 张是另一档时，只看前 6 张会给出"3 × best"那句假话。
     private var tierText: String {
         ImageCardTarget.headerTier(qualities: hint.items.map(\.quality), totalCount: totalCount)
     }

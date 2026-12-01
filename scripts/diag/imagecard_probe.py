@@ -151,8 +151,8 @@ MainActor.assumeIsolated {
 
     print("渲染中（760pt 宽 = 对话列宽的量级）")
     for n in 1 ... 6 {
-        render("grid-\(n)", ImageCardGrid(items: items(n), height: 400) { _ in },
-               width: 760, height: 400)
+        render("grid-\(n)", ImageCardGrid(items: items(n), height: 240) { _ in },
+               width: 760, height: 240)
     }
     // 历史轮次尺寸（200pt）—— 单张与 3 张各一张，看缩到一半还认不认得出来
     render("history-1", ImageCardGrid(items: items(1), height: 200) { _ in },
@@ -160,12 +160,12 @@ MainActor.assumeIsolated {
     render("history-3", ImageCardGrid(items: items(3), height: 200) { _ in },
            width: 760, height: 200)
     // 7 张：只画前 6 格（卡头会照实写 7）
-    render("grid-7", ImageCardGrid(items: items(7), height: 400) { _ in },
-           width: 760, height: 400)
+    render("grid-7", ImageCardGrid(items: items(7), height: 240) { _ in },
+           width: 760, height: 240)
     // 缺图：占位必须说出来，不许留白
     render("missing", ImageCardGrid(items: [
         ImageCardItem(path: missingPath, prompt: "不存在的图", quality: .best),
-    ], height: 400) { _ in }, width: 760, height: 400)
+    ], height: 240) { _ in }, width: 760, height: 240)
 
     print("")
     print("看图要点: 5 张时第二行那两张必须与第一行**等宽**; 单张不裁边; 缺图有字。")

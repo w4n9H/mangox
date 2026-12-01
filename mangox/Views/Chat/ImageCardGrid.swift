@@ -33,6 +33,11 @@ struct ImageCardItem: Equatable, Identifiable {
     /// ⚠️ `ToolCall.title` 对生图**不截断**（见 `PiRpcTransport.toolHead` 那条）：
     ///    截断的提示词复制出去就废了，而卡头显示本来就有 `lineLimit(1)` 管着。
     let prompt: String
+
+    /// 这张是用哪个档位画的 —— 卡头要按它算账（同一轮里可能两档混着画）。
+    ///
+    /// ⚠️ 它不是"写死的当前设置"：读的是**那次调用**的档位（从工具卡那句
+    ///    `"best · ¥0.143"` 反解）。否则用户中途改了设置，回看老图会被标成新价钱。
     let quality: ImageQuality
 
     var id: String { path }

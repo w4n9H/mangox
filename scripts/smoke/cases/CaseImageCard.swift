@@ -8,24 +8,31 @@
 //     界面照常出来，只是看着不对。
 //  ② **选图**：只认 `.imageGen`（不是 `.image`，那是读图）、只认 `.done`（否则图上屏时
 //     文件还不存在）、按**生成顺序**、同路径去重。
-//  ③ **档位解析**：从卡头那句 `best · ¥0.143` 取，格式变了回落 `best`。
+//  ③ **产物认领**：工具回执文本里的路径要能变成 `imagePaths`（2026-12-01 补的 —— 这条断链
+//     让"图存了、钱付了、卡不出现"整整一版没有报错）。
 //  ④ **上屏时机**：最后一组在跑时不挂；历史轮次 `isLive = false`（只影响尺寸）。
 //  ⑦ **多张保存**：撞名依次加序号，**绝不覆盖**用户目录里的同名文件。
 //
 //  ⚠️ 文案不判（`L()` 吃用户语言设置，钉死中文会在英文环境下假红）。
 //
 
+import AppKit
 import Foundation
 
 extension SmokeMain {
 
     /// 造一张"画完的"生图工具卡。
+    ///
+    /// ⚠️ `command` 必须与 `PiRpcTransport.toolHead` **逐字同格式**（`<档位> · <单价>`）：
+    ///    卡头的档位是从这一句反解出来的（`ImageCardTarget.quality(from:)`），
+    ///    夹具写成别的样子就等于在测一个现实中不存在的输入。
     static func imageCall(paths: [String], prompt: String = "一只猫",
-                          quality: String = "best", phase: ToolPhase = .done,
+                          quality: ImageQuality = .best,
+                          phase: ToolPhase = .done,
                           kind: ToolKind = .imageGen) -> ToolCall {
         ToolCall(kind: kind,
                  title: prompt,
-                 command: quality + " · ¥0.143",
+                 command: quality.rawValue + " · " + quality.unitPrice,
                  phase: phase,
                  imagePaths: paths)
     }
@@ -128,19 +135,42 @@ extension SmokeMain {
                                           root: nil)
         check(noRoot.isEmpty, "T-ICARD ②没有基准就不猜（跳过而不是拼一个错的）")
 
-        // ── ③ 档位解析 ────────────────────────────────────────────────────────
-        check(ImageCardTarget.quality(from: imageCall(paths: [a], quality: "best")) == .best,
-              "T-ICARD ③best 取得出来")
-        check(ImageCardTarget.quality(from: imageCall(paths: [a], quality: "fast")) == .fast,
-              "T-ICARD ③fast 取得出来")
-        // 反例: 格式变了（没有那个空格）⇒ 回落 best，而不是崩或空
-        var weird = imageCall(paths: [a])
-        weird.command = "fast¥0.025"
-        check(ImageCardTarget.quality(from: weird) == .best,
-              "T-ICARD ③格式变了回落 best（宁可多标一毛四，也不让卡头空着）")
-        var nilCommand = imageCall(paths: [a])
-        nilCommand.command = nil
-        check(ImageCardTarget.quality(from: nilCommand) == .best, "T-ICARD ③没有 command 也回落 best")
+        // ── ③ 产物认领：工具回执里的路径必须能变成 `imagePaths` ────────────────
+        // ⚠️ 这一组补的是批 4 漏掉的**整条断链**（2026-12-01 实测才发现）：
+        //    `imagePaths` 全仓只有一个写入点，它认的是工具结果里的 **image content block**，
+        //    而生图扩展**刻意**只回文本（base64 不进上下文）⇒ 图存了盘、钱付了、
+        //    卡永远不出现，而且**零报错**。批 4 的用例是手工造 `imagePaths` 去测
+        //    "选图对不对"，从没测"paths 会不会被填上" —— 正是"冒烟绿 ≠ 改对了"。
+        let owner = UUID()
+        let sessionDir = "/Users/someone/.mangox/attachments/" + owner.uuidString
+        let p1 = sessionDir + "/A1.png"
+        let p2 = sessionDir + "/B2.png"
+        let has: (String) -> Bool = { $0 == p1 || $0 == p2 }
+        func claimed(_ text: String, _ exists: @escaping (String) -> Bool = { _ in true }) -> [String] {
+            PiRpcTransport.imageGenPaths(in: text, owner: owner,
+                                         directory: sessionDir, exists: exists)
+        }
+
+        // 中文回执（`Result.summaryLine` 的真实形状）
+        check(claimed("图已存好 · " + p1 + " · 1024×1024", has) == [p1],
+              "T-ICARD ③中文回执里的路径能被认出来")
+        // 英文回执：分隔符与语序都变了，但**目录前缀没变** ⇒ 照样认得出。
+        // 这一条是"为什么按前缀认、不按格式切"的守门。
+        check(claimed("Image saved · " + p2 + " · 1024x1024", has) == [p2],
+              "T-ICARD ③英文回执也能认（不解析格式，只认目录前缀）")
+        // 一段话里提到两张（模型复述了两个路径）⇒ 都收，顺序按出现顺序
+        check(claimed("图已存好 · " + p1 + " · 1024×1024；另一张 " + p2, has) == [p1, p2],
+              "T-ICARD ③一段话里两个路径都收 (实测 \(claimed("图已存好 · " + p1 + " · 1024×1024；另一张 " + p2, has)))")
+
+        // 反例①: 文件真不在了 ⇒ 不认。认了就是"卡上一张打不开的图"，比没有卡更糟。
+        check(claimed("图已存好 · " + p1, { _ in false }).isEmpty,
+              "T-ICARD ③反例: 文件不在了就不认")
+        // 反例②: 不是本会话目录下的路径 ⇒ 不认（别人的图、用户自己的图都不许混进来）
+        check(claimed("图已存好 · /Users/someone/Pictures/cat.png", { _ in true }).isEmpty,
+              "T-ICARD ③反例: 别的目录的路径不认")
+        // 反例③: 只提到目录本身、斜杠后面没东西 ⇒ 不认（否则会认出一条"目录"当图）
+        check(claimed("存到 " + sessionDir + "/ 里了", { _ in true }).isEmpty,
+              "T-ICARD ③反例: 只提到目录不认")
 
         // ── ④ 上屏时机 ────────────────────────────────────────────────────────
         let items = ImageCardTarget.pick(in: imageMessages([imageCall(paths: [a])]), root: nil)
@@ -152,9 +182,16 @@ extension SmokeMain {
                                    items: []) == nil,
               "T-ICARD ④这一轮没画东西 ⇒ 不挂")
         let live = ImageCardTarget.hint(isLastGroup: true, turnRunning: false, items: items)
-        check(live?.isLive == true, "T-ICARD ④最近一轮 isLive = true（400pt）")
+        check(live?.isLive == true, "T-ICARD ④最近一轮 isLive = true（图片区恒展开）")
         let past = ImageCardTarget.hint(isLastGroup: false, turnRunning: false, items: items)
-        check(past?.isLive == false, "T-ICARD ④历史轮次 isLive = false（200pt，但**照样渲染**）")
+        check(past?.isLive == false,
+              "T-ICARD ④历史轮次 isLive = false（只画一行卡头，点「预览」才展开）")
+        // ⚠️ 卡高与滚动看门狗是**联动**的，而这条以前一条断言都没有 —— 改坏它零红灯。
+        //    卡撑开那一下的 `gap` 约等于卡高，只有 `gap > healthyGap` 才会被「欠冲」
+        //    那条接住并补一拍到底；卡高一压到阈值以下，视口会停在卡下方一带空白上。
+        //    2026-12-01 把图片卡从 400 降到 240 时，240 的阈值正好卡在边界（`240 > 240` 假）。
+        check(min(Tune.imageCardHeight, Tune.htmlPreviewCardHeight) > ChatFollowWatchdog.healthyGap,
+              "T-ICARD ④两张产物卡都高于跟随阈值（撑开才补得到底）实测卡 \(Tune.imageCardHeight)")
 
         // ── ⑤ 卡头文案 ────────────────────────────────────────────────────────
         // 这两句是用户会读的字。⚠️ 判的是**规则**不是"复述实现"：
@@ -173,28 +210,47 @@ extension SmokeMain {
         check(t9.hasSuffix("+8"),
               "T-ICARD ⑤9 张后缀是 +8（按总数算，不是按显示的 6 张算 +5）实测 \(t9)")
 
-        // 档位: 单张带单价
+        // 档位小字。
+        //
+        // ⚠️ 这里要传**档位本身**，而不是只看"有没有写出来"：卡头是唯一的账目出口，
+        //    "写了个错的钱数"和"没写"一样坏。批 5 那条只剩一档时的断言（只查 image-01）
+        //    在有 H3 之后会**恒真** —— 因为单张永远命中第一个分支。
         let one = ImageCardTarget.headerTier(qualities: [.best], totalCount: 1)
-        check(one.contains("best") && one.contains("0.143"),
-              "T-ICARD ⑤单张 best 带单价 (实测 \(one))")
+        check(one == "best · ¥0.143",
+              "T-ICARD ⑤单张带档位与真单价 (实测 \(one))")
+        // ⚠️ 反例: 同一句话换成 fast 必须换一个钱数，否则上面那条是靠"恒返回一句常量"过的。
         let oneFast = ImageCardTarget.headerTier(qualities: [.fast], totalCount: 1)
-        check(oneFast.contains("fast") && oneFast.contains("0.025"),
-              "T-ICARD ⑤单张 fast 带它自己的单价 (实测 \(oneFast))")
-        // 多张同档: N × 档位
-        let threeSame = ImageCardTarget.headerTier(qualities: [.best, .best, .best], totalCount: 3)
-        check(threeSame.contains("3") && threeSame.contains("best"),
-              "T-ICARD ⑤3 张同档 ⇒ `3 × best` (实测 \(threeSame))")
-        // ⚠️ 混档: **不许**写档位（一句 "3 × best" 在两档混着画时是假话）
+        check(oneFast == "fast · ¥0.025",
+              "T-ICARD ⑤反例: fast 单张写 0.025，不写 best 的价 (实测 \(oneFast))")
+        // 多张: N × 档位
+        let three = ImageCardTarget.headerTier(qualities: [.best, .best, .best], totalCount: 3)
+        check(three == "3 × best", "T-ICARD ⑤3 张 ⇒ `3 × best` (实测 \(three))")
+        // ⚠️ 混档时**不许**写「N × 某档」—— 一句"3 × best"在两档混着画时是假话。
         let mixed = ImageCardTarget.headerTier(qualities: [.best, .fast, .best], totalCount: 3)
-        check(!mixed.contains("best") && !mixed.contains("fast"),
-              "T-ICARD ⑤混档不写档位 (实测 \(mixed))")
-        check(mixed.contains("3"), "T-ICARD ⑤混档至少写清张数")
+        check(mixed == "3",
+              "T-ICARD ⑤混档只写张数（写 `3 × best` 是假话）实测 \(mixed)")
         // ⚠️ 超出 6 张时 N 用**总数**：钱按画出来的算，不是按显示出来的算。
-        //    第一版这里写的是 `shown.count`，9 张会少报 3 张的钱。
-        let many = ImageCardTarget.headerTier(qualities: Array(repeating: .fast, count: 9),
-                                              totalCount: 9)
-        check(many.contains("9"),
+        //    第一版这里写的是 `shown.count`，9 张会少报 3 张的账。
+        let many = ImageCardTarget.headerTier(qualities: Array(repeating: .best, count: 9),
+                                             totalCount: 9)
+        check(many == "9 × best",
               "T-ICARD ⑤9 张报 9（不是显示出来的 6）实测 \(many)")
+
+        // ⚠️ 卡头的档位是**从 command 那句反解**出来的（`ImageCardTarget.quality(from:)`）。
+        //    这条判的是"写进去的能读回来"—— 两边任一侧改了格式，卡上就会静默变回默认档，
+        //    而钱是按另一档扣的。0.4.1 的夹具写的是**模型名**（`image-01`）而不是 rawValue，
+        //    那时只有一档所以看不出来；现在它会解成 `.best`（错的），所以夹具也一并改了。
+        let fastCall = imageCall(paths: ["out/x.png"], quality: .fast)
+        check(ImageCardTarget.quality(from: fastCall) == .fast,
+              "T-ICARD ⑤command 里的档位能读回 (实测 \(ImageCardTarget.quality(from: fastCall)))")
+        let bestCall = imageCall(paths: ["out/y.png"], quality: .best)
+        check(ImageCardTarget.quality(from: bestCall) == .best,
+              "T-ICARD ⑤反例: best 也读得回（不是恒返回某一个值）")
+        // 没有 command（老消息）⇒ 回落 best，卡头不许空着。
+        let noCommand = ToolCall(kind: .imageGen, title: "猫", command: nil,
+                                 phase: .done, imagePaths: [])
+        check(ImageCardTarget.quality(from: noCommand) == .best,
+              "T-ICARD ⑤没有 command 时回落 best（宁可多标一毛四，也不让卡头空着）")
 
         // ── ⑥ 与 html 卡的顺序 ────────────────────────────────────────────────
         // 顺序写在 `MessageBlockView.body` 里（图在前、html 在后）。判据是**两个 hint 同时
