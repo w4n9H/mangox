@@ -1602,13 +1602,12 @@ VALUES = {
     '英文': 'English',
     '图像生成': 'Image generation',
     '模型自己判断该画的时候调一次工具，一次一张。关掉之后它连这个工具都看不到': 'The model calls the tool when it judges a picture is needed — one image per call. Switched off, it never even sees the tool',
-    '模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元': 'When the model calls this tool the prompt goes to MiniMax; the default tier costs ¥0.143 per image',
-    '生图档位': 'Image quality',
-    '两档按你要不要精细来选，单价在旁边': 'Two tiers — pick by how much detail you need; the unit price sits next to them',
-    '最好': 'Best',
-    '最快': 'Fastest',
-    '0.143 元/张 · H3 · 1K': '¥0.143 each · H3 · 1K',
     '0.025 元/张 · image-01': '¥0.025 each · image-01',
+    '0.143 元/张 · H3 · 1K': '¥0.143 each · H3 · 1K',
+    '生图档位': 'Image quality',
+    '「最好」画得更细，慢一些也贵一些；「最快」适合先看构图': 'Best draws finer detail — slower and pricier; Fast is fine for a first look at the composition',
+    '最好': 'Best',
+    '最快': 'Fast',
     '配置里缺少 MiniMax 的接口地址': 'Missing the MiniMax endpoint URL in the preset',
 
     # 错误翻译（`MMError.face`）
@@ -1624,11 +1623,17 @@ VALUES = {
     '需要先完成实名认证': 'Real-name verification required',
     'MiniMax 要求实名后才能调用这个接口': 'MiniMax requires a verified identity for this API',
     '请求太频繁': 'Too many requests',
-    '稍等几秒再试': 'Try again in a few seconds',
+    '稍等几秒再试。要是每次都这样，去开放平台看套餐额度是不是用完了': 'Try again in a few seconds. If it keeps happening, check whether your plan quota is used up on the open platform',
     '这段音频太长或太大': 'Audio too long or too large',
     '60 秒以内、单声道，正常走不到这里': 'Under 60 seconds, mono — you should never hit this',
     '连不上 MiniMax': 'Cannot reach MiniMax',
     '回来了，但拿不回来': 'It came back, but we cannot read it',
+    'MiniMax 账户余额不够了': 'MiniMax account is out of credit',
+    'MiniMax 的额度用完了': 'MiniMax plan quota is used up',
+    '这个月的 Token Plan 用量到顶了 —— 升套餐或买积分才能继续；给账户充值不会让它恢复': 'This month\'s Token Plan quota is exhausted — upgrade the plan or buy extra credits to continue. Topping up your account balance will not restore it',
+    '去开放平台充值后再试 —— 这一张没有扣钱，重试也不会重复扣': 'Top up on the open platform and try again — this image was not charged, and retrying will not double-charge',
+    '这张没画出来：内容没过审核': 'That image was not drawn: it failed the content check',
+    '换一种描述再试。这张不计费': 'Try describing it differently. This one was not billed',
 
     # ── P21 批 2（2026-11-30）语音输入 ──────────────────────────────────────
     '按住说话不行，点一下开始': 'Tap to start — no push-to-talk',
@@ -1671,6 +1676,15 @@ VALUES = {
     '图像字段是空的': 'The image field is empty',
     '图像数据不是合法的 base64': 'The image data is not valid base64',
     '图像数据解码后是空的': 'The image data decoded to nothing',
+
+    # ── P21 批 5（2026-12-01）档位砍成一档 + 生图真的能出图 ──────────────────
+    # 服务端回 `image_urls` ⇒ 说明 `response_format` 没生效（图生成了但被丢掉）。
+    # 这句是`badPayload` 的 detail，要能一眼指认病因，不许含糊成"没有图像字段"。
+    '服务端回的是链接不是图': 'The service answered with a link, not an image',
+    # 设置页那行说明的上半句，单价单独一行取 `ImageQuality.standard.priceNote`
+    # （价格只有一个源头，别把它抄进这句文案里）。
+    '模型调这个工具时，提示词会发到 MiniMax，每张':
+        'When the model calls this tool the prompt goes to MiniMax; each image costs',
 
     # ── P21 批 4（2026-12-01）图片卡 ────────────────────────────────────────
     # 卡头悬停三按钮。⚠️ 第三个**不是**再调一次 API —— 它把提示词填回输入框,

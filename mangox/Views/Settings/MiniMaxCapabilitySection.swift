@@ -124,21 +124,32 @@ struct MiniMaxCapabilitySection: View {
             }
 
             if mm.imageEnabled {
-                Text("模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元")
-                    .font(.system(size: 11))
-                    .foregroundStyle(CodexTheme.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                // ⚠️ 这个下拉在批 5 被删过、批 6 加回来。删的理由当时是"H3 已下线、只剩一档"，
+                //    而那个前提是假的（见 `ImageQuality` 文件头）。**两档是真实存在的两个接口**，
+                //    不是一个模型的两个名字 —— 所以它必须能选。
+                // ⚠️ 默认是「最好」（H3，0.143 元/张）：单价是「最快」的 5.7 倍，但质量差距是
+                //    老板亲口确认的。默认给质量，省钱的选项摆在同一行。
                 settingRow(title: "生图档位",
-                           detail: "两档按你要不要精细来选，单价在旁边") {
+                           detail: "「最好」画得更细，慢一些也贵一些；「最快」适合先看构图") {
                     Picker("", selection: $mm.imageQuality) {
                         ForEach(ImageQuality.allCases) { q in
-                            Text(LK(q.label + " · " + q.priceNote)).tag(q)
+                            Text(q.label).tag(q)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
                     .fixedSize()
                 }
+                // 价钱仍然要说：这是"花钱的能力"，用户有权在打开它之前看到单价。
+                // ⚠️ 价格**不写进这句文案**，而是取 `priceNote`（它自己走 `L()`）——
+                //    否则这里就成了价钱的第二个源头，改价必漏一处。
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(LK("模型调这个工具时，提示词会发到 MiniMax，每张"))
+                    Text(mm.imageQuality.priceNote)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(CodexTheme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 0)

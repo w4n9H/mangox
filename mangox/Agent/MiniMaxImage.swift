@@ -1,21 +1,36 @@
 //
 //  MiniMaxImage.swift
-//  P21 批 3: 生图 —— 一次 POST、一次解码、一次落盘（2026-12-01）。
+//  P21 批 3 建 / 批 6 拆成「两个接口」（2026-12-01）。
 //
-//  ── 请求体为什么这么素 ──────────────────────────────────────────────────────
-//  只传**实测过的**字段。文档 §02 那张表给出的是：
-//    · `MiniMax-H3-Image` 默认 **1024 × 1024**（17.5–17.9 s）⇒ 什么尺寸参数都不用传；
-//    · `image-01` 默认 **4096 × 4096**（13.2 s），压 `area:"1K"` +
-//      `disable_prompt_enhanced:true` 之后 6.3 s ⇒ 这两个必须传，否则"最快"档最慢。
-//  `n` / `aspect_ratio` / `response_format` **一个都不传**：`n` 在 H3 上没测过
-//  （文档明写"不提供 n"），后两个没出现在实测里 —— 没测过的字段进请求体，等于
-//  把一个未知错误面塞进唯一一条花钱的路径。
+//  ── 这里有一个必须记住的事实：档位 = 接口，不是"换个模型名" ────────────────────
+//  MiniMax 的生图有**两套互不兼容的接口**，档位决定走哪一套（`ImageQuality.Wire`）：
 //
-//  ── 三类假响应都不当成功（判据 §10 批 3）──────────────────────────────────
-//  ① 业务码非 0（HTTP 200 也会）—— `MMError.from` 管；
-//  ② `image_base64` 缺失 / 空数组 / 空串 —— 这里管；
+//    · `best` → `POST /v1/images/generations`（复数），`MiniMax-H3-Image`
+//        请求体：`size` 或 `aspect_ratio` + `area`（1K/2K/4K），`response_format` 取
+//                `url` / `b64_json`；正文里的 base64 在 `data[].b64_json`（对象数组）。
+//        错误体：真 HTTP 码（401/402/422/500），**没有 `base_resp`**；单张失败在
+//                `data[].error`，200 里也会夹着。
+//    · `fast` → `POST /v1/image_generation`（单数），`image-01`
+//        请求体：`aspect_ratio` 或 `width`/`height`（[512,2048]），`response_format` 取
+//                `url` / `base64`；正文里的 base64 在 `data.image_base64[]`（字典里一个数组）。
+//        错误体：HTTP 200 + `base_resp.status_code`。
+//
+//  ⚠️ **把 H3 的模型名发给单数那个口 ⇒ `2013 unsupported model: MiniMax-H3-Image`。**
+//     这句话的意思是"这个口不认这个名"，不是"模型下线了"。我读错过一次，把整个 H3 档砍了。
+//  ⚠️ **`area` 只有 H3 有**。往 image-01 那条路上传 `area:"1K"` 会被**静默忽略** ——
+//     于是"封顶 1024×1024"其实是"我们从来没要过更大的"（image-01 能到 2048×2048）。
+//
+//  ── 三类假响应都不当成功（判据 §10 批 3 / 批 6）──────────────────────────────
+//  ① 业务码非 0 / HTTP 非 2xx —— `MMError.from` 管（两套错误体现在都能读）；
+//  ② base64 字段缺失 / 空数组 / 空串，或那一项只带 `error` —— 这里管；
 //  ③ base64 解出来不是图（常见于服务端把错误页塞进了那个字段）—— 这里管。
 //  少认一条的表现都一样: 一条成功的工具回执 + 一张打不开的图，而模型以为画好了。
+//
+//  ── 尺寸固定 1:1 / 1K（H3）与默认 1:1（image-01）──────────────────────────────
+//  没有把尺寸做成参数：它是一个"要花多少钱"的旋钮（4K 是 1K 的 3 倍价），而聊天里
+//  九成是"画个示意图"。要更大就换档位/加档位，别偷偷把它塞成可选参数。
+//  ⚠️ H3 关掉 prompt 增强（`disable_prompt_enhanced: true`）时**必须**给出
+//     `aspect_ratio` 或 `size`，否则 400；`area` 不传时默认 **4K**（贵 3 倍）⇒ 必须显式传 1K。
 //
 
 import Foundation
@@ -47,9 +62,9 @@ enum MiniMaxImage {
 
     // MARK: - 缓存
 
-    /// 会话内去重：键 = `sha256(prompt | quality | model)` + sessionID。
+    /// 会话内去重：键 = `sha256(prompt | model | sessionID)`。
     ///
-    /// ⚠️ **跨会话不命中**（文档 §04 那条"不做跨会话缓存"）：跨会话命中会让人遇到
+    /// ⚠️ **跨会话不命中**（文档 §01 那条"不做跨会话缓存"）：跨会话命中会让人遇到
     /// "我明明没生成过这张图"—— 那比多花一毛四更糟。
     /// ⚠️ 只存**成功**的结果；失败不进缓存，否则一次网络抖动会让这个提示词在这个会话里
     /// 永远画不出来。
@@ -61,11 +76,14 @@ enum MiniMaxImage {
     private static var cache: [String: Result] = [:]
 
     /// 缓存键。**纯函数**，冒烟要能对"同参同键、差一字段不同键"变红。
+    ///
+    /// ⚠️ 键里带模型名（不是档位 rawValue）：档位改名不该让缓存失效，**换模型必须失效** ——
+    ///    否则会命中一批"上一代模型画的图"，而且键里没有它的痕迹，查都没法查。
     static func cacheKey(prompt: String, quality: ImageQuality, sessionID: UUID) -> String {
         // ⚠️ 用 `\u{1}` 当分隔符而不是 `|`：提示词里可以合法地出现 `|`
         //    （"a|b 两版并排"），那样 `("a", "b|c")` 与 `("a|b", "c")` 会撞成一个键。
         //    `\u{1}` 在 UTF-8 文本里不会出现 —— 它不是一个能打进输入框的字符。
-        let raw = prompt + "\u{1}" + quality.rawValue + "\u{1}" + quality.modelName
+        let raw = prompt + "\u{1}" + quality.modelName
             + "\u{1}" + sessionID.uuidString
         return sha256Hex(Data(raw.utf8))
     }
@@ -85,12 +103,13 @@ enum MiniMaxImage {
     // MARK: - 主流程
 
     /// 生成一张图并落盘。命中缓存直接返回，**不发请求**。
-    static func generate(prompt: String, quality: ImageQuality, sessionID: UUID) async throws -> Result {
+    static func generate(prompt: String, quality: ImageQuality,
+                         sessionID: UUID) async throws -> Result {
         let key = cacheKey(prompt: prompt, quality: quality, sessionID: sessionID)
         if let hit = cached(key) { return hit }
 
         let data = try await requestImage(prompt: prompt, quality: quality)
-        let base64 = try extractBase64(data)
+        let base64 = try extractBase64(data, quality: quality)
         let bytes = try decodeBase64(base64)
         // ⚠️ 解码成功不等于拿到图：服务端把错误页的 base64 塞进那个字段也过得了前一关。
         guard let image = NSImage(data: bytes),
@@ -101,6 +120,7 @@ enum MiniMaxImage {
         // 落盘走 `ImagePipeline` —— 与粘贴的图、拖进来的图同一个根，共用缩略缓存与会话回收。
         // ⚠️ 扩展名跟**实际编码**走，不写死 png：`saveOriginal` 用不到它来解码，但大图
         //    sheet / 外部打开会用它猜类型，写错了就是"图能看但拖出去打不开"。
+        //    H3 的默认输出格式是 jpeg，所以这一步真的会被用到（不是理论分支）。
         let ext = Self.fileExtension(for: bytes) ?? "png"
         let saved = try ImagePipeline.saveOriginal(bytes, fileExtension: ext, sessionID: sessionID)
         let result = Result(path: saved.path,
@@ -115,7 +135,7 @@ enum MiniMaxImage {
     // MARK: - 请求
 
     private static func requestImage(prompt: String, quality: ImageQuality) async throws -> Data {
-        let made = MiniMaxClient.request(.generateImage)
+        let made = MiniMaxClient.request(.generateImage(quality))
         guard case .success(var req) = made else {
             if case .failure(let e) = made { throw e }
             throw MMError.invalidKey
@@ -131,8 +151,13 @@ enum MiniMaxImage {
             throw MMError.transport(error.localizedDescription)
         }
         let http = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // ⚠️ 两套错误体都要读。老口：HTTP 200 + `base_resp`。新口：真 HTTP 码 + `error.message`，
+        //    没有 `base_resp` ⇒ 只读老形状的话，新口上任何失败都会退化成一句 `HTTP 401`。
         let base = MiniMaxClient.baseResp(data)
-        if let err = MMError.from(httpStatus: http, statusCode: base?.statusCode, message: base?.message) {
+        let api = base == nil ? MiniMaxClient.apiError(data) : nil
+        if let err = MMError.from(httpStatus: http,
+                                  statusCode: base?.statusCode ?? api?.code,
+                                  message: base?.message ?? api?.message) {
             throw err
         }
         return data
@@ -140,36 +165,105 @@ enum MiniMaxImage {
 
     /// 请求体。**纯函数**（冒烟逐字段断言，不需要真发请求）。
     ///
-    /// 字段序不重要（JSON 对象），但**内容的取舍**是判据：
-    /// `best` 只给模型名与提示词；`fast` 多两个**实测过**的压缩参数。
+    /// ⚠️ **`response_format` 在两条路上都是必须的，不是优化**（2026-12-01 实测踩过）：
+    ///    不传它，服务端默认回**链接**（`url`，24 小时过期），而客户端只认 base64
+    ///    ⇒ 抛"响应里没有图像字段"。更要命的是**那一刻图已经生成、已经计费了** ——
+    ///    客户端把图丢掉，钱照付。
+    /// ⚠️ 两个口的取值**不一样**：老口 `base64`，新口 `b64_json`。写错就是 400/2013。
+    ///
+    /// ⚠️ **老口不带 `area`**：那个字段只存在于 H3。传了不报错、只是被忽略 ——
+    ///    而"传了没生效"比"报错"更难发现（它就是"封顶 1024"那场误会的来源）。
+    ///    所以老口的体子只有三个键，**多一个都要在冒烟的封闭断言里红**。
     static func body(prompt: String, quality: ImageQuality) throws -> Data {
-        var obj: [String: Any] = [
-            "model": quality.modelName,
-            "prompt": prompt,
-        ]
-        if quality == .fast {
-            // 实测: image-01 不压 area 就是 4096×4096 / 13.2 s；压完 1K / 6.3 s。
-            obj["area"] = "1K"
-            obj["disable_prompt_enhanced"] = true
+        var obj: [String: Any] = [:]
+        switch quality.wire {
+        case .h3:
+            // `disable_prompt_enhanced: true` ⇒ 按用户原文画（模型写的提示词就是它想画的东西，
+            // 不该被服务端改写一遍），顺带省掉增强产生的文本 token（¥15/百万，1K 省约四分钱）。
+            // 代价：必须显式给比例，且 `area` 不传默认 4K（贵 3 倍）⇒ 两个都写上。
+            obj = [
+                "model": quality.modelName,
+                "prompt": prompt,
+                "response_format": "b64_json",
+                "aspect_ratio": "1:1",
+                "area": "1K",
+                "disable_prompt_enhanced": true,
+            ]
+        case .image01:
+            // ⚠️ 这里**曾经**多一个 `"area": "1K"` —— 那个口没有这个字段，它被静默忽略，
+            //    于是输出恒是默认的 1:1 1024×1024。删掉它没有改变任何行为（一直是 1024），
+            //    但删掉之后"我没要过更大的"这件事在代码里是看得见的。
+            obj = [
+                "model": quality.modelName,
+                "prompt": prompt,
+                "response_format": "base64",
+            ]
         }
         return try JSONSerialization.data(withJSONObject: obj, options: [])
     }
 
     // MARK: - 解码
 
-    /// 从响应体里挖出 base64 字符串。
+    /// 从响应体里挖出 base64 字符串。**两个口的形状完全不同**，各解各的。
+    static func extractBase64(_ data: Data, quality: ImageQuality) throws -> String {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw MMError.badPayload(L("响应里没有图像字段") + " \u{00B7} " + head(data))
+        }
+        switch quality.wire {
+        case .h3:        return try extractH3(obj, data)
+        case .image01:   return try extractLegacy(obj, data)
+        }
+    }
+
+    /// 新口：`data` 是**对象数组**，每张一项（`n` 张就有 `n` 项）。
     ///
-    /// 形状（MiniMax 自己的接口，不是 OpenAI 兼容层）：
     /// ```json
-    /// { "data": { "image_base64": ["<base64>"] }, "base_resp": { ... } }
+    /// { "data": [ { "b64_json": "<base64>", "size": "1024x1024", "revised_prompt": "…" },
+    ///             { "error": { "code": "1027", "message": "…" } } ],
+    ///   "output_format": "jpeg", "usage": { … }, "request_id": "…" }
+    /// ```
+    ///
+    /// ⚠️ **只要有一张成功 HTTP 就是 200** ⇒ 失败项只能从 `data[].error` 认。
+    ///    我们一次只要一张，所以第一项就是那张；但仍然按"逐项看"写，别假设它一定成功。
+    private static func extractH3(_ obj: [String: Any], _ data: Data) throws -> String {
+        guard let list = obj["data"] as? [[String: Any]], let first = list.first else {
+            throw MMError.badPayload(L("响应里没有图像字段") + " \u{00B7} " + head(data))
+        }
+        if let err = first["error"] as? [String: Any] {
+            // 这一项没画出来（多半是内容审核）。把服务端原话带出去 —— 用户要据此改描述。
+            let code = (err["code"] as? String) ?? "?"
+            let msg = (err["message"] as? String) ?? ""
+            throw MMError.contentRejected(detail: code + " " + msg)
+        }
+        if first["b64_json"] == nil, first["url"] != nil {
+            // 同老口那条：拿到链接说明 `response_format` 没生效，而图已经画完、已经计费。
+            throw MMError.badPayload(L("服务端回的是链接不是图") + " \u{00B7} " + head(data))
+        }
+        guard let b64 = first["b64_json"] as? String, !b64.isEmpty else {
+            throw MMError.badPayload(L("响应里没有图像字段") + " \u{00B7} " + head(data))
+        }
+        return b64
+    }
+
+    /// 老口：`data` 是**字典**，base64 在 `data.image_base64[]`。
+    ///
+    /// ```json
+    /// { "data": { "image_base64": ["<base64>"] }, "base_resp": { … } }
     /// ```
     /// ⚠️ `image_base64` 是**数组**（一次一张时只有一个元素）。历史版本的 `image-01`
     /// 会把多张拼在一个字符串里用逗号分隔 ⇒ 先取第一个元素，再按逗号切第一段。
     /// base64 标准字母表里没有逗号，所以切它是安全的。
-    static func extractBase64(_ data: Data) throws -> String {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let dataObj = obj["data"] as? [String: Any],
-              let list = dataObj["image_base64"] as? [Any],
+    private static func extractLegacy(_ obj: [String: Any], _ data: Data) throws -> String {
+        guard let dataObj = obj["data"] as? [String: Any] else {
+            throw MMError.badPayload(L("响应里没有图像字段") + " \u{00B7} " + head(data))
+        }
+        // ⚠️ 服务端**默认**回 `image_urls`（一串带签名的链接）。拿到它就说明
+        //    `response_format` 没生效 —— 而那一刻图已经画完、已经计费，这里只能丢掉。
+        //    这句话必须把这两种失败分开说：否则下次又在"字段名写错"和"请求没生效"之间猜一遍。
+        if dataObj["image_urls"] != nil {
+            throw MMError.badPayload(L("服务端回的是链接不是图") + " \u{00B7} " + head(data))
+        }
+        guard let list = dataObj["image_base64"] as? [Any],
               let first = list.first as? String else {
             throw MMError.badPayload(L("响应里没有图像字段") + " \u{00B7} " + head(data))
         }
@@ -208,7 +302,10 @@ enum MiniMaxImage {
         return "\(data.count) bytes"
     }
 
-    /// 按**魔数**认扩展名。认不出就 png（H3 出一律 png，这是兜底不是猜测）。
+    /// 按**魔数**认扩展名。认不出就 png。
+    ///
+    /// ⚠️ 这不是"以防万一"：H3 的默认 `output_format` 是 **jpeg**，所以 jpg 那一条
+    ///    是常态分支。写死 png 的表现是"图能看，但拖出去别的 App 打不开"。
     static func fileExtension(for data: Data) -> String? {
         let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
         let jpeg: [UInt8] = [0xFF, 0xD8, 0xFF]
@@ -248,8 +345,6 @@ enum MiniMaxImage {
         cache[key] = result
         cacheLock.unlock()
     }
-
-    /// 冒烟要能清干净（否则用例之间互相命中原图，断言恒绿）。见 `clearCacheForTesting`。
 
     // MARK: - sha256
 

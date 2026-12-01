@@ -37,11 +37,10 @@ final class ImageGenServer {
 
     // MARK: - 协议类型
 
-    /// 扩展递过来的全部内容。**只有两个字段** —— 剩下的一律由这一侧决定。
-    struct Request {
-        let prompt: String
-        let quality: ImageQuality
-    }
+    // ⚠️ 协议现在**只有一个字段** `prompt`。2026-12-01 之前还有 `quality`（`best`/`fast`），
+    //    那是设计错误：模型自己选档 ⇒ 用户在设置页选的档位被静默覆盖，而账单只差 5.7 倍。
+    //    ⇒ 档位归设置，扩展不再发、这里也不再读（老扩展文件发了也无害，会被忽略）。
+    //    实际协议以 `handleLine` 为准，这里不放结构体说明书（一份会过期的文档比没文档更坏）。
 
     /// 回执。`text` 就是模型看到的那一句话（图本身不经手模型）。
     struct Reply {
@@ -226,15 +225,18 @@ final class ImageGenServer {
         let prompt = (obj["prompt"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !prompt.isEmpty else { return .failure(L("提示词是空的")) }
-        // 未知档位回落 `best`（同 `ImageQuality.resolve` 对老库的口径：宁可多花一毛四，
-        // 也不让一个拼错的字段变成"画不出来"）。
-        let quality = ImageQuality.resolve(obj["quality"] as? String)
+        // 档位来自**设置**，不来自工具参数。2026-12-01 的事故：模型自己传了
+        // `quality:"fast"`，设置里的「最好」整个失效 —— 用户以为在用 H3，账上是 ¥0.025。
+        // ⇒ 协议里那个 `quality` 字段**故意不读**（扩展也不再发它）。
+        // ⚠️ 用 `imageQualitySnapshot` 而不是 `imageQuality`：这里跑在 acceptQueue 上，
+        //    `@Published` 不是线程安全的（见那个属性的注释）。
+        let quality = MiniMaxSettings.shared.imageQualitySnapshot
 
         // ⚠️ 括号不能省: `switch Self.run { … } { case … }` 里那个 trailing closure 会被
         //    解析成 switch 语法的歧义位置（编译器给的是 warning，但读起来像两个大括号叠着）。
         let result = Self.run { try await MiniMaxImage.generate(prompt: prompt,
-                                                                quality: quality,
-                                                                sessionID: self.sessionID) }
+                                                               quality: quality,
+                                                               sessionID: self.sessionID) }
         switch result {
         case .success(let image):
             return Reply(ok: true, text: image.summaryLine)

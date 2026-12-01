@@ -22,10 +22,10 @@ import Foundation
 
 enum MMError: Error, Equatable {
 
-    // ── 服务端码（8 个，逐个对着文档 §07 的翻译表）──────────────────────────
+    // ── 服务端码（10 个，逐个对着文档 §07 的翻译表）──────────────────────────
     /// `2013` 参数不对（实测踩过: `sample_rate=48000`）。**我们的 bug**。
     case invalidParams(field: String?)
-    /// `2049` invalid api key。
+    /// `2049` invalid api key（老口）/ `1004`（新口，同一个意思两个码）。
     case invalidKey
     /// `2061` 套餐不支持该模型/能力（实测: 声音克隆六个模型全拒）。
     case planNotSupported(detail: String?)
@@ -33,6 +33,25 @@ enum MMError: Error, Equatable {
     case apiRetired(api: String?)
     /// `2038` 未实名认证。
     case notRealName
+    /// `1008` 账户**余额**不足 / `HTTP 402`。
+    ///
+    /// ⚠️ 单列的理由与 `2061` 同理：**用户的下一步动作完全不同** —— 套餐问题是换套餐，
+    ///    余额问题就是充钱。合成一句"服务不可用"会让人跑去重填 key。
+    ///    生图这条路上它是**常态**（每张都花钱），不是罕见分支。
+    case insufficientBalance
+    /// `2056` **Token Plan 用量上限**（套餐额度用完），实测两种表现都见过：
+    ///   · 老口（`image-01`）：`HTTP 200` + `base_resp.status_code: 2056`
+    ///   · 新口（H3）：`HTTP 429` + `{"error":{"type":"rate_limit_error","message":"… (2056)"}}`
+    ///
+    /// ⚠️ **它必须和 `insufficientBalance` 分开，这是本 case 存在的全部理由。**
+    ///    两者长得都像"钱不够了"，但下一步是**两个不同的动作**：
+    ///    余额不足 ⇒ 去充值；套餐额度用完 ⇒ 升套餐 / 买积分补充用量。
+    ///    **给账户充值不会让 2056 恢复** —— 说错这一句，人会往余额里充钱然后继续失败。
+    /// ⚠️ 它比 `1008` 更常出现：生图每张都扣额度，一小时能撞十几次。
+    ///    （2026-12-01 实测：修完 H3 端点后第一次真跑就撞上它。）
+    case quotaExhausted
+    /// `1006` / `1026` 输入涉敏 / `1027` 输出未过审 / `HTTP 422`。
+    case contentRejected(detail: String?)
     /// `1002` 限流。
     case rateLimited
     /// `400` / `413` 音频超长或超大。
@@ -54,6 +73,9 @@ enum MMError: Error, Equatable {
         case .planNotSupported: return 2061
         case .apiRetired:       return 2153
         case .notRealName:      return 2038
+        case .insufficientBalance: return 1008
+        case .quotaExhausted:   return 2056
+        case .contentRejected:  return 1026
         case .rateLimited:      return 1002
         case .payloadTooLarge:  return 413
         case .transport, .badPayload: return nil
@@ -76,11 +98,23 @@ enum MMError: Error, Equatable {
         // 业务码优先: 它是 MiniMax 的真判据，HTTP 只是搬运层。
         if let sc = statusCode, sc != 0 {
             switch sc {
-            case 2013: return .invalidParams(field: nil)
+            // ⚠️ 2013 **必须把 `status_msg` 带出去**（2026-12-01 实测踩过）：服务端原话是
+            //    `unsupported model: MiniMax-H3-Image`，扔掉之后就只剩「请求参数不对」——
+            //    用户会去怀疑自己的 key / 配置，而真因是**我们的模型名过期了**。
+            //    同函数里 `.planNotSupported` / `.apiRetired` 早就留着了，这里是个漏。
+            case 2013: return .invalidParams(field: message)
             case 2049: return .invalidKey
+            // 1004 = 新接口（H3 系）的鉴权失败。同一个"key 不对"，两套接口给它两个码 ——
+            // 只登记 2049 会让新接口上每次 key 写错都显示成"连不上 MiniMax / login fail"。
+            case 1004: return .invalidKey
             case 2061: return .planNotSupported(detail: message)
             case 2153: return .apiRetired(api: message)
             case 2038: return .notRealName
+            case 1008: return .insufficientBalance
+            // 2056 = Token Plan 用量上限。⚠️ 它必须落在**自己**的 case 上，不能并进 1008 ——
+            // 两个都是"钱"，但一个去充值、一个去升套餐/买积分。
+            case 2056: return .quotaExhausted
+            case 1006, 1026, 1027: return .contentRejected(detail: message)
             case 1002: return .rateLimited
             case 400, 413: return .payloadTooLarge
             // 没登记过的码: 仍按"服务端说了不行"处理，但把原话带出去（别吞掉）。
@@ -91,6 +125,10 @@ enum MMError: Error, Equatable {
             if httpStatus == 410 { return .apiRetired(api: message) }   // 下架也可能是纯 HTTP 层
             if httpStatus == 429 { return .rateLimited }
             if httpStatus == 413 { return .payloadTooLarge }
+            // 新接口把这两件事放进了 HTTP 码里（文档：全部因余额不足失败 402、全部未过审 422）。
+            // ⚠️ 不接住就会变成「连不上 MiniMax · HTTP 402」—— 一句把"去充值"说成"网络问题"的话。
+            if httpStatus == 402 { return .insufficientBalance }
+            if httpStatus == 422 { return .contentRejected(detail: message) }
             return .transport("HTTP \(httpStatus)")
         }
         return nil
@@ -140,9 +178,28 @@ enum MMError: Error, Equatable {
             return Face(title: L("需要先完成实名认证"),
                         detail: L("MiniMax 要求实名后才能调用这个接口"),
                         action: .openURL("https://platform.minimaxi.com/"))
+        case .insufficientBalance:
+            return Face(title: L("MiniMax 账户余额不够了"),
+                        detail: L("去开放平台充值后再试 —— 这一张没有扣钱，重试也不会重复扣"),
+                        action: .openURL("https://platform.minimaxi.com/"))
+        case .quotaExhausted:
+            // ⚠️ detail 的后半句是这条最重要的信息：**充余额救不了它**。
+            //    不说这一句，用户会往账户里充钱 —— 然后继续失败，把账记在 App 头上。
+            return Face(title: L("MiniMax 的额度用完了"),
+                        detail: L("这个月的 Token Plan 用量到顶了 —— 升套餐或买积分才能继续；给账户充值不会让它恢复"),
+                        action: .openURL("https://platform.minimaxi.com/"))
+        case .contentRejected(let detail):
+            return Face(title: L("这张没画出来：内容没过审核"),
+                        detail: detail ?? L("换一种描述再试。这张不计费"),
+                        action: .none)
         case .rateLimited:
+            // ⚠️ 这里的 detail 必须留一个"额度"的出口（2026-12-01）。H3 那个口在额度耗尽时
+            //    返回的是 **HTTP 429**，业务码藏在 message 尾巴的 `(2056)` 里。正常情况我们
+            //    能从尾巴抠出 2056 走 `.quotaExhausted`；但**万一哪天它只给 429 不给码**，
+            //    就会落到这里 —— 而「稍等几秒再试」对额度耗尽是一句会让人白等半小时的话。
+            //    不加这句，两种原因就彻底分不开了。
             return Face(title: L("请求太频繁"),
-                        detail: L("稍等几秒再试"),
+                        detail: L("稍等几秒再试。要是每次都这样，去开放平台看套餐额度是不是用完了"),
                         action: .retryLater)
         case .payloadTooLarge:
             return Face(title: L("这段音频太长或太大"),

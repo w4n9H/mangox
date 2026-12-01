@@ -95,6 +95,17 @@ extension SmokeMain {
         //    这里判的是"没有第三方包"。
         check(!source.contains("from \"axios\"") && !source.contains("require(\"node-fetch\")"),
               "T-IMG ①扩展零第三方包（只用 pi 的机制 + node 内置模块）")
+        // ⚠️ 2026-12-01: 档位**不再进工具协议**。这一段是本轮事故的守门 ——
+        //    原来 schema 里有 `quality`、execute 里转发 `params.quality`，而模型几乎总会传
+        //    （description 在教它草稿时省钱）⇒ 设置页选的「最好」被静默覆盖，账上差 5.7 倍，
+        //    而**每一方都对**：卡头写 fast、实际也走 fast、只有用户的选择没生效。
+        //    => 判据是"扩展里一个字都不许提档位"，以及"提示词照发"（反例：别把 payload 删了）。
+        check(!source.contains("params.quality") && !source.contains("payload.quality"),
+              "T-IMG ①扩展不转发档位（档位归设置，不归模型）")
+        check(!source.contains("quality: Type.Optional"),
+              "T-IMG ①工具 schema 里没有档位参数（模型看不见它，就没法覆盖设置）")
+        check(source.contains("prompt: params.prompt"),
+              "T-IMG ①反例: 提示词照旧转发（不是把整个 payload 砍了）")
         check(source.contains("const SOCK_ENV = \"\(PiRpcTransport.imageSockEnvKey)\""),
               "T-IMG ①socket 的 env 名两边逐字一致")
         // 超时必须大于 Swift 侧那个，否则这道闸永远看不见（同 computer 那条）。
@@ -102,8 +113,8 @@ extension SmokeMain {
         let declared = Int(source.components(separatedBy: "const IMAGE_WAIT_MS = ")
             .dropFirst().first?
             .prefix(while: { $0.isNumber }) ?? "")
-        check(declared ?? 0 > Int(MiniMaxClient.Call.generateImage.timeout * 1000),
-              "T-IMG ①扩展超时 (\(declared ?? 0) ms) > Swift 侧 (\(Int(MiniMaxClient.Call.generateImage.timeout * 1000)) ms)")
+        check(declared ?? 0 > Int(MiniMaxClient.Call.generateImage(.best).timeout * 1000),
+              "T-IMG ①扩展超时 (\(declared ?? 0) ms) > Swift 侧 (\(Int(MiniMaxClient.Call.generateImage(.best).timeout * 1000)) ms)")
 
         // ── ② socket 协议真的通 ────────────────────────────────────────────────
         // 夹具: socket 落到临时目录（进程级重定向，见 `ImageGenServer.rootOverride`）。
@@ -167,48 +178,141 @@ extension SmokeMain {
             check(false, "T-IMG ③b 空串必须抛错")
         } catch { check(true, "T-IMG ③b 空串 ⇒ 报错") }
 
-        // ③c 空数组 / 字段缺失 —— 两种形状都必须判失败
+        // ③c 空数组 / 字段缺失 —— 两个接口两种形状都必须判失败
+        //
+        // ⚠️ 这里必须**两条路都喂**（批 6）：两套接口的响应形状完全不同（字典 vs 对象数组），
+        //    只测一条时另一条的解码器写错了也全绿 —— 而线上表现是"画好了但打不开"。
         let noField = Data(#"{"data":{},"base_resp":{"status_code":0}}"#.utf8)
         do {
-            _ = try MiniMaxImage.extractBase64(noField)
+            _ = try MiniMaxImage.extractBase64(noField, quality: .fast)
             check(false, "T-IMG ③c 没有 image_base64 必须抛错（200 假成功）")
         } catch { check(true, "T-IMG ③c 字段缺失 ⇒ 报错，而不是当成功") }
         let emptyList = Data(#"{"data":{"image_base64":[]},"base_resp":{"status_code":0}}"#.utf8)
         do {
-            _ = try MiniMaxImage.extractBase64(emptyList)
+            _ = try MiniMaxImage.extractBase64(emptyList, quality: .fast)
             check(false, "T-IMG ③c 空数组必须抛错")
         } catch { check(true, "T-IMG ③c 空数组 ⇒ 报错") }
 
         // ③d 正常形状能取出来（反例自证：上面三条若全红，说明这个解析器根本没工作）
         let okJSON = Data(#"{"data":{"image_base64":["QUJD"]},"base_resp":{"status_code":0}}"#.utf8)
-        check((try? MiniMaxImage.extractBase64(okJSON)) == "QUJD",
+        check((try? MiniMaxImage.extractBase64(okJSON, quality: .fast)) == "QUJD",
               "T-IMG ③d 正常响应取得出 base64（反例自证）")
         // 历史形状: 多张拼在一个字符串里用逗号分隔 ⇒ 取第一段
         let comma = Data(#"{"data":{"image_base64":["QUJD,REVG"]},"base_resp":{"status_code":0}}"#.utf8)
-        check((try? MiniMaxImage.extractBase64(comma)) == "QUJD",
+        check((try? MiniMaxImage.extractBase64(comma, quality: .fast)) == "QUJD",
               "T-IMG ③d 逗号拼接的旧形状取第一张")
 
-        // ── ④ 请求体：只传实测过的字段 ─────────────────────────────────────────
-        if let best = try? MiniMaxImage.body(prompt: "x", quality: .best),
-           let obj = try? JSONSerialization.jsonObject(with: best) as? [String: Any] {
-            check(obj["model"] as? String == "MiniMax-H3-Image",
-                  "T-IMG ④best 用 H3")
-            check(obj["area"] == nil && obj["disable_prompt_enhanced"] == nil,
-                  "T-IMG ④best 不传压尺寸参数（H3 默认就是 1024，压它没实测过）")
-            check(obj["n"] == nil,
-                  "T-IMG ④不传 n（H3 是否支持一次多张没测过 —— 不拿没测过的字段赌）")
+        // ③e 新接口（H3）的形状：`data` 是**对象数组**，base64 在 `data[].b64_json`
+        let h3ok = Data(#"{"data":[{"b64_json":"QUJD","size":"1024x1024"}],"output_format":"jpeg"}"#.utf8)
+        check((try? MiniMaxImage.extractBase64(h3ok, quality: .best)) == "QUJD",
+              "T-IMG ③e H3 形状（data[] 对象数组 + b64_json）取得出 base64")
+        // ⚠️ 反例: 把 H3 的响应喂给老解析器、把老响应喂给 H3 解析器，**两条都必须失败**。
+        //    这条是批 6 的核心判据 —— 两个口混用正是那次 `2013` 的成因，而它当时无灯可红。
+        check((try? MiniMaxImage.extractBase64(h3ok, quality: .fast)) == nil,
+              "T-IMG ③e 反例: H3 的响应被老解析器解，必须解不出来（不许两边都能解）")
+        check((try? MiniMaxImage.extractBase64(okJSON, quality: .best)) == nil,
+              "T-IMG ③e 反例: 老响应被 H3 解析器解，必须解不出来")
+        // ⚠️ 单张失败：200 里夹着 `data[].error`（H3 的常态，`n>1` 时更是必然）
+        let h3rejected = Data(#"{"data":[{"error":{"code":"1027","message":"output image failed content safety check"}}]}"#.utf8)
+        do {
+            _ = try MiniMaxImage.extractBase64(h3rejected, quality: .best)
+            check(false, "T-IMG ③e 单张带 error 时必须抛错")
+        } catch let e as MMError {
+            check(e.face.title.contains(L("审核")),
+                  "T-IMG ③e 单张失败要说「没过审核」，不能说成解析失败 (实测 \(e.face.title))")
+        } catch { check(false, "T-IMG ③e 抛的应该是 MMError") }
+        // ⚠️ H3 只回链接（response_format 没生效）—— 同老口那条，必须能指认
+        let h3url = Data(#"{"data":[{"url":"https://example.invalid/a.jpg"}]}"#.utf8)
+        do {
+            _ = try MiniMaxImage.extractBase64(h3url, quality: .best)
+            check(false, "T-IMG ③e H3 只给 url 时必须报错")
+        } catch let e as MMError {
+            check(e.face.detail.contains(L("链接")),
+                  "T-IMG ③e H3 的链接错误也要说清 (实测 \(e.face.detail))")
+        } catch { check(false, "T-IMG ③e H3 链接错误应抛 MMError") }
+
+        // ── ④ 请求体：**两套接口各判一遍**，该传的逐个点名，没测过的不许传 ──────
+        // ⚠️ 2026-12-01 实测踩出来的洞：这一段原来只断言"**不**传 n / **不**传 area"，
+        //    从没断言"**必须**传什么"。于是 `response_format` 缺失一路绿着发了版 ——
+        //    服务端默认回 `image_urls`，客户端取不到图，**而那一单已经计费**。
+        //    判据必须两头都有：该传的传了 + 没测过的没传。
+        // ⚠️ 批 6 再加一条：**两个口的请求体不许长得一样**。原来只有一套断言、且只覆盖
+        //    `fast` 那个口，于是"把 H3 的名字发到 image-01 的口上"这件事**无灯可红**。
+        if let fastData = try? MiniMaxImage.body(prompt: "x", quality: .fast),
+           let fast = try? JSONSerialization.jsonObject(with: fastData) as? [String: Any] {
+            check(fast["model"] as? String == "image-01",
+                  "T-IMG ④fast: 模型名 image-01")
+            // ⚠️ 这条是"白花钱"的守门：缺它 ⇒ 服务端回 image_urls ⇒ 图生成了却被丢掉。
+            check(fast["response_format"] as? String == "base64",
+                  "T-IMG ④fast: response_format 必须是 base64（缺它 ⇒ 回链接 ⇒ 钱花了图丢了）")
+            // ⚠️ **`area` 不属于这个接口**。它曾经在这里、被服务端静默忽略 —— 于是
+            //    "封顶 1024×1024" 那场误会有了一个看不见的根源。现在它必须不在。
+            check(fast["area"] == nil,
+                  "T-IMG ④fast: 不许带 area（那个字段只有 H3 有，传了不报错、只是不生效）")
+            check(fast["disable_prompt_enhanced"] == nil,
+                  "T-IMG ④fast: 不许带 disable_prompt_enhanced（老口用的是 prompt_optimizer）")
+            check(fast["n"] == nil, "T-IMG ④fast: 不传 n（一次一张）")
+            let fastAllowed: Set<String> = ["model", "prompt", "response_format"]
+            let fastExtra = Set(fast.keys).subtracting(fastAllowed)
+            check(fastExtra.isEmpty,
+                  "T-IMG ④fast: 请求体不许有名单外的字段 (多出 \(fastExtra.sorted()))")
+            var fastDirty = fast
+            fastDirty["n"] = 1
+            check(!Set(fastDirty.keys).subtracting(fastAllowed).isEmpty,
+                  "T-IMG ④fast: 反例 —— 多一个 n 时封闭判据会红（否则它是恒真的假门）")
         } else {
-            check(false, "T-IMG ④best 请求体要能拼出来")
+            check(false, "T-IMG ④fast: 请求体要能拼出来")
         }
-        if let fast = try? MiniMaxImage.body(prompt: "x", quality: .fast),
-           let obj = try? JSONSerialization.jsonObject(with: fast) as? [String: Any] {
-            check(obj["model"] as? String == "image-01", "T-IMG ④fast 用 image-01")
-            check(obj["area"] as? String == "1K",
-                  "T-IMG ④fast 必须压 area（不压就是 4096×4096 / 13.2 s，\"最快\"档最慢）")
-            check(obj["disable_prompt_enhanced"] as? Bool == true,
-                  "T-IMG ④fast 关提示词增强（实测 6.3 s 那两个参数之一）")
+
+        if let bestData = try? MiniMaxImage.body(prompt: "x", quality: .best),
+           let best = try? JSONSerialization.jsonObject(with: bestData) as? [String: Any] {
+            check(best["model"] as? String == "MiniMax-H3-Image",
+                  "T-IMG ④best: 模型名 MiniMax-H3-Image")
+            // ⚠️ 两个口的 response_format **取值不同**：这里是 `b64_json`，老口是 `base64`。
+            //    写成老口那个值 ⇒ 400；完全不传 ⇒ 回链接（图已计费却拿不到）。
+            check(best["response_format"] as? String == "b64_json",
+                  "T-IMG ④best: response_format 必须是 b64_json（不是 base64）")
+            // ⚠️ `area` 不传时默认 **4K**（0.4522 元/张，是 1K 的 3 倍）⇒ 必须显式写 1K。
+            check(best["area"] as? String == "1K",
+                  "T-IMG ④best: area 必须显式写 1K（默认是 4K，单价翻 3 倍）")
+            // ⚠️ 关掉 prompt 增强时必须自己给比例，否则 400。
+            check(best["aspect_ratio"] as? String == "1:1",
+                  "T-IMG ④best: 关增强时 aspect_ratio 必须给出（缺它 = 400）")
+            check(best["disable_prompt_enhanced"] as? Bool == true,
+                  "T-IMG ④best: 关提示词增强（按模型原文画，顺带省掉增强的文本 token）")
+            check(best["n"] == nil, "T-IMG ④best: 不传 n（一次一张）")
+            let bestAllowed: Set<String> = ["model", "prompt", "response_format",
+                                            "aspect_ratio", "area", "disable_prompt_enhanced"]
+            let bestExtra = Set(best.keys).subtracting(bestAllowed)
+            check(bestExtra.isEmpty,
+                  "T-IMG ④best: 请求体不许有名单外的字段 (多出 \(bestExtra.sorted()))")
+            var bestDirty = best
+            bestDirty["size"] = "4096x4096"
+            check(!Set(bestDirty.keys).subtracting(bestAllowed).isEmpty,
+                  "T-IMG ④best: 反例 —— 多一个 size 时封闭判据会红")
         } else {
-            check(false, "T-IMG ④fast 请求体要能拼出来")
+            check(false, "T-IMG ④best: 请求体要能拼出来")
+        }
+
+        // ⚠️ 两套请求体**必须不同**。它们相同的那天，说明有人把两个接口当成一个了 ——
+        //    而那正是 `2013 unsupported model` 的来源。这条断言只花一行，值。
+        let b1 = (try? MiniMaxImage.body(prompt: "x", quality: .best)) ?? Data()
+        let b2 = (try? MiniMaxImage.body(prompt: "x", quality: .fast)) ?? Data()
+        check(b1 != b2, "T-IMG ④两个档位的请求体不是同一份（混成一个口就是 2013 的成因）")
+
+        // 反例自证：服务端回 `image_urls`（= response_format 没生效）时，
+        // 必须报一句**能指认病因**的话，而不是含糊成"没有图像字段"、更不许当成功。
+        let urlShape = #"{"data":{"image_urls":["https://example.invalid/a.png"]},"base_resp":{"status_code":0}}"#
+        if let bytes = urlShape.data(using: .utf8) {
+            do {
+                _ = try MiniMaxImage.extractBase64(bytes, quality: .fast)
+                check(false, "T-IMG ④反例: 只给 image_urls 时必须报错，不许当成功")
+            } catch let e as MMError {
+                check(e.face.detail.contains(L("链接")),
+                      "T-IMG ④反例: 错误要说清是「链接不是图」(实测 \(e.face.detail))")
+            } catch {
+                check(false, "T-IMG ④反例: 抛的应该是 MMError")
+            }
         }
 
         // ── ⑤ 归位：imageGen ≠ image ──────────────────────────────────────────
@@ -224,18 +328,35 @@ extension SmokeMain {
               "T-IMG ⑤两个 case 不同（同一档的后果: 事后分不清看图和花钱）")
         check(ToolKind.imageGen.label == "imageGen",
               "T-IMG ⑤标签保持驼峰 rawValue（与 pi 上报的工具名同一口径）")
-        // 卡头: title = 提示词，command = 档位 + 单价
+        // 卡头: title = 提示词，command = 档位 + 单价（算账唯一能看的东西）
         let head = PiRpcTransport.smokeToolHead(kind: .imageGen, name: PiRpcTransport.imageToolName,
-                                           args: ["prompt": "一只猫", "quality": "fast"])
+                                           args: ["prompt": "一只猫"])
         check(head.title == "一只猫", "T-IMG ⑤卡头 title 是提示词 (实测 \(head.title))")
-        check(head.command?.contains("fast") == true && head.command?.contains("0.025") == true,
-              "T-IMG ⑤卡头 command 带档位与单价（算账唯一能看的东西）实测 \(head.command ?? "nil")")
-        // 省略 quality ⇒ 默认 best，且单价必须是 best 那个
-        let headDefault = PiRpcTransport.smokeToolHead(kind: .imageGen, name: PiRpcTransport.imageToolName,
-                                                  args: ["prompt": "x"])
-        check(headDefault.command?.contains("best") == true
-              && headDefault.command?.contains("0.143") == true,
-              "T-IMG ⑤省略档位 ⇒ best + 它的单价 (实测 \(headDefault.command ?? "nil"))")
+        // ⚠️ 没传 quality ⇒ 默认档（best）。这条同时钉住"卡头与实际收费同一个回落函数"：
+        //    `toolHead` 和 `ImageGenServer.handleLine` 都走 `ImageQuality.resolve`。
+        check(head.command == "best · ¥0.143",
+              "T-IMG ⑤不传档位时卡头是默认档与它的真价钱（实测 \(head.command ?? "nil"))")
+        // ⚠️ 2026-12-01: 卡头的档位改成**跟随设置**，不再看工具参数。这一条是那次事故的守门：
+        //    模型传 `quality:"fast"`（它几乎总会传）时，卡上仍必须写设置里那一档 ——
+        //    否则"看到 0.025 实际扣了 0.143"，而两边都不报错。
+        let mmq = MiniMaxSettings.shared
+        mmq.restore([MiniMaxSettings.imageQualityKey: "fast"])
+        // ⚠️ args 里故意放**相反**的档位：设置说 fast、参数说 best。
+        //    只放 fast 的话，"读设置"和"读参数"两种实现都会写 0.025 ⇒ 这条断言区分不了，
+        //    也就钉不住那个 bug（造反例时实测过：改回读参数，它照样绿）。
+        let fastHead = PiRpcTransport.smokeToolHead(kind: .imageGen,
+                                                    name: PiRpcTransport.imageToolName,
+                                                    args: ["prompt": "一只猫", "quality": "best"])
+        check(fastHead.command?.contains("0.025") == true && fastHead.command?.contains("0.143") != true,
+              "T-IMG ⑤设置成 fast 时卡头写 0.025（参数里的 best 被忽略）实测 \(fastHead.command ?? "nil")")
+        // 反例：设置回 best，同一份 args（还带着 `quality:"fast"`）必须**写回 0.143** ——
+        // 否则上面那条可以靠"恒返回 fast"蒙过，而那正是被覆盖的那个 bug。
+        mmq.restore([MiniMaxSettings.imageQualityKey: "best"])
+        let bestHead = PiRpcTransport.smokeToolHead(kind: .imageGen,
+                                                    name: PiRpcTransport.imageToolName,
+                                                    args: ["prompt": "一只猫", "quality": "fast"])
+        check(bestHead.command == "best · ¥0.143",
+              "T-IMG ⑤反例: 参数里的 fast 被忽略，卡头跟设置走（实测 \(bestHead.command ?? "nil"))")
 
         // ── ⑥ 缓存键 ──────────────────────────────────────────────────────────
         let sid = UUID()
@@ -244,11 +365,15 @@ extension SmokeMain {
         check(k1 == k2, "T-IMG ⑥同参 ⇒ 同键（同一轮重试不重复花钱）")
 
         let kDiffPrompt = MiniMaxImage.cacheKey(prompt: "猫猫", quality: .best, sessionID: sid)
-        let kDiffQuality = MiniMaxImage.cacheKey(prompt: "猫", quality: .fast, sessionID: sid)
         let kDiffSession = MiniMaxImage.cacheKey(prompt: "猫", quality: .best, sessionID: UUID())
         check(k1 != kDiffPrompt, "T-IMG ⑥差提示词 ⇒ 不同键")
-        check(k1 != kDiffQuality, "T-IMG ⑥差档位 ⇒ 不同键")
         check(k1 != kDiffSession, "T-IMG ⑥差会话 ⇒ 不同键（跨会话不命中）")
+
+        // ⚠️ **差档位必须不同键**（批 6 新加）。同一句提示词先用 fast 画过、再要 best，
+        //    若键里没有模型名就会命中那张便宜图 —— 用户付了 0.143 拿到 0.025 的东西，
+        //    而且卡头写着 best。这比多花一毛四糟得多。
+        let kFast = MiniMaxImage.cacheKey(prompt: "猫", quality: .fast, sessionID: sid)
+        check(k1 != kFast, "T-IMG ⑥差档位 ⇒ 不同键（fast 的图不许冒充 best）")
 
         // ⚠️ 分隔符碰撞: 提示词里可以合法地出现 `|`，用 `|` 当分隔符会让
         //    ("猫", "a|b") 与 ("猫|a", "b") 撞成同一个键 —— 那是"换了个提示词却拿回旧图"。
@@ -257,7 +382,7 @@ extension SmokeMain {
         let collideB = MiniMaxImage.cacheKey(prompt: "a", quality: .best, sessionID: sid)
         check(collideA != collideB, "T-IMG ⑥含 `|` 的提示词不与别的拼法碰撞")
 
-        // 同一档位不同模型名 ⇒ 不同键（档位到模型的映射变了，缓存必须失效）
+        // 键长（sha256 十六进制）
         check(k1.count == 64, "T-IMG ⑥键是 sha256 十六进制（64 位，实测 \(k1.count)）")
 
         // ── ⑦ 双门禁 ──────────────────────────────────────────────────────────
@@ -335,7 +460,8 @@ extension SmokeMain {
         check(MiniMaxImage.fileExtension(for: onePixelPNG) == "png", "T-IMG ⑧PNG 魔数认得出")
         check(MiniMaxImage.fileExtension(for: Data([0xFF, 0xD8, 0xFF, 0xE0])) == "jpg",
               "T-IMG ⑧JPEG 魔数认得出")
-        // 反例: 认不出的一律 png（H3 出的就是 png，这是兜底不是猜）
+        // 反例: 认不出的一律 png（兜底不是猜）。⚠️ 注意 H3 的默认输出格式是 **jpeg**，
+        // 所以上面那条 jpg 分支是常态路径，不是理论分支。
         check(MiniMaxImage.fileExtension(for: Data([0x00, 0x01, 0x02, 0x03])) == "png",
               "T-IMG ⑧认不出 ⇒ png 兜底")
         let saved = try? ImagePipeline.saveOriginal(onePixelPNG, fileExtension: "png",
@@ -352,6 +478,85 @@ extension SmokeMain {
         check(!MiniMaxImage.head(wide).hasSuffix("bytes"),
               "T-IMG ⑨长中文响应截断后仍是可读文本（切在字符中间不许退化成字节数）")
         check(MiniMaxImage.head(Data()).isEmpty, "T-IMG ⑨空响应给空串，不崩")
+
+        // ── ⑩ 新接口的错误面（批 6 加的）────────────────────────────────────────
+        // 为什么值得单列一条：H3 走的是**真 HTTP 码 + 没有 `base_resp`** 的错误体，
+        // 与老口完全两套。只认老形状时，`402 余额不足` 会显示成「连不上 MiniMax · HTTP 402」
+        // —— 一句把"去充值"说成"网络问题"的话，而它正好发生在**每张都花钱**的路径上。
+        check(MiniMaxClient.trailingCode("login fail: something (1004)") == 1004,
+              "T-IMG ⑩能从 message 尾巴抠出内部码")
+        check(MiniMaxClient.trailingCode("no code here") == nil,
+              "T-IMG ⑩反例: 没有括号 ⇒ nil（不许瞎猜一个数）")
+        // 真·实测过的那个 401 响应体（无 key 打复数口拿到的原文，2026-12-01）
+        let unauthorized = Data(#"{"type":"error","error":{"type":"authorized_error","message":"login fail: Please carry the API secret key in the 'Authorization' field of the request header (1004)","http_code":"401"},"request_id":"075d7114844b233fe3bd42"}"#.utf8)
+        let parsed = MiniMaxClient.apiError(unauthorized)
+        check(parsed?.code == 1004, "T-IMG ⑩新接口的 401 体解析出 1004 (实测 \(String(describing: parsed?.code)))")
+        check(MiniMaxClient.baseResp(unauthorized) == nil,
+              "T-IMG ⑩新接口的体里**没有** base_resp（只读老形状必然会退化）")
+        if let e = MMError.from(httpStatus: 401, statusCode: parsed?.code, message: parsed?.message) {
+            check(e == .invalidKey, "T-IMG ⑩1004 归到「key 无效」（不是「连不上」）实测 \(e)")
+        } else {
+            check(false, "T-IMG ⑩1004 必须被判成失败")
+        }
+        if let e = MMError.from(httpStatus: 402, statusCode: nil, message: nil) {
+            check(e == .insufficientBalance,
+                  "T-IMG ⑩HTTP 402 归到「余额不够」（不许说成网络问题）实测 \(e)")
+        } else {
+            check(false, "T-IMG ⑩402 必须被判成失败")
+        }
+        if let e = MMError.from(httpStatus: 422, statusCode: nil, message: "input rejected") {
+            check(!e.face.title.contains(L("连不上")),
+                  "T-IMG ⑩HTTP 422 不许显示成「连不上」实测 \(e.face.title)")
+        } else {
+            check(false, "T-IMG ⑩422 必须被判成失败")
+        }
+        // ⚠️ 反例自证 ②: 老口那套仍然是 200 + 业务码 —— 新加的 HTTP 分支不许把它吃掉。
+        if let e = MMError.from(httpStatus: 200, statusCode: 2013, message: "unsupported model: X") {
+            check(e == .invalidParams(field: "unsupported model: X"),
+                  "T-IMG ⑩反例: 老口的 200+2013 仍然按参数错处理（新分支没吃掉它）")
+        } else {
+            check(false, "T-IMG ⑩2013 必须被判成失败")
+        }
+
+        // ── ⑪ 额度用完（2056）：两个口两种 HTTP 形状，落到**同一个** case ──────────
+        // 2026-12-01 实测（这两个形状是真跑撞出来的，不是文档抄的）：
+        //   · 老口：HTTP 200 + `base_resp.status_code: 2056`
+        //   · 新口：HTTP 429 + `{"error":{"type":"rate_limit_error","message":"… (2056)"}}`
+        // ⚠️ 新口这一条是本组最要紧的：它在 HTTP 层是 **429**，若不从 message 尾巴抠出 2056，
+        //    就会落进 `.rateLimited` —— 文案「请求太频繁 · 稍等几秒再试」而且 `isRetryable = true`。
+        //    对"额度用完"说"稍等几秒"，是让人白等，还可能把重试算进下一轮用量。
+        let quotaLegacy = Data(#"{"base_resp":{"status_code":2056,"status_msg":"reached token plan limit"}}"#.utf8)
+        let base2056 = MiniMaxClient.baseResp(quotaLegacy)
+        if let e = MMError.from(httpStatus: 200, statusCode: base2056?.statusCode,
+                                message: base2056?.message) {
+            check(e == .quotaExhausted,
+                  "T-IMG ⑪老口 200+2056 ⇒ 额度用完 (实测 \(e))")
+            check(!e.face.title.contains(L("连不上")),
+                  "T-IMG ⑪老口 2056 不许显示成「连不上」(实测 \(e.face.title))")
+        } else {
+            check(false, "T-IMG ⑪老口 2056 必须被判成失败")
+        }
+        // message 原文没记全，这里只复刻**尾巴上那个码** —— 判据本来就只依赖它（`trailingCode`）。
+        let quotaNew = Data(#"{"type":"error","error":{"type":"rate_limit_error","message":"rate limit reached (2056)","http_code":"429"},"request_id":"x"}"#.utf8)
+        let api2056 = MiniMaxClient.apiError(quotaNew)
+        check(api2056?.code == 2056,
+              "T-IMG ⑪新口 429 体里能抠出 2056 (实测 \(String(describing: api2056?.code)))")
+        if let e = MMError.from(httpStatus: 429, statusCode: api2056?.code, message: api2056?.message) {
+            check(e == .quotaExhausted,
+                  "T-IMG ⑪新口 429+2056 ⇒ 额度用完，不是「请求太频繁」(实测 \(e))")
+            check(e.isRetryable == false,
+                  "T-IMG ⑪额度用完不许可重试（429 也不许把它带成可重试）")
+        } else {
+            check(false, "T-IMG ⑪新口 429+2056 必须被判成失败")
+        }
+        // ⚠️ 反例：**真限流**（429 且没有业务码）必须仍然是 `.rateLimited` 且可重试。
+        //    没有这一条，上面那条可以靠"429 一律当额度用完"蒙过 —— 而那会把真的限流说成"没额度"。
+        if let e = MMError.from(httpStatus: 429, statusCode: nil, message: nil) {
+            check(e == .rateLimited && e.isRetryable,
+                  "T-IMG ⑪反例: 纯 429（无业务码）仍是限流且可重试 (实测 \(e))")
+        } else {
+            check(false, "T-IMG ⑪纯 429 必须被判成失败")
+        }
 
         MiniMaxImage.clearCacheForTesting()
         SecretVault.resetForSmoke()

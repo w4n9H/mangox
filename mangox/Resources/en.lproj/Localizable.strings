@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1354
+   条数: 1361
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -130,8 +130,10 @@
 "MiniMax 密钥" = "MiniMax key";
 "MiniMax 已关闭这个接口" = "MiniMax has retired this API";
 "MiniMax 的 key 无效" = "MiniMax key is not valid";
+"MiniMax 的额度用完了" = "MiniMax plan quota is used up";
 "MiniMax 能力" = "MiniMax features";
 "MiniMax 要求实名后才能调用这个接口" = "MiniMax requires a verified identity for this API";
+"MiniMax 账户余额不够了" = "MiniMax account is out of credit";
 "P11 §3.2: persona 段必须是独立第一段, 不参与排序与截尾" = "P11 §3.2: the persona segment must be the first standalone segment — it takes no part in ordering or truncation";
 "PATH 里没有 pi 时, App 发现不了托管安装以外的位置 (Nix / 自定义 prefix)。" = "If pi is not on PATH, the app cannot find locations outside the hosted install (Nix / custom prefix).";
 "QQ 邮箱" = "QQ Mail";
@@ -217,6 +219,7 @@
 "「%@」重启过了 ⇒ 你手上那份快照说的不是这个窗口，焦点落在哪儿也不知道，没按。" = "\"%@\" was restarted ⇒ the snapshot you hold is not this window, and there is no telling where the focus sits, so nothing was pressed.";
 "「%@」附近没有可写的滚动条(它自己和上面几层都没有) ⇒ 滚不动。" = "There is no writable scroll bar around %@ (not on it, nor a few levels above it) ⇒ it cannot be scrolled.";
 "「按坐标点击」这一档关着 ⇒ 没点。" = "\"Click by position\" is off ⇒ nothing was tapped.";
+"「最好」画得更细，慢一些也贵一些；「最快」适合先看构图" = "Best draws finer detail — slower and pricier; Fast is fine for a first look at the composition";
 "「模拟按键」这一档关着 ⇒ 没按。" = "\"Key presses\" is off ⇒ nothing was pressed.";
 "「模拟键盘输入」这一档关着 ⇒ 没写。" = "\"Keyboard input\" is off ⇒ nothing was typed.";
 "一" = "Mon";
@@ -257,7 +260,6 @@
 "丢弃" = "Discard";
 "丢弃本地修改, 重读磁盘文件" = "Discard local changes and reread the file from disk";
 "两个都说, 我不知道该按哪个。" = "Both were given; I do not know which one you mean.";
-"两档按你要不要精细来选，单价在旁边" = "Two tiers — pick by how much detail you need; the unit price sits next to them";
 "两次巡检之间，它可以给自己约一个时刻回来（比如「构建还在跑，10 分钟后再看」）。" = "Between scheduled runs it may book itself a time to come back — e.g. \"the build is still running, look again in 10 minutes\".";
 "个任务" = " tasks";
 "个助理" = "assistants";
@@ -452,6 +454,7 @@
 "去处" = "Goes to";
 "去定时任务" = "Open Scheduled";
 "去审核" = "Review";
+"去开放平台充值后再试 —— 这一张没有扣钱，重试也不会重复扣" = "Top up on the open platform and try again — this image was not charged, and retrying will not double-charge";
 "去结算" = "Checkout";
 "去设置" = "Open Settings";
 "去调 priority, 或把它改成「需要时才查」" = "Raise its priority, or switch it to “On demand”";
@@ -759,6 +762,7 @@
 "捕获追加落库" = "Persist appended captures";
 "换" = "Swap";
 "换一个标题" = "pick another title";
+"换一种描述再试。这张不计费" = "Try describing it differently. This one was not billed";
 "换行" = "Wrap";
 "授权码" = "Auth code";
 "授权码 / 客户端专用密码" = "Auth code / app password";
@@ -866,7 +870,7 @@
 "最多 %lld 张" = "Up to %lld";
 "最好" = "Best";
 "最小化为任务台" = "Minimize to the task bar";
-"最快" = "Fastest";
+"最快" = "Fast";
 "最近 %@" = "Last %@";
 "最近 %lld 条" = "%lld recent";
 "最近五次执行" = "Last five runs";
@@ -884,6 +888,7 @@
 "有文件没能发出去：" = "Some files could not be sent:";
 "服务商" = "Provider";
 "服务商帮助" = "Provider help";
+"服务端回的是链接不是图" = "The service answered with a link, not an image";
 "服务端未返回该邮件 (UID 已不存在或被移走)" = "The server returned no such message (the UID no longer exists or was moved)";
 "未上报 %lld 条 (旧会话无 responseId)" = "%lld unreported (older sessions have no responseId)";
 "未保存" = "Unsaved changes";
@@ -939,7 +944,7 @@
 "模型由 MangoX 自管, spawn 时物化到 ~/.mangox/pi-config 供 pi 消费 (不碰 ~/.pi/agent)" = "MangoX owns the model list; it is materialized into ~/.mangox/pi-config at spawn time for pi to consume (your ~/.pi/agent is untouched)";
 "模型自主调度" = "Model self-scheduling";
 "模型自己判断该画的时候调一次工具，一次一张。关掉之后它连这个工具都看不到" = "The model calls the tool when it judges a picture is needed — one image per call. Switched off, it never even sees the tool";
-"模型调这个工具时，提示词会发到 MiniMax，默认档每张 0.143 元" = "When the model calls this tool the prompt goes to MiniMax; the default tier costs ¥0.143 per image";
+"模型调这个工具时，提示词会发到 MiniMax，每张" = "When the model calls this tool the prompt goes to MiniMax; each image costs";
 "模式" = "Mode";
 "模式档位: 决定 agent 可用的工具与扩展 (下回合生效)" = "Mode: decides which tools and extensions the agent gets (applies next turn)";
 "正在听…" = "Listening…";
@@ -1050,7 +1055,7 @@
 "确认购买" = "Confirm purchase";
 "移进「废纸篓」(还能捞回来); 当前内容先记进变更史" = "Move to the Trash (still recoverable); the current content is recorded in the revision history first";
 "移除" = "Remove";
-"稍等几秒再试" = "Try again in a few seconds";
+"稍等几秒再试。要是每次都这样，去开放平台看套餐额度是不是用完了" = "Try again in a few seconds. If it keeps happening, check whether your plan quota is used up on the open platform";
 "稳定段永不参与降级 — 出现这条说明组装有 bug, 请反馈" = "The stable segment never takes part in degradation — seeing this means an assembly bug; please report it";
 "空闲" = "Idle";
 "空闲 %lld 天" = "Idle · %lld days";
@@ -1247,6 +1252,7 @@
 "这个助理还没写出账本 —— 等它跑一轮，或在会话里让它记一笔，五节就会出现在这里。" = "This assistant hasn't written its ledger yet — after one patrol run, or after you ask it in the chat to note something down, the five sections will show up here.";
 "这个套餐不支持该能力" = "Your plan does not include this capability";
 "这个对话建立时就钉住了工具表，看不到后来新增的 %@。新建一个会话就能用。" = "This conversation pinned its tool list when it started, so it never sees %@ added later. Start a new conversation to pick them up.";
+"这个月的 Token Plan 用量到顶了 —— 升套餐或买积分才能继续；给账户充值不会让它恢复" = "This month's Token Plan quota is exhausted — upgrade the plan or buy extra credits to continue. Topping up your account balance will not restore it";
 "这个机器人还没归给助理。在 MangoX 里把它绑给一个助理，就能直接说话了。" = "This bot is not assigned to any assistant yet. Assign it to one in MangoX and you can talk right here.";
 "这个构建不能注册登录项 —— 打开 App 才会巡检" = "This build cannot register a login item — checks only run while the app is open";
 "这个构建没有应用标识，不能注册登录项" = "This build has no application identifier, so a login item cannot be registered";
@@ -1257,6 +1263,7 @@
 "这份快照没记窗口位置 ⇒ 判不了 %@ 是对着哪个窗口的 ⇒ 没点。" = "This snapshot did not record the window frame ⇒ cannot tell which window %@ is against ⇒ nothing was tapped.";
 "这份快照里没有 #%@(一共 %@ 项) ⇒ 没动。" = "This snapshot has no #%@ (it has %@ items) ⇒ nothing was done.";
 "这句话会进每轮 prompt 的索引 —— agent 靠它判断要不要来查这个目录。" = "This sentence goes into the index of every prompt — the agent uses it to decide whether to look into this directory.";
+"这张没画出来：内容没过审核" = "That image was not drawn: it failed the content check";
 "这张表只是**诊断** —— 它证明连接真的通了、谁跟哪个机器人说过话。绑定不在这里做：去「定时/助理」里选一个机器人（一个助理只挂一个）。" = "This list is diagnostics only — it proves the connection really works and shows who talked to which bot. Assignment happens in Scheduled / Assistants, not here, and each assistant takes a single bot.";
 "这是 MangoX 的问题，不是你的配置" = "This is a bug on our side, not your setup";
 "这是 MangoX 的问题，不是你的配置：" = "This is a bug on our side, not your setup: ";

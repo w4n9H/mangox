@@ -28,29 +28,34 @@ enum MiniMaxClient {
     // MARK: - 端点
 
     /// 实测过的两个路径（都挂在 preset 的 `/v1` 下面）。
+    ///
+    /// ⚠️ 生图的路径**不在这里**：它随档位变（`ImageQuality.Wire.path`）。原来这里写死
+    /// 一条 `imagePath = "image_generation"`，于是 H3 的模型名被发到了 image-01 的端点上，
+    /// 服务端回 `2013 unsupported model` —— 而我把那句话读成了"模型下线"，把整个 H3 档砍了。
+    /// 路径与模型名是**一对**，分成两个真源就会再犯一次。
     static let transcribePath = "speech_to_text"      // POST multipart, 模型 asr-1.0
-    static let imagePath      = "image_generation"    // POST JSON
     static let asrModel       = "asr-1.0"
 
     /// 一次调用的种类。**超时分档**跟着它走 —— 两件事的耗时量级差一个数量级，
     /// 共用一个超时必然一边不对（要么生图被腰斩，要么语音卡住 120 秒）。
     enum Call {
         case transcribe
-        case generateImage
+        /// ⚠️ 带上档位，因为档位决定**接口**（路径 + 超时 + 响应形状），不只是模型名。
+        case generateImage(ImageQuality)
 
         /// ASR: 60 秒音频实测 1.9 s / 短句 0.63 s ⇒ 30 s 是"够宽容但不至于让人干等"。
-        /// 生图: H3 1K 一次十几到几十秒 ⇒ 120 s。
+        /// 生图: 跟着档位走（见 `ImageQuality.Wire.timeout` 那条 —— 600 s 是 H3 的**下限**）。
         var timeout: TimeInterval {
             switch self {
-            case .transcribe:    return 30
-            case .generateImage: return 120
+            case .transcribe:              return 30
+            case .generateImage(let q):    return q.wire.timeout
             }
         }
 
         var path: String {
             switch self {
-            case .transcribe:    return MiniMaxClient.transcribePath
-            case .generateImage: return MiniMaxClient.imagePath
+            case .transcribe:              return MiniMaxClient.transcribePath
+            case .generateImage(let q):    return q.wire.path
             }
         }
     }
@@ -101,6 +106,35 @@ enum MiniMaxClient {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let base = obj["base_resp"] as? [String: Any] else { return nil }
         return (base["status_code"] as? Int, base["status_msg"] as? String)
+    }
+
+    /// 新接口（`/v1/images/generations`，即 H3 系）的错误体。
+    ///
+    /// 形状（实测一把没 key 的 key 打过去，401）：
+    /// ```json
+    /// { "type": "error",
+    ///   "error": { "type": "authorized_error",
+    ///              "message": "login fail: … (1004)",
+    ///              "http_code": "401" },
+    ///   "request_id": "075d…" }
+    /// ```
+    ///
+    /// ⚠️ **没有 `base_resp`**。只读 `base_resp` 的那套（`from(httpStatus:statusCode:message:)`）
+    ///    在这条路径上会退化成"一句 `HTTP 401`" —— 用户的下一步动作（换 key？充值？改提示词？）
+    ///    全靠这行 message 指出来。所以两个形状都要能读，别只认老的那个。
+    /// ⚠️ 内部码藏在 **message 的尾巴**（`… (1004)`），不是独立字段 ⇒ 必须从串里抠。
+    static func apiError(_ data: Data) -> (code: Int?, message: String?)? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let err = obj["error"] as? [String: Any] else { return nil }
+        let message = err["message"] as? String
+        let explicit = (err["code"] as? String).flatMap { Int($0) }
+        return (explicit ?? message.flatMap(trailingCode), message)
+    }
+
+    /// 从 `"… (1004)"` 的尾巴上取内部错误码。没有括号或不是数字 ⇒ nil。
+    static func trailingCode(_ text: String) -> Int? {
+        guard text.hasSuffix(")"), let open = text.lastIndex(of: "(") else { return nil }
+        return Int(text[text.index(after: open)..<text.index(before: text.endIndex)])
     }
 
     // MARK: - 语音识别

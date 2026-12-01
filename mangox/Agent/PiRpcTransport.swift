@@ -2639,11 +2639,13 @@ final class PiRpcTransport: AgentTransport {
     ///    `spawnProcess` 根本不挂扩展; ② 激活闸门 —— 只有那一次 spawn 设 `MANGOX_IMAGE_SOCK`。
     ///    两条都要: 只挂不给 env ⇒ 工具每次回"未启用"; 只给 env 没挂 ⇒ 模型看不到这个工具。
     ///
-    /// ⚠️ **超时必须大于 Swift 侧那个**（`MiniMaxClient.Call.generateImage` 的 120 s）,
+    /// ⚠️ **超时必须大于 Swift 侧那个**（`ImageQuality.Wire.h3Wait` 的 600 s）,
     ///    否则这道闸永远看不见: Swift 那边还在等一张十几秒就能出来的图，这边先 destroy 了
-    ///    socket ⇒ 模型看到 `no reply` 这种**故障**，会重试 —— 而每次重试都再花一毛四。
-    ///    180 s = 120 s + 生图本身的抖动余量（实测 17.9 s / 6.3 s，见文档 §02）。
-    ///    `run.sh` ③ 钉着"这个数 > 那边那个数"，改一个忘了另一个会红。
+    ///    socket ⇒ 模型看到 `no reply` 这种**故障**，会重试 —— 而每次重试都再花一次钱。
+    ///    660 s = 600 s + 生图本身的抖动余量。
+    ///    ⚠️ 600 那个数是**服务端上限**（文档：最长等 600 s，且不支持幂等 —— 客户端断开
+    ///    它照样画完照样计费），所以客户端不能比它短。
+    ///    `run.sh` ③w2 钉着"这个数 > 那边那个数"，改一个忘了另一个会红。
     static let imageExtensionSource: String = #"""
         // Auto-deployed by MangoX (P21). Dumb forwarder: one JSON line in, one
         // JSON line out, over a unix socket only MangoX itself can reach.
@@ -2663,14 +2665,14 @@ final class PiRpcTransport: AgentTransport {
 
         const SOCK_ENV = "MANGOX_IMAGE_SOCK";
 
-        // Must be larger than the Swift side's own timeout (120s), or this end gives up
-        // first and the model sees "no reply" instead of the real outcome -- then retries,
-        // and every retry costs money.
+        // Must be larger than the Swift side's own timeout (600s for the H3 endpoint),
+        // or this end gives up first and the model sees "no reply" instead of the real
+        // outcome -- then retries, and every retry costs money.
         //
         // ⚠️ 常量名与 computer 扩展那个（`TIMEOUT_MS`）**故意不同**: `run.sh` ③w 用 awk
         //    按 `const TIMEOUT_MS = <数字>;` 抓"两边的等待上限"，同名的第二个值会让那条门
         //    拿到两行、当场判红（那是对的 —— 它没法知道该比哪一个）。各叫各的，各抓各的。
-        const IMAGE_WAIT_MS = 180000;
+        const IMAGE_WAIT_MS = 660000;
 
         function ok(text) {
             return { content: [{ type: "text", text: text }], details: undefined };
@@ -2731,15 +2733,14 @@ final class PiRpcTransport: AgentTransport {
                     "and saved to this conversation's attachment folder; you get back the path,",
                     "the pixel size and the file size -- not the picture itself.",
                     "",
-                    "It costs real money, per picture, so call it when the user actually wants a",
-                    "picture -- not to illustrate an answer that reads fine as text. One call",
-                    "makes one picture: three pictures means three calls, and each one shows up",
-                    "as its own card with its own price tag.",
+                    "It costs real money, per picture -- the exact price depends on the tier the",
+                    "person picked in Settings, and you cannot change it. So call it when the user",
+                    "actually wants a picture -- not to illustrate an answer that reads fine as",
+                    "text. One call makes one picture: three pictures means three calls, and each",
+                    "one shows up as its own card with its own price tag.",
                     "",
-                    "`quality` picks the tier, not the model. `best` (default) is the highest",
-                    "quality at about 0.143 CNY per picture. `fast` is cheaper and quicker",
-                    "(about 0.025 CNY), good when you want to try a few compositions before",
-                    "committing to one. Model names change; these two will not.",
+                    "The output is square (1:1) and you cannot choose a size, so describe what",
+                    "belongs in the frame rather than asking for a particular resolution.",
                     "",
                     "Write the prompt as a description of the final image: subject, style, medium,",
                     "composition, colours, lighting. Vague prompts get generic pictures. Text",
@@ -2753,11 +2754,6 @@ final class PiRpcTransport: AgentTransport {
                     prompt: Type.String({
                         description: "What the picture should show. Subject, style, composition.",
                     }),
-                    quality: Type.Optional(Type.String({
-                        enum: ["best", "fast"],
-                        description: "`best` (default, ~0.143 CNY, highest quality)"
-                            + " or `fast` (~0.025 CNY, quicker, good for trying compositions).",
-                    })),
                 }, { additionalProperties: false }),
 
                 async execute(_toolCallId, params) {
@@ -2771,10 +2767,12 @@ final class PiRpcTransport: AgentTransport {
                     }
                     let reply;
                     try {
-                        reply = await ask(sock, {
-                            prompt: params.prompt || "",
-                            quality: params.quality === undefined ? "best" : String(params.quality),
-                        });
+                        // Payload is prompt-only by design: the tier is the **user's** call
+                        // (Settings -> 生图档位), not the model's. It used to be a parameter
+                        // here, and every model took it -- which silently overrode the setting
+                        // and changed the price by 5.7x without anyone noticing.
+                        const payload = { prompt: params.prompt || "" };
+                        reply = await ask(sock, payload);
                     } catch (error) {
                         // A transport failure is a failure, not an answer.
                         throw new Error("could not reach the image service: " + String(error));
@@ -3941,9 +3939,14 @@ final class PiRpcTransport: AgentTransport {
                 // 截图不是。⇒ 这类卡只有文字, 没有缩略图。
                 // ⚠️ 代价要认: 用户看不到模型看到的那张图, 只能在回执里读到我拍了多大一张。
                 let isScreenShot = toolName == Self.computerReadToolName && !parsed.images.isEmpty
-                let images = isScreenShot
+                var images = isScreenShot
                     ? []
                     : persistToolImages(parsed.images, owner: imageOwnerId)
+                // P21 批 5: 生图的产物**不走 image block**（扩展刻意只回文本），路径在回执里
+                // ⇒ 从这里认回来。不做这一步的后果是"图存了、钱付了、卡永远不出现"，且零报错。
+                if let name = toolName, Self.imageToolNames.contains(name), let text = parsed.text {
+                    images += Self.imageGenPaths(in: text, owner: imageOwnerId)
+                }
                 // P12.3: 时长**优先用引擎上报值** —— pi 1.1.0 起 `tool_execution_end` 带
                 // `durationMs`（`Math.round(performance.now() - startedAt)`，**单调时钟**、
                 // 只测 `execute()` 本体）；缺席时回落自算墙钟（含排队 / 流式 / 审批等待 ⇒ 偏大）。
@@ -4591,15 +4594,20 @@ final class PiRpcTransport: AgentTransport {
         //    是通用的"搜索"档, 将来别的搜索工具的参数未必叫 `query` —— 拿它去猜就是"把 A 的
         //    字段喂给 B"。`kind == .codemode` 那条敢按 kind 写, 是因为 codemode 只会有一个生产方。
         if Self.webSearchToolNames.contains(name) { return (args["query"] as? String ?? name, nil) }
-        // P21 生图: 要留的是**两件事** —— 画的是什么 + 花了哪一档的钱。
+        // P21 生图: 要留的是**两件事** —— 画的是什么 + 花了多少钱。
         // 走通用式的话 `title` 会退成工具名 `generate_image`、`command` 变成首个标量参数
-        // （按 key 排序是 `prompt`）⇒ **档位整个消失**，而用户事后要算账时唯一能看的就是它。
-        // ⚠️ 带上单价而不是只写档位: §05 那条"花钱和危险是两件事"要求卡上能自己算账，
-        //    而 `best` / `fast` 对不记得价目表的人不构成信息。`¥` 是符号，不进词表。
+        // （按 key 排序是 `prompt`）⇒ **价钱整个消失**，而用户事后要算账时唯一能看的就是它。
+        // ⚠️ 带上单价而不是只写档位名: §05 那条"花钱和危险是两件事"要求卡上能自己算账，
+        //    而 `image-01` 对不记得价目表的人不构成信息。`¥` 是符号，不进词表。
+        // ⚠️ 档位从**设置**里读，不从参数里读（2026-12-01 修）。
+        //    原来读 `args["quality"]`，而模型几乎总会自己传（description 在教它草稿时省成本）
+        //    ⇒ 设置页选的「最好」被静默覆盖，卡头写 `fast`、账上 ¥0.025，三方都对，
+        //    只有用户的选择没生效。现在 `generate_image` 不收档位参数，真源只有设置。
+        //    `toolHead` 在主线程调用 ⇒ 直接读 `@Published` 是安全的。
         if Self.imageToolNames.contains(name) {
             let prompt = (args["prompt"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let quality = ImageQuality.resolve(args["quality"] as? String)
+            let quality = MiniMaxSettings.shared.imageQuality
             // ⚠️ **不截断**（与上面 `computerType` 的 60 字符那条相反，这是有意的）:
             //    这里的 title 不只是给人看的一行 —— `ImageCard` 的「复制提示词」与
             //    「改提示词」都读它。截断的提示词复制出去就废了，而卡头显示本来就有
@@ -4850,5 +4858,55 @@ final class PiRpcTransport: AgentTransport {
             }
         }
         return paths
+    }
+
+    // MARK: - 生图的产物认领（P21 批 5）
+
+    /// 从工具回执文本里认出**落在本会话附件目录**的图路径。
+    ///
+    /// ── 为什么需要这一步（2026-12-01 实测踩出来的第 4 处断点）────────────────
+    /// `imagePaths` 全仓只有一个写入点 —— 上面那个 `persistToolImages`，它认的是工具结果里的
+    /// **image content block**。而生图扩展**刻意**只回文本（base64 一旦进 tool result 就会进
+    /// 模型上下文，1K 图 ≈ 1.5 MB，这是 §05 定死的设计）。
+    /// ⇒ 两条都对，拼在一起就断了：图落了盘、钱付了、`imagePaths` 恒空、
+    ///   **图卡永远不出现**，而且整条链路**零报错**。冒烟也没覆盖 —— 批 4 的用例是手工
+    ///   造带 `imagePaths` 的 message 去测"选图对不对"，从没测"生完图会不会被填上"。
+    ///
+    /// ── 为什么按"目录前缀 + 文件存在"认，而不是解析固定格式 ──────────────────
+    /// 回执文本是 `L()` 拼的（`图已存好 · <路径> · 2048×2048`），中英文的分隔与语序都可能不同
+    /// ⇒ 按格式切一定翻车。而**目录前缀是确定的**：这张图只可能落在本会话的附件目录里。
+    /// 所以只认"以 `attachments/<sessionID>/` 开头、且文件真的在"的片段。
+    ///
+    /// ⚠️ `directory` / `exists` 可注入 ⇒ 判据本身是纯函数，冒烟不必碰真实文件系统。
+    static func imageGenPaths(in text: String, owner: UUID,
+                              directory: String? = nil,
+                              exists: (String) -> Bool = {
+                                  FileManager.default.fileExists(atPath: $0)
+                              }) -> [String] {
+        let dir = directory ?? ImagePipeline.attachmentsDirectory(sessionID: owner).path
+        guard !dir.isEmpty else { return [] }
+        let anchor = dir.hasSuffix("/") ? dir : dir + "/"
+        var out: [String] = []
+        var from = text.startIndex
+        while from < text.endIndex,
+              let range = text.range(of: anchor, range: from..<text.endIndex) {
+            // 从锚点起取到第一个分隔符。回执里路径两侧恒是 ` · `，但把括号 / 引号 / 中文标点
+            // 一起当边界，免得哪天换了措辞就截出一条带尾巴的假路径。
+            var end = text.endIndex
+            var i = range.lowerBound
+            while i < text.endIndex {
+                let c = text[i]
+                if c.isWhitespace || c == "·" || c == ")" || c == "」" || c == "\"" || c == "，" {
+                    end = i
+                    break
+                }
+                i = text.index(after: i)
+            }
+            let path = String(text[range.lowerBound..<end])
+            // 只有"锚点后面还有东西"才算一条（否则文字里只是提到了目录本身）。
+            if path.count > anchor.count, exists(path), !out.contains(path) { out.append(path) }
+            from = range.upperBound
+        }
+        return out
     }
 }

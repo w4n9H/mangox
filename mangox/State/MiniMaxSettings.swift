@@ -64,7 +64,12 @@ final class MiniMaxSettings: ObservableObject {
     static let asrEnabledKey   = "minimax_asr_enabled"     // "1" / 缺失 = 开
     static let asrLanguageKey  = "minimax_asr_language"    // auto / zh / en，缺失 = auto
     static let imageEnabledKey = "minimax_image_enabled"   // "1" / 缺失 = 开
-    static let imageQualityKey = "minimax_image_quality"   // best / fast，缺失 = best
+    /// `best` / `fast`，缺失 = `best`。
+    ///
+    /// ⚠️ 这个键**被删过一次又原样加回来**（批 5 → 批 6）。加回来时**故意沿用同名同值**：
+    ///    语义一字不差（`best`=H3 / `fast`=image-01），所以 0.4.1 里选过 `fast` 的人
+    ///    应当继续是 `fast`。换个新键名只会让那个选择**静默失效**。
+    static let imageQualityKey = "minimax_image_quality"
 
     /// 一次读全。加键时**只改这一行**（`ChatStore` 那边按这张表取，不用逐个具名参数）。
     static let allKeys = [asrEnabledKey, asrLanguageKey, imageEnabledKey, imageQualityKey]
@@ -77,7 +82,37 @@ final class MiniMaxSettings: ObservableObject {
 
     /// 关掉之后 `generate_image` **不出现在工具列表里**（判据 §09 #13）。
     @Published var imageEnabled: Bool = true { didSet { persist() } }
-    @Published var imageQuality: ImageQuality = .best { didSet { persist() } }
+
+    /// 生图档位 —— **唯一的真源**。
+    ///
+    /// ⚠️ 2026-12-01 修：它原来是"模型没传 `quality` 时的兜底"。而模型**几乎总是传**
+    ///    （tool description 在教它草稿时用 `fast`），于是用户选了「最好」、实际走 `fast`、
+    ///    卡头也忠实地写 `fast · ¥0.025` —— 三方都对，只有用户的选择被静默忽略。
+    ///    ⇒ 档位不再进工具协议（`generate_image` 只剩 `prompt`），改由这里决定。
+    ///    理由：档位决定 5.7 倍的钱，这个决定不该交给一个没有成本概念的组件。
+    @Published var imageQuality: ImageQuality = .best {
+        didSet {
+            // 先写快照再落盘：`persist` 读的是 `imageQuality` 这个新值，而快照要给后台线程看。
+            imageQualityLock.lock()
+            imageQualityBox = imageQuality
+            imageQualityLock.unlock()
+            persist()
+        }
+    }
+
+    /// 后台线程读档位用的快照。
+    ///
+    /// ⚠️ 为什么需要它：`ImageGenServer.handleLine` 跑在自己的 `acceptQueue` 上（不是主线程 ——
+    ///    文件头写了"这段代码永远不许搬到 @MainActor"），而 `@Published` 不是线程安全的。
+    ///    ⇒ 只在 `didSet` 里写、只在锁里读，读到的永远是**上一次设置生效后的值**。
+    var imageQualitySnapshot: ImageQuality {
+        imageQualityLock.lock()
+        defer { imageQualityLock.unlock() }
+        return imageQualityBox
+    }
+
+    private let imageQualityLock = NSLock()
+    private var imageQualityBox: ImageQuality = .best
 
     /// 由 `ChatStore` 注入。**nil = 不落盘**（冒烟里就是 nil）。
     var onPersist: ((String, String) -> Void)?

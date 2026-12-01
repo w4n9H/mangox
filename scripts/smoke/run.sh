@@ -390,14 +390,19 @@ if [ "$JS_WAIT_MS" -le $((HELPER_WAIT_S * 1000)) ]; then
     exit 1
 fi
 
-# ③w2 生图那一对同样的关系 (2026-12-01, P21 批 3)。
-#    扩展等 180 秒, Swift 侧 `Call.generateImage` 等 120 秒 ⇒ 后者先放弃会回一句人话;
+# ③w2 生图那一对同样的关系 (2026-12-01, P21 批 3; 批 6 上调到 600/660)。
+#    扩展等 660 秒, Swift 侧 `ImageQuality.Wire.h3Wait` 等 600 秒 ⇒ 后者先放弃会回一句人话;
 #    反过来则是扩展先 destroy, 模型看到 "no reply" 这种**故障** ⇒ 它会重试,
-#    而每次重试都是一毛四。
+#    而每次重试都是一次真金白银的生图。
+#    ⚠️ 为什么 Swift 侧要 600 而不是"图一般十几秒就出来, 给 120 够了": H3 那次请求**不幂等**
+#       (文档明写: 客户端超时或断开, 服务端照样画完照样计费) ⇒ 客户端等短了不会省钱,
+#       只会变成"钱花了、图丢了"。600 是服务端的等待上限, 也就是客户端的**下限**。
 #    ⚠️ 两个数住在两种语言里, 没有编译器替你看着 —— 同 ③w 那条。
 #    ⚠️ 常量名故意与 computer 那个分开 (`IMAGE_WAIT_MS`), 否则 ③w 的 awk 会抓到两行。
+#    ⚠️ 批 6 把 Swift 侧那个字面量挪进了 `ImageQuality.Wire.h3Wait`(档位决定接口, 接口决定超时),
+#       所以下面那个 awk 换成抓**名字**那一行。改名字 ⇒ 这里报"取不到"并 FAIL, 不是静默跳过。
 JS_IMAGE_WAIT_MS="$(awk '/const IMAGE_WAIT_MS = [0-9]+;/ { for (i = 1; i <= NF; i++) { gsub(/;/, "", $i); if ($i ~ /^[0-9]+$/) print $i } }' mangox/Agent/PiRpcTransport.swift)"
-SWIFT_IMAGE_WAIT_S="$(awk '/case .generateImage: return / { for (i = 1; i <= NF; i++) { gsub(/[^0-9.]/, "", $i); if ($i ~ /^[0-9]+(\.[0-9]+)?$/) print int($i) } }' mangox/Agent/MiniMaxClient.swift)"
+SWIFT_IMAGE_WAIT_S="$(awk '/static let h3Wait: TimeInterval = / { print int($NF) }' mangox/Models/ImageQuality.swift)"
 if [ -z "$JS_IMAGE_WAIT_MS" ] || [ -z "$SWIFT_IMAGE_WAIT_S" ]; then
     echo "FAIL - 取不到生图两边的等待上限 (JS ${JS_IMAGE_WAIT_MS:-?} / Swift ${SWIFT_IMAGE_WAIT_S:-?}s)" >&2
     echo "       取不到 = 常量被改名或挪走 ⇒ 这条判据当场失效, 必须一起改" >&2
