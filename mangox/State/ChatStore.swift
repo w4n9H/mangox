@@ -1247,8 +1247,23 @@ final class ChatStore: ObservableObject {
         SessionDiskFootprint(
             explicitTranscript: persistence?.loadSessionFile(id: id),
             forkSource: persistence?.sideChatInfo(id: id)?.sourceFile,
-            hasAttachments: (((try? persistence?.loadMessages(sessionId: id)) ?? [])
-                .flatMap { $0.attachments ?? [] }.isEmpty) == false)
+            // ⚠️ 判据 = **磁盘上有没有这个目录**，不是"消息里有没有 attachments"（2026-12-01 修）。
+            //    原来只看 `message.attachments`（用户**上传**的图），而 `generate_image` 生成的图
+            //    记在 `ToolCall.imagePaths`、**不在那一列** ⇒ 只生过图的会话永远判 false ⇒
+            //    删会话时整个附件目录留下。实测已有 4 个**已删除会话**的目录还在（36 个文件）。
+            //    判"要不要删"和"删的是谁"必须指向同一个对象 —— `removeSessionAttachments`
+            //    删的就是这个目录，那就直接问它还在不在。
+            hasAttachments: Self.attachmentsExistOnDisk(id))
+    }
+
+    /// 会话的附件目录是否真的在磁盘上。
+    ///
+    /// ⚠️ 抽成 `static` 是为了冒烟能直接打：这条判据的旧版（读 `message.attachments`）
+    ///    在"只生成过图"的会话上恒为 false，而**没有任何红灯** —— 属于"删的判据和谁持有
+    ///    该文件不同源"那一类（少认一列 = 该删的没删）。
+    static func attachmentsExistOnDisk(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(
+            atPath: ImagePipeline.attachmentsDirectory(sessionID: id).path)
     }
 
     /// 后一半: 真去 unlink。**半径只有这一处定义**（删会话 / 删项目共用 —— 同一个动作不该有两种半径）。

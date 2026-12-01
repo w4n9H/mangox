@@ -1596,6 +1596,28 @@ struct SmokeMain {
             check(rmErr == nil && !FileManager.default.fileExists(atPath: saved24b.path),
                   "T24 删会话清附件目录 (注入基目录)")
 
+            // ── T24c（2026-12-01）：只有**生成图**的会话，删完目录也必须没 ────────────
+            // 旧判据只看 `message.attachments`（用户**上传**的图），而 `generate_image` 生成的图
+            // 记在 `ToolCall.imagePaths`、不在那一列 ⇒ 只生过图的会话恒判 false ⇒
+            // 删会话时整个附件目录留下。实测已经有 **4 个已删除会话**的目录还在（36 个文件）。
+            // ⚠️ 上面那条走的是 `baseDirectory` 注入（绕开 deleteConversation），**测不到这条路径**。
+            let sid24c = UUID()
+            check(ChatStore.attachmentsExistOnDisk(sid24c) == false,
+                  "T24c 从没落过盘的会话 ⇒ 判据为假")
+            let gen24c = try! ImagePipeline.saveOriginal(makePNG(width: 60, height: 40),
+                                                         fileExtension: "jpg", sessionID: sid24c)
+            check(gen24c.path.hasPrefix(dir),
+                  "T24c 落盘走重定向后的临时根（没写进 ~/.mangox）实测 \(gen24c.path)")
+            check(ChatStore.attachmentsExistOnDisk(sid24c),
+                  "T24c 落过盘 ⇒ 判据为真（判的是目录，不看消息里有没有 attachments）")
+            try! store24ps.insertChatSession(ConversationItem(id: sid24c, title: "T24c"))
+            let store24c = ChatStore(transport: mock, dbPath: dir + "/t24attach.db", modelKeyStore: keys22)
+            store24c.selectConversation(sid24c)
+            // ⚠️ 故意**不写** attachments 事件 —— 这就是"这一轮只调了 generate_image"的形状。
+            store24c.deleteConversation(sid24c)
+            check(ChatStore.attachmentsExistOnDisk(sid24c) == false,
+                  "T24c 只有生成图的会话：删完目录也没了（旧判据会整块留下）")
+
             // ---- T24b P7-M6b: 三入口暂存 + 发送 images + 门控 ----
             print("== T24b P7-M6b: 附件发送链路 ==")
             // ⚠️ delegate 归属到此为止: 本行之后 mock.delegate 仍指向 store24b (后面各节都自建实例)。
