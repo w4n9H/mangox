@@ -885,8 +885,6 @@ struct ChatView: View {
     private enum ChatBlockID: Hashable {
         case row(UUID)
         case receipt(UUID)
-        /// 轮末的尾巴（图卡 / html 卡 / 操作栏 + 账单）被挪到组末时的那一块。
-        case turnTail(UUID)
     }
 
     /// `headTaken` = 这一行的**作者小标 / 回合首间距已被收据接管**，渲染时不许再画一次。
@@ -895,16 +893,20 @@ struct ChatView: View {
     /// 折叠时那行藏起来了，没问题；**一旦展开**，那行原样回来、又挂一次 ⇒ 同一个 head 画两遍
     /// （2026-10-20 boss 真机截图：收据上方一个 `MangoX`，展开的 Reasoning 行又一个）。
     /// ⇒ 展开还原时**只对段首那一行**置 `true`。判据不是"是不是段首"，而是"收据有没有替它画"。
+    ///
+    /// ⚠️ `tail` = 这一块末尾要替**别人**画的尾巴（图卡 / html 卡 / 操作栏 + 账单）。
+    ///    2026-12-02 第四轮：它原来是**第三种块**（`.turnTail`），结果 `ForEach` 的分支从
+    ///    两路变三路 —— 长会话（1023 条）切过去之后 `documentView` 从 **4 万**涨到 **9.8~36.8 万**，
+    ///    视口停在估算出来的底（`gap=0` 而那底下没有内容）⇒ 整片白。块数一旦与消息数同阶
+    ///    就没事，多出来的那一路把懒栈的估算带飞了。**尾巴只能挂在已有块上，不许新增块。**
     private enum ChatBlock: Identifiable {
-        case row(MessageRow, headTaken: Bool)
-        case receipt(ToolRun, authorHead: Bool, turnStart: Bool, isExpanded: Bool)
-        /// 这一轮的尾巴，**排在组末**（不在正文下面）。触发条件见 `tailMoved`。
-        case turnTail(ChatMessage)
+        case row(MessageRow, headTaken: Bool, tail: ChatMessage?)
+        case receipt(ToolRun, authorHead: Bool, turnStart: Bool, isExpanded: Bool,
+                     tail: ChatMessage?)
         var id: ChatBlockID {
             switch self {
-            case .row(let r, _): return .row(r.message.id)
-            case .receipt(let run, _, _, _): return .receipt(run.id)
-            case .turnTail(let m): return .turnTail(m.id)
+            case .row(let r, _, _): return .row(r.message.id)
+            case .receipt(let run, _, _, _, _): return .receipt(run.id)
             }
         }
     }
@@ -1018,6 +1020,8 @@ struct ChatView: View {
                 return host
             }()
             if let movedHost { tailMoved.insert(movedHost.id) }
+            // 这一组从哪一格开始 —— 尾巴只能挂在**本组**产出的最后一块上（见下面 `attachTail`）。
+            let groupStart = out.count
             // 嵌套调用（codemode 的 `tools.bash(...)`）在本层**没有自己的行** —— 它们画在父卡
             // 的展开区里。⚠️ 判据是 `attached`（真挂上了父卡），**不是** `parentId != nil`：
             // 按后者判，一处挂错就是那一行从界面上消失；按前者判，挂不上就照常露出来。
@@ -1028,8 +1032,8 @@ struct ChatView: View {
             guard !keepOpen else {
                 out.append(contentsOf: group.enumerated()
                     .filter { !isNested($0.offset) }
-                    .map { ChatBlock.row($0.element, headTaken: false) })
-                if let movedHost { out.append(.turnTail(movedHost)) }
+                    .map { ChatBlock.row($0.element, headTaken: false, tail: nil) })
+                Self.attachTail(movedHost, toLastBlockSince: groupStart, in: &out)
                 continue
             }
             var runAt: [Int: ToolRun] = [:]
@@ -1055,13 +1059,14 @@ struct ChatView: View {
                     out.append(.receipt(run,
                                         authorHead: row.isAuthorHead,
                                         turnStart: row.isTurnStart,
-                                        isExpanded: isExpanded))
+                                        isExpanded: isExpanded,
+                                        tail: nil))
                     if isExpanded {
                         // 还原 = 把这段**真实占的那几行**原样放回去（含中间那条 `.think`）。
                         // 段首那行的 head 收据已经画过了 ⇒ `headTaken: true`，否则 `MangoX` 出现两次。
                         // ⚠️ 内层行仍要跳过（它们画在父卡的展开区里）—— 放回来 = 同一张卡出现两次。
                         for k in run.span where !isNested(k) {
-                            out.append(.row(group[k], headTaken: k == run.span.lowerBound))
+                            out.append(.row(group[k], headTaken: k == run.span.lowerBound, tail: nil))
                         }
                     }
                     // ⚠️ 按 `span` 前进, **不是** `memberIds.count` —— 段中间可能夹着 `.think`
@@ -1069,13 +1074,13 @@ struct ChatView: View {
                     //    一条工具"既算进收据、又单独画一行"（2026-10-20 boss 截图实测）。
                     i = run.span.upperBound
                 } else {
-                    out.append(.row(group[i], headTaken: false))
+                    out.append(.row(group[i], headTaken: false, tail: nil))
                     i += 1
                 }
             }
-            // 尾巴排在**这一组的最后一个块**之后 —— 组末是工具卡时它才真正落在整轮末尾。
+            // 尾巴挂**这一组的最后一个块**（不新增块）—— 组末是工具卡时它才真正落在整轮末尾。
             // 组末本来就是那段正文时 `movedHost` 是 nil，尾巴照旧画在正文下面（形态不变）。
-            if let movedHost { out.append(.turnTail(movedHost)) }
+            Self.attachTail(movedHost, toLastBlockSince: groupStart, in: &out)
         }
 
         // ── 轮末的账 ───────────────────────────────────────────────
@@ -1126,6 +1131,30 @@ struct ChatView: View {
                              tailMoved: tailMoved)
     }
 
+    /// 把这一轮的尾巴挂到**本组产出的最后一块**上 —— **绝不新增块**。
+    ///
+    /// 为什么不新增（2026-12-02 白屏的教训，`mangox-20261202-162601.log`）：
+    /// 上一版把尾巴做成独立的 `.turnTail` 块，`ForEach` 的分支从两路变三路。结果 1023 条消息那个
+    /// 会话切过去之后 `documentView` 被估成 **98 944 / 170 490 / 307 776 / 368 534**（同一个会话、
+    /// 同一份内容，切三次三个数，还在一次访问里自己往上涨），而 0.4.3 十二次切过去都稳定在
+    /// **38 878 ~ 40 467**。视口于是停在"估算出来的底"，那底下没有内容 ⇒ 整片白，
+    /// 而 `gap=0` 还成立（它拿估出来的数自证）。
+    /// ⇒ **块数与消息数必须同阶**。尾巴是内容的一部分，挂在已有的块里，不另起一格。
+    ///
+    /// `since` = 本组开始往前的格数。挂不上（这一组一个块都没有）就什么都不做 ——
+    /// 这时尾巴本来也无处可挂（没有正文就没有图卡 / 账单可画）。
+    private static func attachTail(_ tail: ChatMessage?, toLastBlockSince since: Int,
+                                  in out: inout [ChatBlock]) {
+        guard let tail, out.count > since else { return }
+        switch out[out.count - 1] {
+        case .row(let row, let headTaken, _):
+            out[out.count - 1] = .row(row, headTaken: headTaken, tail: tail)
+        case .receipt(let run, let head, let turnStart, let expanded, _):
+            out[out.count - 1] = .receipt(run, authorHead: head, turnStart: turnStart,
+                                          isExpanded: expanded, tail: tail)
+        }
+    }
+
     /// `You` / `MangoX` 是**角色标签, 原样保留英文**（与 Chat / Trace 同族，见 `Tune.authorLabelSpacing`）。
     private func authorLabel(isUser: Bool) -> some View {
         Text(isUser ? "You" : "MangoX")
@@ -1134,13 +1163,25 @@ struct ChatView: View {
             .foregroundStyle(CodexTheme.textTertiary)
     }
 
+    /// 这一轮的尾巴（图卡 / html 卡 / 操作栏 + 账单）—— 只画尾巴，正文由宿主那一行画过。
+    ///
+    /// ⚠️ 它是**块里的内容**，不是一个块（见 `attachTail`）：块数一旦多出来，长会话的白屏就回来。
+    /// ⚠️ 不挂 `authorLabel`、不加回合首间距：它属于宿主那段话，不是新的一轮。
+    private func tailBlock(_ host: ChatMessage, proj: ProjectedChat) -> some View {
+        MessageBlockView(message: host, store: store,
+                         bill: proj.bills[host.id],
+                         htmlPreview: proj.htmlPreviews[host.id],
+                         imageHint: proj.imageCards[host.id],
+                         tailOnly: true)
+    }
+
     private var messageBlocks: some View {
         // 投影**只算一次**：行与轮末账单是它同一趟分组的两个产物（见 `ProjectedChat`）。
         let proj = projectedChat
         return LazyVStack(alignment: .leading, spacing: Tune.chatBlockSpacing) {
             ForEach(proj.blocks) { block in
                 switch block {
-                case .row(let row, let headTaken):
+                case .row(let row, let headTaken, let tailHost):
                     // 这一轮的尾巴被挪到组末了 ⇒ 正文这边**不许再画一遍**
                     // （否则操作栏出现两次、账单算两次）。
                     let tailHere = !proj.tailMoved.contains(row.message.id)
@@ -1150,12 +1191,17 @@ struct ChatView: View {
                         // 长用户消息下"谁说的"只能靠位置猜（参考图的那条规则在长消息下会失效）。
                         // ⚠️ `headTaken` 时**不画**：收据已经替这行挂过小标了。
                         if row.isAuthorHead && !headTaken { authorLabel(isUser: row.message.role == .user) }
-                        MessageBlockView(message: row.message, store: store,
-                                         bill: tailHere ? proj.bills[row.message.id] : nil,
-                                         children: proj.children[row.message.id] ?? [],
-                                         htmlPreview: tailHere ? proj.htmlPreviews[row.message.id] : nil,
-                                         imageHint: tailHere ? proj.imageCards[row.message.id] : nil,
-                                         showsTail: tailHere)
+                        // 正文与尾巴住同一个 `VStack(spacing: 3)`：尾巴挪位前后**间距一模一样**
+                        // （外面那层是 5，是给小标用的）。
+                        VStack(alignment: .leading, spacing: 3) {
+                            MessageBlockView(message: row.message, store: store,
+                                             bill: tailHere ? proj.bills[row.message.id] : nil,
+                                             children: proj.children[row.message.id] ?? [],
+                                             htmlPreview: tailHere ? proj.htmlPreviews[row.message.id] : nil,
+                                             imageHint: tailHere ? proj.imageCards[row.message.id] : nil,
+                                             showsTail: tailHere)
+                            if let tailHost { tailBlock(tailHost, proj: proj) }
+                        }
                     }
                     // 回合首间距同理：收据那一步已经加过了，这里再加就是双份。
                     .padding(.top, (row.isTurnStart && !headTaken)
@@ -1163,32 +1209,24 @@ struct ChatView: View {
                     .id(block.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
 
-                case .receipt(let run, let head, let turnStart, let isExpanded):
+                case .receipt(let run, let head, let turnStart, let isExpanded, let tailHost):
                     // 收据**接管**这一段的作者小标（段首工具行原本挂着它）——
                     // 是"平移"不是"插入"：后面正文的 isAuthorHead/isTurnStart 全不用改。
                     VStack(alignment: .leading, spacing: Tune.authorLabelSpacing) {
                         if head { authorLabel(isUser: false) }
-                        ToolRunReceiptRow(run: run, isExpanded: isExpanded) {
-                            withAnimation(CodexTheme.animFast) {
-                                if isExpanded { expandedRuns.remove(run.id) }
-                                else { expandedRuns.insert(run.id) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            ToolRunReceiptRow(run: run, isExpanded: isExpanded) {
+                                withAnimation(CodexTheme.animFast) {
+                                    if isExpanded { expandedRuns.remove(run.id) }
+                                    else { expandedRuns.insert(run.id) }
+                                }
                             }
+                            if let tailHost { tailBlock(tailHost, proj: proj) }
                         }
                     }
                     .padding(.top, turnStart ? Tune.chatMessageSpacing - Tune.chatBlockSpacing : 0)
                     .id(block.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
-
-                case .turnTail(let host):
-                    // 只画尾巴（图卡 / html 卡 / 操作栏 + 账单），正文已经在上面那一行画过。
-                    // ⚠️ 不挂 `authorLabel`、不加回合首间距：它属于宿主那段话，不是新的一轮。
-                    MessageBlockView(message: host, store: store,
-                                     bill: proj.bills[host.id],
-                                     htmlPreview: proj.htmlPreviews[host.id],
-                                     imageHint: proj.imageCards[host.id],
-                                     tailOnly: true)
-                        .id(block.id)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
 
@@ -1426,9 +1464,9 @@ struct MessageBlockView: View {
     /// 这一轮画出来的图（P21 批 4）—— 同宿主。**它排在 html 前面渲染**（见 body 里那条注释）。
     var imageHint: ImageCardHint? = nil
     /// 要不要画尾巴（图卡 / html 卡 / 操作栏 + 账单）。`false` = 尾巴被挪到组末去了，
-    /// 由那一块 `.turnTail` 画 —— 不关掉的话尾巴会出现两次、账单算两次。
+    /// 由那一块末尾的 `tailBlock(...)` 画 —— 不关掉的话尾巴会出现两次、账单算两次。
     var showsTail: Bool = true
-    /// 只画尾巴、不画正文。`.turnTail` 那一块用它：正文已经在上面那行画过了。
+    /// 只画尾巴、不画正文。`tailBlock(...)` 用它：正文已经在宿主那行画过了。
     var tailOnly: Bool = false
     @State private var hovering: Bool = false
     /// P7-M6c: 大图预览 (sheet, 不开独立 NSWindow — P4.2 尺寸控制坑)。

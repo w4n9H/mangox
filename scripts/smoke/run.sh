@@ -433,6 +433,26 @@ if [ -n "$STRAY_BUNDLE_EQ" ]; then
     exit 1
 fi
 
+# ③w 聊天区的 `ChatBlock` **只许两个 case**（2026-12-02 白屏，`mangox-20261202-162601.log`）。
+#
+#    那天把"轮末尾巴"（图卡 / html 卡 / 操作栏 + 账单）做成了第三种块 `.turnTail`，`ForEach`
+#    的分支从两路变三路。1023 条消息那个会话切过去之后 `documentView` 被估成
+#    **98 944 / 170 490 / 307 776 / 368 534**（同一个会话、同一份内容，切三次三个数，
+#    还在一次访问里自己往上涨），而 0.4.3 十二次切过去都稳定在 **38 878 ~ 40 467**。
+#    视口停在"估算出来的底"、那底下没有内容 ⇒ **整片白**，而 `gap=0` 还成立（拿估出来的数自证）。
+#    ⇒ 尾巴挂在**已有块**里（`ChatView.attachTail`），**块数与消息同阶**。
+#
+#    ⚠️ 这个事实**没有断言能守**: 多一个 case 编译得过、纯函数全绿、短会话也看不出差别 ——
+#       只有足够长的会话才会白屏。所以扫源码。
+CHAT_BLOCK_CASES="$(sed -n '/enum ChatBlock: Identifiable/,/^    }/p' mangox/Views/Chat/ChatView.swift \
+    | grep -cE '^ *case [a-z]' || true)"
+if [ "${CHAT_BLOCK_CASES:-0}" != "2" ]; then
+    echo "FAIL - ChatBlock 出现了 ${CHAT_BLOCK_CASES:-?} 个 case（要求恰好 row / receipt 两个）" >&2
+    echo "       多出来的每一路都会把 LazyVStack 的估算带飞 ⇒ 长会话切过去白屏（见上）" >&2
+    echo "       要挂东西（尾巴 / 卡片）请挂在已有块上，不要新起一格" >&2
+    exit 1
+fi
+
 # ③l 动作面(批 2b)的三条**只在真机上才会出事**的事实 —— 它们全都编译得过、纯函数断言也全绿:
 #    ① 判据(`ComputerActGuard.evaluate`)**必须**排在执行(`AXAdapter.press`)之前。
 #       把它俩调个位置, 界面上没有任何异样, 直到"模型替人点了不保存"那天。
