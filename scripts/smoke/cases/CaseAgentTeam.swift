@@ -827,25 +827,10 @@ extension SmokeMain {
               + " / \(awaitOrder35.map(\.name)) / \(idleOrder35.map(\.name))"
               + " / 混排 \(mixed35.map(\.name)))")
 
-        // ══ ㊱（定稿 P5）卡列数: **够几个摆几个, 卡片宽度恒定** ══════════════════
-        // 2026-11-27 泳道退役，这条从"五列等宽怎么算"改成"一行摆几张"。
-        // 判据只有一条: `teamCardWidth` 是**定稿宽度**，永不压缩 —— 宽度不够就少摆一张。
-        // 压到 190 就会出现名字被省略号吃掉（"巡检北区"→"巡检北…"），所以列数不能靠挤。
-        // 三个数是三个真实窗口算出来的（减侧栏 257、减内边距 32），不是凑的:
-        //   1053 最窄 ⇒ 764 可用 ⇒ 3 张；1280 默认 ⇒ 991 ⇒ 4 张；≥1040 ⇒ 5 张（封顶）。
-        let cols764 = TeamBoardText.cardColumns(available: 764)
-        let cols991 = TeamBoardText.cardColumns(available: 991)
-        let colsCap = TeamBoardText.cardColumns(available: 1040)
-        let colsJustUnder = TeamBoardText.cardColumns(available: 1039)  // 差 1pt 就掉回 4 张
-        let colsWide = TeamBoardText.cardColumns(available: 1400)
-        let colsTiny = TeamBoardText.cardColumns(available: 150)        // 极窄：兜底 1，不是 0
-        check(cols764 == 3 && cols991 == 4 && colsCap == 5 && colsJustUnder == 4
-              && colsWide == 5 && colsTiny == 1
-              && Tune.teamCardWidth == 200,
-              "T-TEAM ㊱(P5 定稿)一行摆几张: 卡片固定 \(Int(Tune.teamCardWidth))pt **永不压缩**;"
-              + " 可用 764(最窄窗口)⇒\(cols764) 张 / 991(默认窗口)⇒\(cols991) 张 /"
-              + " 1040⇒\(colsCap) 张(封顶) / 1039⇒\(colsJustUnder) 张(临界就在这 1pt) /"
-              + " 1400⇒\(colsWide) 张(不再多摆) / 150⇒\(colsTiny) 张(兜底, 不许是 0)")
+        // ══ ㊱（2026-12-02）**已删**: 原来钉"一行摆几张 200pt 的卡"（`cardColumns`）══
+        // 卡片墙随 2026-12-02 的单行泳道一起退役，那个函数也删了 —— 留着这条断言就是
+        // 本仓明确点过名的「只有冒烟在守的死代码: 断言恒绿，界面根本没画」。
+        // 现在的版式没有"摆几张"这回事: 泳道是固定 4×2 个坑，名单是一行一个人。
 
         // ══ ㊶（P5 定稿）卡片三格数字与台账的退役 ══════════════════════════════
         // 2026-11-27 boss:「台账计算有点麻烦，能不能换成别的可以从 db 获取的指标」
@@ -928,63 +913,82 @@ extension SmokeMain {
               + " (实测 \(dirtyFace ?? "nil"))")
 
 
-        // ══ ㊲（doc P5）卡片第二行与统计行: 归属是卡片上唯一还能认出"谁是谁的人"的地方 ══
-        // 一支队伍的卡和"未归属"的卡混在一屏里 —— 卡片上不写归属，二十张卡就是认不出。
+        // ══ ㊲（2026-12-02）名单第②栏: 两段的**字数上限** + 时长 + 「卡住」 ════════════
+        // boss: 「正在干嘛和职责要设置显示的长度上限，超过了就是 xxxx……」⇒ 14 字 / 20 字。
         //
-        // ⚠️ 2026-11-27 出图实测后**归属与状态分家**（这是本条被改写的原因）:
-        //    旧 `cardSubtitle` 返回「归属 · 时态」（"管理 · 4 分钟"），而它下面紧接着
-        //    还有一行状态「在跑 4 分钟」—— 同一件事在同一张卡上说了两遍，读起来是复读。
-        //    现在: 归属行只写归属，时长只在状态行出现一次。
-        let subLead37 = TeamBoardText.cardSubtitle(lead13, parentName: nil)
-        let subWorker37 = TeamBoardText.cardSubtitle(worker13, parentName: lead13.name)
-        let subOrphan37 = TeamBoardText.cardSubtitle(orphan34, parentName: nil)
-        // 状态行**就是** `TeamRowText.stateWord` —— 中间那层 `cardStateLine` 2026-11-27 出图后删了。
-        // 它当初只为给停用档多带一句后果（「停用 · 派了会被拒」），可待命态一屏三张卡就是
-        // 同一句后果复读三遍。现在卡片只写标签，后果句搬进检查器（`whoBlock`）。
-        // ⚠️ 后果那句是**视图里的 `L()`**，冒烟测不到；它靠 `scan_wiring` 保"接了线"，
-        //    人读靠出图。别在这条里假装守住了它。
-        let stateRun37 = TeamRowText.stateWord(
-            .running(since: now35.addingTimeInterval(-4 * 60)), now: now35)
-        let stateOff37 = TeamRowText.stateWord(.disabled, now: now35)
-        let stateIdle37 = TeamRowText.stateWord(.idle(lastActive: nil), now: now35)
-        // 统计行改版后是**分块 chip**（要分色），所以断言的是结构不是一句话。
-        // ⚠️ 这条同时钉住"只列非零档 / 队伍数 >1 才出现"，以及"颜色只给状态档"——
-        //    前两条迁自旧 `statsLine` 的判据，第三条是 chip 化之后新增的（否则 chip 全一个色，
-        //    "有几件事在动"就得逐个读字）。
-        let chips37 = TeamBoardText.statChips(total: 6, teams: 2, cards: [.running: 2, .idle: 4])
-        let chipsOne37 = TeamBoardText.statChips(total: 3, teams: 1, cards: [.idle: 3])
-        let chipsText37 = chips37.map { "\($0.value) \($0.label)" }
-        let chipsOneText37 = chipsOne37.map { "\($0.value) \($0.label)" }
-        // ⚠️ 13 这个**措辞上界**是泳道时代按最窄列宽 118 定的（可用 95pt）。
-        // 2026-11-27 卡片固定 200、可用约 176pt ⇒ 能放 18 字左右，上限于是**偏保守**。
-        // 没放宽是有意的: 归属行的价值在"一眼认出谁是谁的人"，不是把格子塞满；
-        // 而卡宽将来若再收，措辞不用跟着返工。超了就是尾部截断，截掉的恰恰是名字后半截。
-        // 留在冒烟里是因为它是一条**能变红的**约束: 谁把措辞写长，这条当场红，不用等人去出图。
-        // 状态行给 12 —— 最长的一条是「停用 · 派了会被拒」（10 字）。
-        let all37 = [subLead37, subWorker37, subOrphan37]
-        let allState37 = [stateRun37, stateOff37, stateIdle37]
-        check(subLead37 == "管理"                       // 队长写角色短标记
-              && subWorker37 == lead13.name              // 执行助理写归属名（不是"执行"）
-              && subOrphan37 == "未归属"                  // 悬挂值（main 被删）说残队，不写角色
-              // 归属行**不许再带时长** —— 这是这次改写的全部意义
-              && !subLead37.contains("分钟") && !subOrphan37.contains("分钟")
-              && all37.allSatisfy { $0.count <= 13 }
-              && stateRun37 == "在跑 4 分钟"
-              && stateOff37 == "已停用"                   // 只写标签；后果句在检查器里
-              && stateIdle37 == "空闲"
-              && allState37.allSatisfy { $0.count <= 12 }
-              && chipsText37 == ["6 个助理", "2 支队伍", "2 在跑", "4 空闲"]
-              // 只有一支队伍时不报「1 支队伍」: 那是每个单队伍用户的默认状态，报了就是白占一格。
-              && chipsOneText37 == ["3 个助理", "3 空闲"]
-              // 颜色只给状态档 —— "7 个助理"是数，不是状态，上色会让"在跑"那格不再突出。
-              && chips37.filter { $0.stage != nil }.map(\.label) == ["在跑", "空闲"],
-              "T-TEAM ㊲(doc P5)卡片第二行=**只写归属**(队长写「管理」、执行助理写归属名、"
-              + " 悬挂写未归属) —— 时态已分家到状态行，同一张卡不说两遍时长;"
-              + " 状态行只写标签「已停用」（后果句搬进检查器 —— 一屏三张停用卡不许复读三遍同一句后果）;"
-              + " 顶栏 chip 只列非零档、"
-              + " 队伍数 >1 才出现、颜色只给状态档"
-              + " (实测 \(subLead37) / \(subWorker37) / \(subOrphan37)"
-              + " / \(stateRun37) / \(stateOff37) / \(stateIdle37) / \(chipsText37))")
+        // ⚠️ 为什么按**字数**而不靠 `lineLimit` 截: `lineLimit` 按**可用宽度**截，而两段共享
+        //    一块弹性宽度 —— 同一个人今天写 24 字、明天写 30 字，右端那三格读数就跟着左右挪。
+        //    字数上限把"这一行长什么样"锁死（`Tune.teamLaneDoingMaxChars` / `…DutyMaxChars`）。
+        //
+        // 四个点四个独立的失败模式，缺一个就有一条能悄悄坏的路径:
+        //   ① **恰好等于上限** ⇒ 不许截（判据是 `>` 而不是 `>=`，写反了每行末尾都多一个 …）
+        //   ② **超一个字** ⇒ 截到 max-1 再补 …（**可见长度仍是 max**，不是 max+1）
+        //   ③ **按 `Character` 数** ⇒ emoji 算一个字（按 utf8/utf16 数会把一个 🐱 算成四五个）
+        //   ④ **`max <= 1`** ⇒ 只留一个 …（返回空串会让那一格读成"这个人没有数据"）
+        let capDoing = Tune.teamLaneDoingMaxChars
+        let clipExact = TeamBoardText.clipped(String(repeating: "字", count: capDoing), max: capDoing)
+        let clipOver = TeamBoardText.clipped(String(repeating: "字", count: capDoing + 1), max: capDoing)
+        let clipEmoji = TeamBoardText.clipped(String(repeating: "🐱", count: capDoing + 1), max: capDoing)
+        let clipEmpty = TeamBoardText.clipped("", max: capDoing)
+        let clipTiny = TeamBoardText.clipped("很长的一句话", max: 1)
+        // 时长的**进位点**是整跨 60 分 / 24 时 —— 59 分要写「59 分钟」，写「1 小时」会让人
+        // 以为已经过了一个整点（与「59.9 秒不许提前跳 1:00」同族的判据）。
+        // 「一天以内的空闲」不报时长: "空闲 0 天"是噪音（这条与 `stateWord` 同源）。
+        let ageRun59 = TeamBoardText.ageWord(.running(since: now35.addingTimeInterval(-59 * 60)), now: now35)
+        let ageRun60 = TeamBoardText.ageWord(.running(since: now35.addingTimeInterval(-60 * 60)), now: now35)
+        let ageRun23h = TeamBoardText.ageWord(.running(since: now35.addingTimeInterval(-23 * 3600)), now: now35)
+        let ageQueued = TeamBoardText.ageWord(.queued(at: now35), now: now35)
+        let ageOff = TeamBoardText.ageWord(.disabled, now: now35)
+        let ageIdleShort = TeamBoardText.ageWord(.idle(lastActive: now35.addingTimeInterval(-23 * 3600)), now: now35)
+        let ageIdleLong = TeamBoardText.ageWord(.idle(lastActive: now35.addingTimeInterval(-25 * 3600)), now: now35)
+        let ageRunUnknown = TeamBoardText.ageWord(.running(since: nil), now: now35)
+        // 「卡住」= 等回执**且**等过阈值。在跑五天也不算 —— 那是慢，不是事故。
+        let stuck23 = TeamBoardText.isStuck(.awaiting(since: now35.addingTimeInterval(-23 * 3600)),
+                                            now: now35, thresholdHours: Tune.teamLaneStuckHours)
+        let stuck25 = TeamBoardText.isStuck(.awaiting(since: now35.addingTimeInterval(-25 * 3600)),
+                                            now: now35, thresholdHours: Tune.teamLaneStuckHours)
+        let stuckRunning = TeamBoardText.isStuck(.running(since: now35.addingTimeInterval(-5 * 86_400)),
+                                                 now: now35, thresholdHours: Tune.teamLaneStuckHours)
+        // ⑤ 第②栏的**第三道门**: 宽度不够时「职责」整段不画（2026-12-02 A 案）。
+        //    前两道门只能把职责截短，截到只剩两三个字时一行会出现**两个省略号**
+        //    （`… · 设计稿配色与暗…`），读的人得先分辨"这行是不全还是就这么多"。
+        //    判据用**真宽度账**（内容 797 = 窗 1053 − 侧栏 256）与**真文案**:
+        //    同一个「小雨」在窄档不画、在宽档（内容 1024）画 —— 两档结论必须不同，
+        //    否则这个函数是恒真的（那就成了假门）。
+        let colNarrow = TeamBoardText.columnTwoWidth(contentWidth: 797, nameColumnWidth: 48)
+        let colWide = TeamBoardText.columnTwoWidth(contentWidth: 1024, nameColumnWidth: 48)
+        let rainDoing = TeamBoardText.clipped("要你定：配色对不上怎么办，是先改设计稿还是先改代码",
+                                              max: capDoing)
+        let zheDoing = TeamBoardText.clipped("改登录页的空态文案", max: capDoing)
+        let fitNarrow = TeamBoardText.dutyFits(doing: rainDoing, in: colNarrow)
+        let fitWide = TeamBoardText.dutyFits(doing: rainDoing, in: colWide)
+        let fitShort = TeamBoardText.dutyFits(doing: zheDoing, in: colNarrow)
+        let fitIdle = TeamBoardText.dutyFits(doing: "", in: colNarrow)
+        let fitUnmeasured = TeamBoardText.dutyFits(doing: rainDoing, in: nil)
+        let fitZero = TeamBoardText.dutyFits(doing: rainDoing, in: 0)
+        check(clipExact.count == capDoing && !clipExact.hasSuffix("…")
+              && clipOver.count == capDoing && clipOver.hasSuffix("…")
+              && clipEmoji.count == capDoing && clipEmoji.hasSuffix("…")
+              && clipEmpty.isEmpty && clipTiny == "…"
+              && ageRun59 == "59 分钟" && ageRun60 == "1 小时" && ageRun23h == "23 小时"
+              && ageQueued == nil && ageOff == nil && ageIdleShort == nil
+              && ageIdleLong == "1 天" && ageRunUnknown == nil
+              && !stuck23 && stuck25 && !stuckRunning
+              && Tune.teamLaneDoingMaxChars == 14 && Tune.teamLaneDutyMaxChars == 20
+              && colNarrow == 279 && colWide == 506
+              && !fitNarrow && fitWide && fitShort && fitIdle && fitUnmeasured && !fitZero,
+              "T-TEAM ㊲(2026-12-02)名单第②栏: 字数上限 \(capDoing)/\(Tune.teamLaneDutyMaxChars)"
+              + " (恰好等于上限不截 / 超一个字截到 max-1 补 … / 按 Character 数所以 🐱 算一个字"
+              + " / max≤1 只留 …) — 实测 \(clipExact.count) / \(clipOver.count) / \(clipEmoji.count)"
+              + " / \(clipEmpty.isEmpty ? "空" : clipEmpty) / \(clipTiny);"
+              + " 时长进位点=整跨 60 分·24 时(59 分不写「1 小时」), 一天内的空闲不报时长;"
+              + " 卡住只判等回执(23h 不算 / 25h 算 / 在跑 5 天不算)"
+              + " (实测 \(ageRun59 ?? "nil") / \(ageRun60 ?? "nil") / \(ageRun23h ?? "nil")"
+              + " / \(ageQueued ?? "nil") / \(ageIdleLong ?? "nil")"
+              + " / 卡住 \(stuck23)/\(stuck25)/\(stuckRunning));"
+              + " 第②列窄档 \(Int(colNarrow))pt 宽档 \(Int(colWide))pt,"
+              + " 职责整段不画的判据(窄档不画/宽档画/短的照画/空闲照画/未量到先画/零宽不画)"
+              + " = \(fitNarrow)/\(fitWide)/\(fitShort)/\(fitIdle)/\(fitUnmeasured)/\(fitZero)")
 
         // ══ ㊳（2026-11-25）"自己起的那一轮"也算在跑 —— 补的是**没有派活单**的那条路 ══════
         // boss 实机对比: worker 走满 已排上 → 在跑 → 等回执 → 空闲，而 main 的卡一动不动。

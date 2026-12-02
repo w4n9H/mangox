@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1361
+   条数: 1354
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -54,11 +54,11 @@
 "%@ 落在**别的 App** 的窗口上(不是「%@」) ⇒ 没点。" = "%@ lands on **another app**'s window (not \"%@\") ⇒ nothing was tapped.";
 "%lld %@" = "%lld %@";
 "%lld 个" = "%lld";
-"%lld 个人 · %lld 支队伍" = "%lld people · %lld teams";
 "%lld 个人格文件 frontmatter 破损, 未注入且已禁止新建 key: %@" = "%lld persona files have broken frontmatter — not injected, and creating keys is blocked: %@";
 "%lld 个人格文件是「按需」的, 模型不知道它们存在: %@" = "%lld persona files are “on demand” — the model does not know they exist: %@";
 "%lld 个人格文件读不出来 (权限或编码), 内容未进 prompt: %@" = "%lld persona files cannot be read (permissions or encoding) — their content is not in the prompt: %@";
 "%lld 个助理" = "%lld assistants";
+"%lld 个助理 · %lld 支队伍" = "%lld assistants · %lld teams";
 "%lld 个回合" = "%lld turns";
 "%lld 个文件" = "%lld files";
 "%lld 个来源" = "%lld sources";
@@ -262,7 +262,6 @@
 "两个都说, 我不知道该按哪个。" = "Both were given; I do not know which one you mean.";
 "两次巡检之间，它可以给自己约一个时刻回来（比如「构建还在跑，10 分钟后再看」）。" = "Between scheduled runs it may book itself a time to come back — e.g. \"the build is still running, look again in 10 minutes\".";
 "个任务" = " tasks";
-"个助理" = "assistants";
 "中" = "Medium";
 "中文" = "Chinese";
 "为「%@」设置目录…" = "Set a directory for “%@”…";
@@ -359,7 +358,6 @@
 "全局唤起捕获输入条: 输入后回车即以无人值守模式开跑 (关审批 + Minimal 档); Esc 或点击外部关闭" = "Global hotkey opens the capture bar: type and press Enter to run unattended (approval off, Minimal mode); Esc or clicking outside closes it.";
 "全局开关: 开 = 常规与完整模式的会话都能读你勾过的应用的界面, 不是只对当前会话生效 (极简与 codemode 档看不到这些工具)。再给某个 App 勾上「可操作」它才能按按钮/填输入框 —— 勾上就是允许, 不再逐次问你; 没勾的一律只读。再给某个 App 勾上「视觉」, 它才允许看这个应用的屏幕 —— 文字读得出来时按文字走(图只补颜色和图标), 读不出来时按图数编号; 默认关, 因为图里是像素, 会绕过输入框的遮蔽。让助手打开一个 App 只需要「可读」或「视觉」(那等于替你点一下图标)" = "Global switch: on means sessions in the standard and full modes can read the apps you ticked, not just the current conversation (the minimal and codemode modes do not see these tools). Ticking \"Act\" for an app is what lets it press buttons and fill fields - a tick is permission, it will not ask again; anything unticked is read-only. Ticking \"Vision\" is what allows me to look at that app's screen - when the text read works I go by the text (the picture only fills in colours and icons), and when it comes back empty I number things from the picture; off by default because a picture is pixels and pixels bypass the mask on input fields. Opening an app only needs \"Read\" or \"Vision\" (it is the same as clicking its icon for you)";
 "全文" = "Full text";
-"全部" = "All";
 "全部丢弃" = "Discard all";
 "全部采纳" = "Accept all";
 "六" = "Sat";
@@ -695,7 +693,6 @@
 "当前内容会记进变更史; 文件移到「废纸篓」, 还能捞回来。" = "The current content goes into the revision history; the file moves to the Trash, so it can still be recovered.";
 "当前无目标" = "No goal yet";
 "当前模型不支持图片输入, 请在设置中改用多模态模型后再发" = "The current model does not accept images — switch to a multimodal model in settings and send again";
-"当前范围" = "Current scope";
 "彻底删除" = "Delete permanently";
 "往列表 / 表格里敲字符会变成「按键跳转」, 那是动作, 不是打字。" = "Typing into a list or a table turns into type-select, which is an action, not text entry.";
 "待你决定" = "Waiting on you";
@@ -713,7 +710,6 @@
 "恢复中" = "restoring";
 "我必须怎么做" = "My Rules";
 "我是谁" = "Who I Am";
-"手上都没有活" = "Nothing in hand right now";
 "手动填写 IMAP / SMTP 主机 (含端口, 如 imap.example.com:993); 同样须用授权码或客户端专用密码" = "Enter the IMAP / SMTP hosts by hand (with the port, e.g. imap.example.com:993); an app password is still required";
 "手动备份" = "Manual backup";
 "打开" = "Open";
@@ -791,7 +787,6 @@
 "摘要" = "Summary";
 "摘要重试中…" = "Retrying summary…";
 "支付" = "Pay";
-"支队伍" = "teams";
 "收起" = "Collapse";
 "收起侧栏" = "Collapse sidebar";
 "收起工作区" = "Collapse workspace";
@@ -992,7 +987,6 @@
 "注入量" = "PAYLOAD";
 "注册失败: %@" = "Registration failed: %@";
 "注销失败: %@" = "Unregistration failed: %@";
-"派了会被拒 —— 先在编辑器里启用它。" = "Delegation would be refused — enable it in the editor first.";
 "浅色" = "Light";
 "测试中…" = "Testing…";
 "测试连接" = "Test connection";
@@ -1014,7 +1008,6 @@
 "漏跑 %lld 个任务" = "%lld tasks missed";
 "点「常驻」区头的文件夹按钮: 目录不在时会就地建出来; 若那个位置被同名文件占着, 请先移走它" = "Click the folder button in the “Always on” header: it creates the folder if it is missing; if a file of the same name occupies that spot, move it away first";
 "点一下结束并识别" = "Tap to stop and transcribe";
-"点一张卡，看它的职责说明、最近五次执行与台账进度。" = "Pick a card to see its role details, last five runs and ledger progress.";
 "点一行就选中它（选中后要点右上角「保存」才生效）。选中的机器人收到的话会直接进这个助理的会话，回复原路发回飞书。群聊不接（只做单聊）。机器人没有自己的开关 —— 助理关着它就**不连**，飞书那边输入框会变灰。" = "Click a row to select it (it only takes effect after Save). Messages sent to the selected bot go straight into this assistant's session, and the reply travels back to Feishu. Group chats are ignored (direct messages only). Bots have no switch of their own — while the assistant is paused the bot does not connect, and the Feishu input box greys out.";
 "点击复制 hash: %@" = "Click to copy hash: %@";
 "点击查看大图" = "Click to view full size";
@@ -1215,6 +1208,7 @@
 "还原主窗口" = "Restore main window";
 "还有 %lld 个" = "%lld more";
 "还有 %lld 行 · 展开" = "%lld more lines · Expand";
+"还没写说明" = "No details written yet";
 "还没勾选任何应用 ⇒ 所有会话都用不了" = "No app ticked yet ⇒ no session can use it";
 "还没填 app_secret —— 它连不上，补上就自动连" = "No app_secret yet — it cannot connect; add one and it connects by itself";
 "还没归助理 —— 收到的话会回一句「先归给一个助理」" = "Not assigned to an assistant yet — incoming messages get 「assign me to an assistant first」";
@@ -1241,7 +1235,6 @@
 "这一步涉及付款/下单 ⇒ 我不点。金额与对象要你自己确认过才行。" = "This is a payment or an order, so I will not click it. You need to confirm the amount and the recipient yourself.";
 "这一段会进每轮 prompt 的索引段, 逐字就是 agent 收到的" = "This section goes into the index of every prompt, word for word as the agent receives it";
 "这一篇还是空的…" = "This note is still empty…";
-"这一行早于「职责必填」，去编辑器补一句。" = "This row predates the required role — add one in the editor.";
 "这一轮没有产出（可能被中断了），回 MangoX 里看现场。" = "This turn produced nothing (it may have been interrupted) — check MangoX for the details.";
 "这一轮的图都存好了" = "All images from this turn saved";
 "这一轮花了什么" = "What this turn cost";

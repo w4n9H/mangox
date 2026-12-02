@@ -1362,13 +1362,35 @@ final class SchedulerService: ObservableObject {
     /// 所以宁可少叫几次，也不要放进 body。
     @Published private(set) var teamStates: [UUID: TeamState] = [:]
 
+    /// 「此刻在干什么」的快照 —— 团队页名单第②栏那个主角（2026-12-02）。
+    ///
+    /// ## 为什么它必须和 `teamStates` 同一口气算
+    ///
+    /// 这一格的内容就是**那张派活单的 `goal`**，而五档状态本来就是从**同一批单据**推出来的
+    /// （`busy` / `awaiting`，见 `refreshTeamStates` 里那两行）。放在同一个循环里、读同一个
+    /// `busy` 字典，代价是零（一条查询都不多），也结构上不会出现"状态说在跑、这一句说另一件事"。
+    /// 若改在视图里按人各查一次 `recentDelegations`，七个人就是七条 SQL，而且两次读到的
+    /// 可能不是同一瞬间的库 —— 那正是 `teamStates` 当初从"计算属性"改成"快照"要躲的坑。
+    ///
+    /// ⚠️ **只有「在跑 / 已排上」有值**（这两种手上有一张未落定的单）。空串是**如实的**:
+    ///    等回执的人此刻没在干（那件事已经交上来了），空闲 / 停用更没在干。
+    ///    等回执那件事的 `goal` 不在 `latestUnreportedByWorker()` 的返回值里（它只给时刻，
+    ///    为了一条标题去改那条 SQL 的形状不划算）—— 而"等你回话"本身已经由胶囊和红环说了。
+    @Published private(set) var teamDoing: [UUID: String] = [:]
+
+    /// 这个人此刻在处理哪一件。空串 = 没在干（**不是**"还没取"——取不到才是空）。
+    func doingNow(of taskId: UUID) -> String {
+        teamDoing[taskId] ?? ""
+    }
+
     func refreshTeamStates() {
-        guard let p = store?.persistence else { teamStates = [:]; return }
+        guard let p = store?.persistence else { teamStates = [:]; teamDoing = [:]; return }
         // 一个 worker 同时只允许一张（硬拒不排队）⇒ 多张时取最早那张当"手上那张"（同 `openDelegationsByWorker`）。
         var busy: [UUID: Delegation] = [:]
         for d in (try? p.openDelegations()) ?? [] where busy[d.toTask] == nil { busy[d.toTask] = d }
         let awaiting = (try? p.latestUnreportedByWorker()) ?? [:]
         var out: [UUID: TeamState] = [:]
+        var doing: [UUID: String] = [:]
         for t in scheduledTasks {
             // 「此刻在自己跑」= 它那场日志会话在 `runningTurns` 里。这就是派活闸门用的同一个判据
             // （`main.logSessionId` + `runningTurns`，见"main 这一轮还在跑 ⇒ 顺延"那一处）——
@@ -1382,8 +1404,10 @@ final class SchedulerService: ObservableObject {
                 return store?.turnStartedAt(sessionId: log)
             }()
             out[t.id] = TeamState.of(t, busy: busy, awaiting: awaiting[t.id], live: live)
+            if let d = busy[t.id] { doing[t.id] = d.goal }
         }
         teamStates = out
+        teamDoing = doing
         refreshTeamCardStats()
     }
 

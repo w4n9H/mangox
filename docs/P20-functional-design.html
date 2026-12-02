@@ -238,6 +238,71 @@ details.fold[open]>summary{margin-bottom:4px}
 .mock .card.off{opacity:.55;border-style:dashed}
 .mock .card.warn{border-color:var(--warnbd)}
 
+/* ---------- UI 原型 · 团队页（一行泳道 + 名单，2026-12-02） ----------
+   第三次换主轴。上面一行五列只答**状态**（队伍维度撤到名单分组），
+   下面名单一行一个人 = 名称+胶囊 / 在干什么·职责 / 三格读数。
+   泳道是**固定 4×2 个坑**、跟这一列有几个人无关 —— 空着就空着，
+   那一格的高度是可预期的，不是"缺一块"（旧泳道的病正是"非工作态四条空跑道"）。 */
+.mock .tb{display:flex;align-items:baseline;gap:12px;padding-bottom:10px}
+.mock .tb .tbh{font-size:13px;font-weight:600;color:var(--fg)}
+.mock .tb .tbk{margin-left:auto;font:11px/1 var(--mono);color:var(--faint)}
+.mock .wells{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.mock .well{border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--card)}
+/* 只有「等回执」那一列上底色，而且只在非空时 —— 五列里只有它要人动手。 */
+.mock .well.warn{background:var(--warnbg);border-color:var(--warnbd)}
+.mock .well .wh{display:flex;gap:4px;font:11px/1.4 var(--mono);color:var(--mute);margin-bottom:7px}
+.mock .well.warn .wh{color:var(--warn)}
+.mock .well .wh .whn{color:var(--faint)}
+.mock .well.warn .wh .whn{color:var(--warn);opacity:.65}
+.mock .avs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.mock .av{display:flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0 auto;
+  border:1.5px solid var(--line2);border-radius:50%;background:var(--soft);font-size:12px;line-height:1}
+/* 队伍色只住这一圈描边（不是底色）: emoji 自带颜色，再垫一块彩色圆就是两层色彩打架。 */
+.mock .av.t1{border-color:var(--acc)}
+.mock .av.t2{border-color:var(--info)}
+.mock .av.t3{border-color:var(--ok)}
+.mock .av.t4{border-color:var(--warn)}
+.mock .av.off{opacity:.5}
+/* 第 8 个坑里的 +N: 只回答"还有几个没画出来"，所以不画脸、只给一个数字。 */
+.mock .av.more{border-style:dashed;font:9px/1 var(--mono);color:var(--mute)}
+.mock .sect{display:flex;align-items:baseline;gap:8px;padding:14px 0 4px}
+.mock .sect .sn{font-size:12px;font-weight:500;color:var(--fg)}
+.mock .sect .sk{font:11px/1 var(--mono);color:var(--faint)}
+.mock .rr{padding:0 8px;border-bottom:1px solid var(--line)}
+.mock .rrl{display:grid;grid-template-columns:132px 150px minmax(0,1fr) auto;gap:14px;align-items:center;
+  padding:8px 0;font-size:12px}
+/* 队长竖条: 中性灰, **不是队伍色** —— 队伍已经由"在哪一节下面"回答了。 */
+.mock .rr.lead .rrl{box-shadow:inset 3px 0 0 var(--line2);padding-left:9px;margin-left:-9px}
+.mock .rr .rnm{font-weight:500;color:var(--fg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mock .rr .rp{font:10.5px/1 var(--mono);text-align:center;padding:5px 0;border-radius:999px;
+  border:1px solid var(--line2);background:var(--soft);color:var(--mute);overflow:hidden;white-space:nowrap}
+.mock .rr .rp.run{color:var(--acc);border-color:var(--accbd);background:var(--accbg)}
+.mock .rr .rp.wait{color:var(--warn);border-color:var(--warnbd);background:var(--warnbg)}
+.mock .rr .rp.que{color:var(--info);border-color:var(--infobd);background:var(--infobg)}
+.mock .rr .rp.off{opacity:.55}
+/* 第②列: 一句里两段 —— 正在干（正文色）/ 职责（更淡）。**两段各有字数上限**，超了就是 … */
+.mock .rr .rtx{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--faint)}
+.mock .rr .rtx b{color:var(--fg);font-weight:400}
+.mock .rr .rnums{display:flex;gap:10px;white-space:nowrap;font:10.5px/1 var(--mono);color:var(--faint)}
+.mock .rr .rnums i{font-style:normal;color:var(--fg)}
+/* 展开面板: 长在**这一行下面**（旧版是屏幕底部一条 200pt 定高横栏 —— 人在上面、读数在下面，眼睛要来回跳）。 */
+.mock .xp{display:grid;grid-template-columns:1.1fr 1.3fr 250px;gap:14px;
+  margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
+.mock .xp .xcol{min-width:0}
+.mock .xp .xh{font:10px/1 var(--mono);color:var(--faint);margin-bottom:5px}
+.mock .xp .xt{font-size:11.5px;line-height:1.55;color:var(--mute)}
+.mock .xp .xm{margin-top:7px;font:10.5px/1.5 var(--mono);color:var(--faint)}
+.mock .xp .xm b{color:var(--mute);font-weight:400}
+.mock .xp .xrun{display:flex;gap:6px;font-size:11px;line-height:1.75}
+.mock .xp .xrun .xa{flex:none;font:10px/1.75 var(--mono);color:var(--faint)}
+.mock .xp .xrun .xg{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--mute)}
+.mock .xp .xrun .xw{flex:none;color:var(--ok)}
+.mock .xp .xrun .xw.bad{color:var(--bad)}
+.mock .xp .xrun .xw.zero{color:var(--faint)}
+.mock .xp .xbtns{display:flex;gap:8px;margin-top:10px}
+.mock .xp .xb{font:11px/1 var(--mono);color:var(--mute);background:var(--card);
+  border:1px solid var(--line2);border-radius:6px;padding:5px 10px}
+
 /* ---------- 窄屏 ---------- */
 @media (max-width:760px){
   .g3,.g2{grid-template-columns:1fr}
@@ -301,7 +366,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <li><b>不做同步等待式的派活。</b>没有「等 worker 回来再继续」这一档。真需要等的活，等于不该拆出去。</li>
   <li><b>worker 不对外发消息、不发通知、不弹审批卡。</b>它只写台账与回执。这条是权限模型的根，详见 §05。</li>
   <li><b>团队页纯展示，不可编辑。</b>归属在助理编辑器里改（一行下拉）。画板上不做拖拽 —— 拖拽一旦存在，就要处理"拖到一半 main 被停用"，而那些状态在图上是不可见的。</li>
-  <li><b>不做跨组连线、不做自由画布。</b>布局是<b>固定的五条泳道</b>（按状态分列），卡片在列内按时间排 —— 人不摆位置，否则每次进来都要重新认人。拖拽也不做：拖拽一旦存在，就要处理"拖到一半 main 被停用"，而那个状态在图上是不可见的。</li>
+  <li><b>不做跨组连线、不做自由画布。</b>布局是<b>固定的五列</b>（按状态分列，一行人一个头像），人在列内按状态与时刻排 —— 人不摆位置，否则每次进来都要重新认人。拖拽也不做：拖拽一旦存在，就要处理"拖到一半 main 被停用"，而那个状态在图上是不可见的。</li>
   <li><b>不做"模型改职责"，连提案也不做。</b>职责与职责说明<b>只有人能写</b>：模型对它们是纯只读（<code>list_workers</code> 读，注入段读那 40 字）。原因不是"以后再说"，是<b>这一层还没跑通</b> —— 职责写得准不准，要真派过几十次活才知道；在没有任何真实交活数据之前让模型去改它，改出来的一定是"什么都能干"。等 P3 跑过一段时间、手里有"派了但派错"的真实案例，再谈提案。</li>
 </ul>
 
@@ -394,54 +459,127 @@ details.fold[open]>summary{margin-bottom:4px}
   </div>
 
   <div class="mock">
-    <div class="cap">助理团队 · 状态泳道 · 纯展示</div>
+    <div class="cap">助理团队 · 一行泳道 + 名单 · 纯展示（2026-12-02）</div>
     <div class="win">
-      <div class="pane side">
-        <div class="row on"><span class="lab">全部</span><span class="k">6</span></div>
-        <div class="row"><span class="lab">CI 看守</span><span class="k">4</span></div>
-        <div class="row"><span class="lab">客户回访</span><span class="k">2</span></div>
+      <div class="pane">
+        <div class="tb"><span class="tbh">团队</span><span class="tbk">16 个助理 · 3 支队伍</span></div>
+        <div class="wells">
+          <div class="well">
+            <div class="wh">在跑<span class="whn">8</span></div>
+            <div class="avs">
+              <span class="av t1">🐱</span><span class="av t1">🦊</span><span class="av t1">🐼</span><span class="av t1">🦉</span>
+              <span class="av t2">🦁</span><span class="av t3">🐱</span><span class="av t4">🐝</span><span class="av more">+1</span>
+            </div>
+          </div>
+          <div class="well">
+            <div class="wh">已排上<span class="whn">1</span></div>
+            <div class="avs"><span class="av t2">🐸</span></div>
+          </div>
+          <div class="well warn">
+            <div class="wh">等回执<span class="whn">1</span></div>
+            <div class="avs"><span class="av t3">🦊</span></div>
+          </div>
+          <div class="well">
+            <div class="wh">空闲<span class="whn">2</span></div>
+            <div class="avs"><span class="av t1">🐬</span><span class="av t3">🐼</span></div>
+          </div>
+          <div class="well">
+            <div class="wh">停用<span class="whn">2</span></div>
+            <div class="avs"><span class="av t2 off">🐧</span><span class="av t3 off">🦉</span></div>
+          </div>
+        </div>
         <div class="sep"></div>
-        <div class="row"><span class="lab">未归属</span><span class="k">0</span></div>
-      </div>
-      <div class="lanes">
-        <div class="lane">
-          <div class="lh">在跑 · 2</div>
-          <div class="card own"><div class="cn">CI 看守</div><div class="cs">main · 4 分钟</div></div>
-          <div class="card"><div class="cn">财务对账</div><div class="cs">CI 看守 · 3 分钟</div></div>
+
+        <div class="sect"><span class="sn">写清楚了的</span><span class="sk">6 人 · 5 在跑 · 1 空闲</span></div>
+        <div class="rr lead">
+          <div class="rrl">
+            <span class="rnm">阿哲</span>
+            <span class="rp run">在跑 · 12 分钟</span>
+            <span class="rtx"><b>改登录页的空态文案</b> · 登录与注册流程的空态…</span>
+            <span class="rnums"><span><i>41.2k</i> token</span><span><i>12</i> 回合</span><span>交活 <i>9</i></span></span>
+          </div>
         </div>
-        <div class="lane">
-          <div class="lh">已排上 · 1</div>
-          <div class="card"><div class="cn">发版检查</div><div class="cs">CI 看守 · 09:31</div></div>
+        <div class="rr">
+          <div class="rrl">
+            <span class="rnm">小满</span>
+            <span class="rp run">在跑 · 47 分钟</span>
+            <span class="rtx"><b>跑 0.4.2 全量冒烟</b> · 发布前跑全量冒烟：编…</span>
+            <span class="rnums"><span><i>88.4k</i> token</span><span><i>31</i> 回合</span><span>交活 <i>22</i></span></span>
+          </div>
         </div>
-        <div class="lane">
-          <div class="lh">等回执 · 1</div>
-          <div class="card warn"><div class="cn">周报整理</div><div class="cs">CI 看守 · 09:42</div></div>
+        <div class="rr">
+          <div class="rrl">
+            <span class="rnm">米粒</span>
+            <span class="rp">空闲</span>
+            <span class="rtx">登录流程的边界情况排查</span>
+            <span class="rnums"><span><i>—</i> token</span><span><i>0</i> 回合</span><span>交活 <i>—</i></span></span>
+          </div>
         </div>
-        <div class="lane">
-          <div class="lh">空闲 · 2</div>
-          <div class="card"><div class="cn">日志归档</div><div class="cs">CI 看守 · 3 天没派</div></div>
-          <div class="card"><div class="cn">工单摘要</div><div class="cs">客户回访 · 2 天</div></div>
+
+        <div class="sect"><span class="sn">数据侧</span><span class="sk">4 人 · 1 在跑 · 1 等回执 · 1 空闲 · 1 停用</span></div>
+        <div class="rr">
+          <div class="rrl">
+            <span class="rnm">老 K</span>
+            <span class="rp run">在跑 · 1 小时</span>
+            <span class="rtx"><b>重跑 11-28 的日活</b> · 渠道日活报表的口径与重跑</span>
+            <span class="rnums"><span><i>156k</i> token</span><span><i>44</i> 回合</span><span>交活 <i>38</i></span></span>
+          </div>
         </div>
-        <div class="lane">
-          <div class="lh">停用 · 1</div>
-          <div class="card off"><div class="cn">退订整理</div><div class="cs">客户回访 · 派了会被拒</div></div>
+        <div class="rr">
+          <div class="rrl">
+            <span class="rnm">阿雅</span>
+            <span class="rp wait">等回执 · 2 天</span>
+            <span class="rtx"><b>方案要不要动事实表</b> · 安鉴仓库恢复：从 17 张源表…</span>
+            <span class="rnums"><span><i>63.7k</i> token</span><span><i>26</i> 回合</span><span>交活 <i>19</i></span></span>
+          </div>
+          <div class="xp">
+            <div class="xcol">
+              <div class="xh">职责说明</div>
+              <div class="xt">安鉴仓库恢复：从 17 张源表恢复 6 张业务目标表。回填顺序必须是 dim_* 先于 fact_*，否则外键对不上。</div>
+              <div class="xm"><b>模型</b> MiniMax-M3 · reasoning_split</div>
+            </div>
+            <div class="xcol">
+              <div class="xh">最近五次执行</div>
+              <div class="xrun"><span class="xa">11-30 07:12</span><span class="xg">梳理 17 张源表的依赖链路</span><span class="xw">已交活</span></div>
+              <div class="xrun"><span class="xa">11-29 22:40</span><span class="xg">回填 dim_org / dim_channel 两张维表</span><span class="xw">已交活</span></div>
+              <div class="xrun"><span class="xa">11-29 15:08</span><span class="xg">试跑 fact_install 一天分区</span><span class="xw bad">没干成</span></div>
+              <div class="xrun"><span class="xa">11-29 09:31</span><span class="xg">核对源表行数与口径</span><span class="xw">已交活</span></div>
+              <div class="xrun"><span class="xa">11-28 20:04</span><span class="xg">出恢复方案第一版</span><span class="xw zero">作废</span></div>
+            </div>
+            <div class="xcol">
+              <div class="xh">台账 · 完成状态</div>
+              <div class="xt">验收 6 项 · 已达成 3 · 等你决定 1 件<br><span class="xm">更新于 11-30 09:42</span></div>
+              <div class="xbtns"><span class="xb">打开编辑器</span><span class="xb">打开会话</span></div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
-    <div class="note">五列 = 五档状态，<b>卡片会换列</b>。每条卡上必须写<b>归属</b>（第二行前半段），左边那一条竖线是<b>队伍色</b>（同一支队伍同一个色，<b>人人都有</b>）—— 泳道把"队伍"拆散了，这两个是唯一还能认出"谁是谁的人"的地方。左侧队伍列表点一下过滤整片泳道。</div>
+    <div class="note">上面<b>一行五列</b>只答"谁在什么状态"，下面<b>名单按队伍分组</b>答"这人是谁、在做什么、产出多少"。两个维度<b>不再同时铺在屏幕上</b> —— 这正是前两版各自塌掉的地方。泳道是<b>固定 4×2 个坑</b>（最多 <b>7 个头像 + 1 个 <code>+N</code></b>，第八个坑只在真的溢出时才画），跟这一列有几个人无关，所以空列也是同样高的一格。⭐ <b>矩阵答"状态分布"、名单答"这个人"</b>；点一行就地展开四段（职责说明 / 最近五次 / 台账 / 动作），不再是屏幕底部那条横栏。</div>
   </div>
 </div>
 
-<p><b>列内排序不是按名字，是按"最该被我看见的"</b>：在跑按开始时刻（<b>跑太久了的浮上来</b>）、已排上按 <code>due_at</code>、等回执按交活时刻（等最久的在上）、空闲按 <code>lastRunAt</code>（<b>最久没动的在上</b> —— "三天没派过活"能被人看见，靠的就是这一条）、停用按停用时刻。</p>
-<p>列宽<b>由可用宽算出来</b>（<code>laneWidth(available:)</code>）: <s>固定 150px、容器横向滚</s> —— <b>这条在 boss「还要考虑我调整 UI 界面大小的因素」之后作废</b>：恒 150 意味着常见窗口里永远横向滚、最后两列被切在边上，"等宽"的前提是<b>放得下</b>。现在是 <code>(可用 − 12×4) ÷ 5</code> 向下取整、夹在 <code>[118, 150]</code> —— 宽窗口封顶 150、常见窗口约 130、窄到 118 才横向滚。同样<b>不做换列动画</b> —— 卡片在列间移动的几百毫秒里，点谁都是错的位置。</p>
-<p>⚠️ 泳道把"队伍"拆散了，这是它唯一的真代价。补法有三个：<b>每张卡的第二行前半段写归属</b>；<b>左侧那一列队伍可以点，点一下整片泳道只剩它的人</b>；<b>卡上那条 3px 是队伍色</b>，同一支队伍同一个色。少任何一个，二十张卡就是认不出谁是谁的。</p>
-<p><b>颜色分两个通道，画在两个不相交的面片上。</b>① <b>状态色</b>只住<b>列头那个 5pt 圆点</b> —— 一列一个，落在屏幕左边一条竖轴上，<b>卡片上一个状态色都没有</b>；② <b>队伍色</b>只住<b>卡片左侧 3px 竖条</b>与<b>筛选栏队名前的圆点</b>（那一列同时是图例: 卡上那条色在这里能查到是谁）。名字 500 + <code>main</code> 徽标仍是身份，<b>不占颜色</b>。</p>
+<p><b>名单组内排序不是按名字，是按"最该被我看见的"</b>：在跑按开始时刻（<b>跑太久了的浮上来</b>）、已排上按 <code>due_at</code>、等回执按交活时刻（等最久的在上）、空闲按 <code>lastRunAt</code>（<b>最久没动的在上</b> —— "三天没派过活"能被人看见，靠的就是这一条）、停用同空闲（⚠️ <b>本仓没有"停用时刻"这个字段</b>：用"最后动过"顶替，且界面上不声称那是停用时刻 —— 如实降级，不是凑数）。排序还必须<b>确定</b>：键相等时按 <code>createdAt</code> 再按名字，否则同键的两行每 tick 换位，而"位置固定"正是这页敢叫人靠位置认人的前提。</p>
+<p><b>泳道只有一个尺寸，名单只有三块宽度。</b>泳道那 8 个坑<b>与人数无关</b>（<code>4 × 2</code>，<code>Tune.teamLaneColumns / Rows</code>），列宽随窗口等分 —— <s>旧版按可用宽算列宽、夹在 <code>[118, 150]</code>、窄了就横向滚</s> 那一整套随卡片墙一起删了：现在格子里是<b>26pt 的头像</b>不是 200pt 的卡片，头像不折行，也就没有"算宽度"的必要。名单三块定宽 <code>198~246 / 弹性 / 240</code>（<b>名称格按全页最长名字算 <code>[48, 96]</code> + 间隔 10 + 胶囊 140</b>），读数那块右对齐收口 —— 定宽的理由是<b>逐行对齐</b>：宽度随内容撑，每一行的列边界都会参差，整页读起来像手写的。<b>名字格为什么不是定值</b>：原来写死 120，而这页人均 2~4 个汉字（25.5~51pt），胶囊离名字 70~95pt 全是空气；按<b>全页最长的那个人</b>算一次，页内对齐不变，短名字那一页自然就贴得近 —— 省下的宽度全给第②列。</p>
+<p>⚠️ 泳道那一行<b>确实按状态把人打散了</b>，但它只是"谁在什么状态"的一眼总览 —— <b>名单里队伍是完整的</b>（按队伍分组，每节一个组头）。所以旧版那个"泳道认不出谁是谁的人"的代价，这一版<b>不靠卡片第二行去补</b>了：归属由<b>他站在哪一节下面</b>回答，比一行小字更硬。泳道里那圈<b>头像描边色</b>仍是队伍色，作用是"名单里看到这只狐狸，能在上面那排找到它"。</p>
+<p><b>三条通道，各管一件事，不许互相借。</b>① <b>列位置</b> 答状态（在哪一列就是哪一档，不看颜色也读得出）；② <b>胶囊</b> 答状态 + 时长（<b>时长住在胶囊里面</b>，不单独占一列 —— 它俩永远同时出现，拆成两列就是同一个东西说两遍）；③ <b>头像 emoji</b> 答人（助理全叫「助理 X」，名字首字恒是"助"，所以头像从 2026-11-27 起就是内置 emoji 而不是名字首字）。<b>状态色只出现在胶囊的字上</b>，行底一律中性；<b>队伍色只住头像那一圈描边</b> —— emoji 自带颜色，再垫一块彩色圆就是两层色彩打架。两个例外都写在数据里，不是写在视图里：「等回执」那一列底色换 <code>teamLaneAwaitBg</code>（五列里只有它要人动手），等过头（<code>≥ teamLaneStuckHours</code> = 24h）时头像外面再套一圈 <code>accent</code> 红环 —— <b>红环套在队伍色环外面而不是替换它</b>，替换会把"它归谁"吃掉，而这两件事一点都不冲突。</p>
 <div class="call warn">
   <div class="lbl">这里推翻过一条（2026-11-25 boss：「不同的团队，应该有颜色区分」）</div>
   <p>原文写的是「<b>颜色只表示状态</b>……给身份再配一个色的话，同一张卡上就有两套色编码：main 用了蓝，那"正在跑的 main"就分不出是身份还是状态；而二十个 worker 各带身份色，整页变成一堵彩墙。」</p>
-  <p><b>两条前提现在都不成立了</b>，所以结论跟着变: ①「两套色编码」的前提是状态色<b>画在卡上</b> —— 而状态色早就只画在列头圆点上（改的时候顺手把卡片底色也撤了），卡片面片上<b>本来就没有状态色</b>，队伍色进去不会撞；②「彩墙」的前提是"每个 worker 一个自己的色" —— 队伍色是<b>每支队伍一个</b>（下面乘的是人数），而一支队伍通常 3~5 人，条宽 3px。<b>推翻的是"卡上不许有颜色"，不是"颜色只给状态"</b>：状态仍然是唯一的彩色<b>语义</b>，队伍色只是身份的一种画法。</p>
+  <p><b>两条前提现在都不成立了</b>，所以结论跟着变: ①「两套色编码」的前提是状态色<b>画在卡片面片上</b> —— 而状态色早就不在面片上了，只剩胶囊里的字；队伍色落在头像那一圈 1.5pt 描边上，两者不相交就不会撞；②「彩墙」的前提是"每个 worker 一个自己的色" —— 队伍色是<b>每支队伍一个</b>，而一支队伍通常 3~5 人，且只占一圈描边。<b>推翻的是"卡上不许有颜色"，不是"颜色只给状态"</b>：状态仍然是唯一的彩色<b>语义</b>，队伍色只是身份的一种画法。</p>
 </div>
-<p><b>点一张卡 → 下方检查器</b>：职责与职责说明、role、模型、最近五次执行（时刻 + 结果）、台账「完成状态」摘要，底部两个动作「打开编辑器」「打开会话」。泳道只承担"谁在哪个状态"，细节不挤进来。</p>
+<p><b>点一行 → 就在这一行下面展开</b>：职责说明 + 模型 / 最近五次执行（时刻 + 结果）/ 台账「完成状态」摘要 + 更新时间 / 两个动作「打开编辑器」「打开会话」。<s>旧版是屏幕底部一条定高 200pt 的横栏</s>，两个老毛病都记过：选中行与内容分处屏幕上下两端，中间隔着整页名单，读的时候眼睛要来回跳；而 200pt 是<b>硬顶</b>，四格任何一格超长就被底边切掉（出图时「模型」那一行正好被切一半，看上去就是"这里坏了"）。行内展开把"这是谁的读数"和"人在哪"绑在一起，高度随内容走，那个硬顶就没有了。再点同一行收起 —— 展开是这一页唯一"点一下换个样子"的地方，必须能关。</p>
+<p>名单第②列是<b>一句话里两段</b>：<b>此刻在干什么</b>（正文色，主角）与 <b>职责</b>（最淡的一档，背景），中间一个 <code>·</code>。<b>两段各有字数上限</b>（<code>14 / 20</code> 字，<code>Tune.teamLaneDoingMaxChars / teamLaneDutyMaxChars</code>），超了尾部补 <code>…</code> —— <s>靠 <code>lineLimit</code> 按宽度截</s> 不行: 两段共享一块弹性宽度，同一个人今天写 24 字、明天写 30 字，<b>右端那三格读数就会跟着左右挪</b>，逐行的节奏全乱。按字数锁死之后"这一行长什么样"才是稳的，而行尾仍然对齐。<b>没有"在干什么"时（空闲 / 停用 / 还没起跑）不画占位破折号</b>，直接给职责 —— 前面留一个 <code>—</code> 会让"他没在干"读成"这一格缺数据"。</p>
+<p><b>三道门，各管一段。</b>① <b>字数上限</b>（<code>14 / 20</code>）保<b>节奏</b> —— 宽度不决定行长；② <code>lineLimit(1)</code> 保<b>高度</b> —— 宽度不决定行高（少了它，窗 1053 那档最长那句会被 SwiftUI 自己折成两行，同一页里一行高一行矮，整页 970 → 1085pt）；③ <b>「职责」整段不画</b> 保<b>可读</b>（2026-12-02 补）—— 前两道门只能把职责截<b>短</b>，截到只剩两三个字时一行会并排出现<b>两个省略号</b>：<code>要你定：配色对不上怎么办，… · 设计稿配色与暗…</code>，读的人得先分辨"这行是不全，还是它本来就这么多"。</p>
+<p><b>第三道门的判据是"扣掉「在干什么」之后还剩几个汉字"</b>，不是"整句放不放得下"（<code>TeamBoardText.dutyFits</code>，门槛 <code>Tune.teamLaneDutyMinChars = 10</code>）—— 按"整句放得下"算，窗 1053 会把这一列拆成两半（一页里有的行有职责、有的没有，比双省略号更乱）。<b>三个门槛都实测过</b>：<code>8</code> ⇒ <b>0 行降级</b>（最长那行只剩 95pt，刚好擦过 92 的门槛，判据等于没写）；<code>10</code> ⇒ <b>只降级最脏的那 1 行</b>；<code>12</code> ⇒ 也是 1 行。分界落在 8.3~12 字之间，取 10 是让两端余量最大。<b>一个省略号比两个省略号干净</b> —— 剩下那半句本来也读不出意思。</p>
+<div class="call">
+  <div class="lbl">宽度是真量出来的，而且只有一份账</div>
+  <p>内容区宽度经 <code>GeometryReader</code> + <code>PreferenceKey</code> 上报，只在<b>真变了</b>时写一次 state（不是每帧 —— 名单在滚动路径上，每帧写 state 会让整个 body 重算）。宽度账（内容宽 − 内容区左右内边距 − 名单行左右内边距 − ① 块 − 两处块间距 − 读数）只有 <code>TeamBoardText.columnTwoWidth</code> <b>一份</b>，视图与出图探针都调它。<b>这套账曾经散在三处</b>（视图里的字面量、探针里的手算常数、注释里的估算），结果是探针报 <b>295</b> 而实际是 <b>279</b> —— 漏了名单行自己左右各 8 的内边距。差这 16pt 就够让最长那行多吞一个半字，<b>而图上看不出来</b>。<b>三档实测</b>：窗 1053 第②列 <b>279pt</b> / 1280 <b>506pt</b> / 1680 <b>906pt</b>。</p>
+</div>
+<div class="call">
+  <div class="lbl">"此刻在干什么"从哪儿来（这条是数据层的约束，不是视图的）</div>
+  <p>它就是<b>手上那张派活单的 <code>goal</code></b>，与五档状态<b>同源</b>：<code>SchedulerService.refreshTeamStates</code> 那一轮里已经取过 <code>openDelegations()</code> 了，顺手从同一个 <code>busy</code> 字典抄一份 <code>teamDoing</code> 快照 —— <b>零额外查询</b>，而且结构上不可能出现"胶囊说在跑、这一句说另一件事"（两处读的是同一个瞬间）。⚠️ 若放到视图里按人各查一次 <code>recentDelegations</code>，七个人就是七条 SQL，读到的还可能不是同一瞬间的库 —— 那正是 <code>teamStates</code> 当初从"计算属性"改成"快照"要躲的坑。<b>只有「在跑 / 已排上」有值</b>；等回执的人此刻确实没在干（那件事已经交上来了），空串是<strong>如实</strong>，不是缺数据 —— 而"等你回话"本身已经由胶囊和红环说了。</p>
+</div>
 
 <h3 id="p4-notes">实现取舍：P4（列表页 · 建与改）落地时定下的六件事</h3>
 <p>这一节是<b>做完之后回写的</b>：图纸与源码对不上的地方、以及出图时才看出来的坑。上面那两张样张仍然有效，差别只在这六条里。</p>
@@ -485,6 +623,10 @@ details.fold[open]>summary{margin-bottom:4px}
 
 <h3 id="p5-notes">实现取舍：P5（团队页 · 泳道）落地时定下的八件事</h3>
 <p>同样是<b>做完之后回写的</b>。头一条是 boss 开工时点名的顾虑 ——「助理少的时候会不会很空旷」。</p>
+<div class="call warn">
+  <div class="lbl">⚠️ 这一节记的是 <b>2026-11-25 那一轮</b>，其中几个数字已经不是当前实现了</div>
+  <p>下面表格里「五列等宽 / 列宽夹在 <code>[118, 150]</code> / 下方 200pt 横条检查器」<b>今天都不成立</b> —— 之后又改了两次（11-27 卡片墙、12-02 单行泳道 + 行内展开，见 §03 与下文「第三次换主轴」）。保留原文是因为它记的是<b>"为什么否掉另外两条路"</b>，那部分判据一条都没过期。<b>别照着这些数字改代码。</b></p>
+</div>
 <div class="tw"><table class="def">
   <tr><th>事</th><th>为什么这样定</th></tr>
   <tr>
@@ -526,14 +668,42 @@ details.fold[open]>summary{margin-bottom:4px}
   </tr>
   <tr>
     <td><b>卡片第二行有<b>长度上限</b>，而且它被写成了一条判据</b></td>
-    <td>卡片可用宽 = 150 − 左右各 10 − 竖条 3 = <b>127pt</b>，9.5pt 中文每字约 9.5pt ⇒ <b>13 字</b>。第一版写「<code>N 天没派</code> / <code>还没跑过</code>」，出图实测整行被尾部截断 —— 而截掉的正好是后面那个字。<b>改法不是把字号调小</b>，是把时态压回样张的口径（<code>3 天</code> / <code>没跑过</code>）—— 「几天没动」的语义已经由列头「空闲」承担了。⚠️ 这条<b>写进了冒烟 ㊲</b>（<code>allSatisfy { $0.count &lt;= 13 }</code>）: 它是能变红的，谁把措辞写长当场红，不用等人去出图。</td>
+    <td>卡片可用宽 = 150 − 左右各 10 − 竖条 3 = <b>127pt</b>，9.5pt 中文每字约 9.5pt ⇒ <b>13 字</b>。第一版写「<code>N 天没派</code> / <code>还没跑过</code>」，出图实测整行被尾部截断 —— 而截掉的正好是后面那个字。<b>改法不是把字号调小</b>，是把时态压回样张的口径（<code>3 天</code> / <code>没跑过</code>）—— 「几天没动」的语义已经由列头「空闲」承担了。⚠️ 这条<b>写进了冒烟 ㊲</b> —— <b>2026-12-02 起 ㊲ 换了对象</b>（卡片墙退役）：现在钉的是名单第②栏那两段的 <code>TeamBoardText.clipped</code>（上限 <code>14 / 20</code> 字，按 <code>Character</code> 数、恰好等于上限不截、超一个字截到 <code>max-1</code> 再补 <code>…</code>）以及 <code>ageWord</code> / <code>isStuck</code> 的进位点。判据的形状没变: <b>能变红，谁把措辞写长当场红，不用等人去出图。</b></td>
   </tr>
   <tr>
-    <td><b>检查器未选中时写<b>读数</b>，不是一片空白</b></td>
-    <td>纯展示页的第一眼大概率是「什么都没选中」。那一眼若是一片空白，整页就只剩「左边一列名单 + 中间几张卡」，人会以为这页没做完。所以空态放的是<b>当前范围的真实读数</b>（<code>3 个人 · 1 支队伍 / 手上都没有活</code>）+ 一句怎么用，不是「请选择一项」那种占位。</td>
+    <td><s><b>检查器未选中时写<b>读数</b>，不是一片空白</b></s><span class="sub">2026-12-02 作废</span></td>
+    <td><b>这一条的对象没了</b>: 检查器整层删掉，改成"点一行才在行下展开"。所以"什么都没选中"不再是空白态 —— <b>名单本身就是内容</b>（每行都有状态、在干什么、三格读数），不需要一块"没选中时说什么"的版面。教训留下来一句: <b>一旦某块界面靠"空态"救人，先问它凭什么常驻</b> —— 底部横栏的常驻成本是 200pt，而它 90% 的时间在说"请选一个"。</td>
   </tr>
 </table></div>
-<p>两条与取舍无关、但落地时定下的结构决定: <b>① 团队页是独立面板</b>（侧栏第五行 + <code>showTeamPanel</code>，与定时页互斥），不是定时页里的一条分段 —— 它是「左栏 + 上下两栏」（筛选 / 泳道 / 检查器；<b>2026-11-25 boss 定: 检查器从右栏挪到了下栏</b>），定时页是两栏，塞进去会让 <code>ScheduledView</code> 变成「一个容器 + 两套布局」，而它的职责就是「建与改」。<b>② 检查器两个动作的口径</b>: 「打开编辑器」经 <code>pendingTaskFocus</code> 落到定时页（与收件箱那条 <code>pendingFindingFocus</code> 同款、但<b>不同字段</b> —— 两者都是 UUID，合用一个字段时两个消费者会互相把对方的值解读成自己的 id）；「打开会话」<b>只在有 <code>logSessionId</code> 时出现</b>，没有会话就不给一个点了没反应的按钮。</p>
+<p>两条与取舍无关、但落地时定下的结构决定: <b>① 团队页是独立面板</b>（侧栏第五行 + <code>showTeamPanel</code>，与定时页互斥），不是定时页里的一条分段 —— 定时页是两栏，塞进去会让 <code>ScheduledView</code> 变成「一个容器 + 两套布局」，而它的职责就是「建与改」。<s>它是「左栏 + 上下两栏」（筛选 / 泳道 / 检查器）</s> —— <b>2026-12-02 改成单栏</b>: 一行泳道 + 按队伍分组的名单，点行就地在行下展开。<b>② 展开面板两个动作的口径（没变）</b>: 「打开编辑器」经 <code>pendingTaskFocus</code> 落到定时页（与收件箱那条 <code>pendingFindingFocus</code> 同款、但<b>不同字段</b> —— 两者都是 UUID，合用一个字段时两个消费者会互相把对方的值解读成自己的 id）；「打开会话」<b>只在有 <code>logSessionId</code> 时出现</b>，没有会话就不给一个点了没反应的按钮。</p>
+
+<h3 id="p5-v3">第三次换主轴（2026-12-02）：队伍 × 状态两个维度不许同时上屏</h3>
+<p>这一页两周内换了三次主轴。每次塌的地方不一样，但病根是<b>同一个</b>: 想把"谁是谁的人"和"谁在什么状态"<b>同时</b>铺在屏幕上 —— 而这两件事是正交的，铺成一张二维表，必然有一半格子是空的。</p>
+<div class="tw"><table class="def">
+  <tr><th>版本</th><th>形状</th><th>塌在哪</th></tr>
+  <tr>
+    <td><b>2026-11-25</b><span class="sub">泳道 = 队伍 × 状态</span></td>
+    <td>四支队伍 × 五档状态，卡片会换列</td>
+    <td>非工作态的四列整片空着 —— 那不是"设计留白"，是<b>四条空跑道</b>；而高度 = 队伍数 × 格高，四支队就吃掉整屏。</td>
+  </tr>
+  <tr>
+    <td><b>2026-11-27</b><span class="sub">卡片墙 = 一维平铺</span></td>
+    <td>按队伍分组的 200pt 卡片网格 + 底部 200pt 检查器</td>
+    <td>空白没了，但<b>同屏分不清谁在什么状态</b> —— 每张卡自成一体，跨卡扫视没有共同锚点。补了明暗三档也没救回来: 那是四个通道叠着说同一件事，而人一眼只看得到一层。</td>
+  </tr>
+  <tr>
+    <td><b>2026-12-02</b><span class="sub">一行泳道 + 分组名单</span></td>
+    <td>上面一行五列答状态（固定 4×2 个坑），下面按队伍分组的名单答"这个人"，点行就地展开</td>
+    <td>——（这一版）。<b>两个维度分了两块版面</b>，各自只回答一件事；泳道的高度与人数无关，名单的列宽是定值，空白的落点从"行中间的洞"变成"块里的余量"。</td>
+  </tr>
+</table></div>
+<p><b>这次真正的解法是"定宽"，不是"更聪明地分栏"。</b>前两版都在调<b>分栏比例</b>（1fr 拉满、按可用宽算列宽），而弹性宽度下，"文字很短的那一行"必然把空白堆在它右边或中间 —— 那是<b>量的错配</b>，靠比例调不出来。现在名单三块定宽 <code>198~246 / 弹性 / 240</code> 且读数右对齐收口: 空白只出现在第②列内部，而第②列被字数上限（<code>14 / 20</code>）压成了稳定长度 ⇒ <b>洞消失了，剩下的余量是有边界的余量</b>，读作排版松，不读作缺一块。</p>
+<p><b>同一天的第二轮：先把 ① 块的空气收掉，再补一道「职责整段不画」。</b>名字格原来是个死值 <code>120pt</code>，而这一页人均 2~4 个汉字（25.5~51pt）—— 胶囊离名字 <b>70~95pt</b> 全是空白。改成<b>按全页最长那个名字算一次</b>（夹在 <code>[48, 96]</code>：页内对齐不变，短名字那一页自己就贴得近），间隔 <code>16 → 10</code>，① 块 <code>276 → 198~246pt</code>，<b>窗 1053 的第②列 217 → 279pt</b>（额度从 19 个字提到 25 个）。⚠️ <b>胶囊一点没压</b>：中文最长「等回执 · 12 小时」<code>79.7pt</code>，英文「Awaiting report · 2 days」实测 <code>120.9pt</code> —— 140 只给它 19pt 余量，再收就爆。⚠️ 而<b>光收窄治不好那个双省略号</b>：最长那行要 <code>390pt</code>，279 还是不够，所以第三道门（<b>放不下就整段不画职责</b>，见上文「三道门」）才是治它的那一手 —— 收窄在前、判据在后，两件事分工不同。</p>
+<div class="call warn">
+  <div class="lbl">同一次改动里删掉的东西（别以为它们还在）</div>
+  <p>删代码不是顺手: 这几样在卡片墙退役后<b>只剩冒烟在守</b> —— 断言恒绿，而界面根本没画（本仓管这叫<b>假门</b>）。<code>TeamBoardText</code> 的 <code>cardColumns</code> / <code>cardSubtitle</code> / <code>statChips</code> / <code>scopeLines</code> / <code>StatChip</code>，<code>Tune</code> 的 <code>teamCardWidth</code> / <code>teamCardMaxColumns</code> / <code>teamBoardMaxWidth</code> / <code>teamCardPadH</code> / <code>teamCardPadV</code> / <code>teamInspectorHeight</code>（<code>teamCardGap</code> 改名 <code>teamLaneColumnGap</code>）。对应地，冒烟 ㊱ 删掉、㊲ 换成 <code>clipped</code> / <code>ageWord</code> / <code>isStuck</code> 的判据（这三个原来<b>一条门都没有</b>），并造过反例: 把 <code>clipped</code> 的 <code>&gt;</code> 写成 <code>&gt;=</code> ⇒ 恰好 ㊲ 变红。</p>
+  <p>⚠️ <b>页面能独立编译出图，也是这次的一条结构决定</b>: 展示层 <code>TeamLaneBoard</code> 只吃 <code>TeamLanePerson</code>（纯值），不碰 <code>ScheduledTask</code> / <code>ChatStore</code> / 时钟 ⇒ <code>scripts/diag/team_lane_probe.py</code> 能把<b>真源码</b>（不是 HTML 手绘）渲成图，字号、行高、颜色、圆角全部来自 <code>CodexTheme</code> / <code>Tune</code>。boss 的原话: 「改代码你先基于现有的当前真实的UI给我画一版本出来，而不是这种html手绘的版本」。</p>
+</div>
 
 <div class="call warn">
   <div class="lbl">一条前置条件已经过期（P5 落地时核实）</div>
@@ -740,14 +910,14 @@ details.fold[open]>summary{margin-bottom:4px}
     <td>可以（这之前 worker 只能通过域层接口建）</td>
   </tr>
   <tr>
-    <td><b>P5 团队页</b><span class="sub">泳道 · 纯展示</span></td>
-    <td>统计行 + 队伍筛选 + <b>五条等宽泳道</b>（列宽 = 可用宽 ÷ 5，夹在 [118, 150]）+ 下方横条检查器 + 「未归属」区</td>
-    <td>视图层无门 ⇒ <b>亮/暗各看一次</b> + <code>e2e_probe</code> + 词表（亮色算例 P16 已建，见下方那条<em>已过期</em>的前置条件）</td>
+    <td><b>P5 团队页</b><span class="sub">一行泳道 + 名单 · 纯展示</span></td>
+    <td><s>统计行 + 队伍筛选 + 五条等宽泳道（列宽 = 可用宽 ÷ 5，夹在 [118, 150]）+ 下方横条检查器</s> —— <b>2026-12-02 定稿</b>：顶栏一句总量 + <b>一行五列泳道</b>（固定 4×2 个坑，最多 7 人头像 + <code>+N</code>，等回执列带底色）+ <b>按队伍分组的名单</b>（名称+胶囊 / 在干什么·职责 / 三格读数）+ <b>点行就地展开</b>四段（职责说明·模型 / 最近五次 / 台账 / 两个动作）+ 「未归属」区</td>
+    <td>视图层无门 ⇒ <b>亮/暗各看一次</b> + <code>e2e_probe</code> + 词表；展示层能独立编译 ⇒ 另有 <code>scripts/diag/team_lane_probe.py</code> 出真源码图（亮色算例 P16 已建，见下方那条<em>已过期</em>的前置条件）</td>
     <td>可以</td>
   </tr>
   <tr>
     <td><b>P6 打磨</b><span class="sub">可以永远不做</span></td>
-    <td>worker 手动试跑 · main 会话里的派活事件卡（点进 worker 会话） · 检查器的最近五次执行</td>
+    <td>worker 手动试跑 · main 会话里的派活事件卡（点进 worker 会话）<s> · 检查器的最近五次执行</s>（2026-12-02 已随行内展开做完）</td>
     <td>——</td>
     <td>可以</td>
   </tr>
@@ -770,7 +940,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <p>不是"代码写完"，是<b>三件事同时成立</b>：双门禁绿（冒烟 + <code>xcodebuild</code>，各零 warning）+ <b>至少一条新判据造过反例并真的变红</b> + 一次 commit（<b>不打 tag</b>，tag 单独决定）。反例这一条最容易被跳过，而跳过它等于这个阶段的判据全是"看起来对"。</p>
 </div>
 
-<div class="foot">P20 · 2026-11-24 · 单一来源 = 本文件 · 决策来源 = 与 boss 的连续四轮讨论（分级判据 / 派活形态 / 团队页 / 执行计划）</div>
+<div class="foot">P20 · 2026-11-24（团队页三次改版: <b>11-25 泳道 → 11-27 卡片墙 → 12-02 一行泳道 + 名单</b>，当前口径以 §03 为准）· 单一来源 = 本文件 · 决策来源 = 与 boss 的连续四轮讨论（分级判据 / 派活形态 / 团队页 / 执行计划）</div>
 
 </div>
 </body>

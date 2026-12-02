@@ -195,8 +195,8 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
                     .background(CodexTheme.bgChat)
             } else if store.showTeamPanel {
-                // P20 P5: 助理团队页（泳道 · 纯展示）。**不放定时页里当分段** ——
-                // 它是三栏（筛选 / 泳道 / 检查器），定时页是两栏；合在一起会让
+                // P20 P5: 助理团队页（一行泳道 + 名单 · 纯展示）。**不放定时页里当分段** ——
+                // 它是"看"的版面，定时页是"建与改"的列表；合在一起会让
                 // ScheduledView 变成"一个容器 + 两套布局"，而它的职责是"建与改"。
                 TeamBoardView(store: store)
                     .frame(maxWidth: .infinity)

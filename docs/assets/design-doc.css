@@ -230,6 +230,71 @@ details.fold[open]>summary{margin-bottom:4px}
 .mock .card.off{opacity:.55;border-style:dashed}
 .mock .card.warn{border-color:var(--warnbd)}
 
+/* ---------- UI 原型 · 团队页（一行泳道 + 名单，2026-12-02） ----------
+   第三次换主轴。上面一行五列只答**状态**（队伍维度撤到名单分组），
+   下面名单一行一个人 = 名称+胶囊 / 在干什么·职责 / 三格读数。
+   泳道是**固定 4×2 个坑**、跟这一列有几个人无关 —— 空着就空着，
+   那一格的高度是可预期的，不是"缺一块"（旧泳道的病正是"非工作态四条空跑道"）。 */
+.mock .tb{display:flex;align-items:baseline;gap:12px;padding-bottom:10px}
+.mock .tb .tbh{font-size:13px;font-weight:600;color:var(--fg)}
+.mock .tb .tbk{margin-left:auto;font:11px/1 var(--mono);color:var(--faint)}
+.mock .wells{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.mock .well{border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--card)}
+/* 只有「等回执」那一列上底色，而且只在非空时 —— 五列里只有它要人动手。 */
+.mock .well.warn{background:var(--warnbg);border-color:var(--warnbd)}
+.mock .well .wh{display:flex;gap:4px;font:11px/1.4 var(--mono);color:var(--mute);margin-bottom:7px}
+.mock .well.warn .wh{color:var(--warn)}
+.mock .well .wh .whn{color:var(--faint)}
+.mock .well.warn .wh .whn{color:var(--warn);opacity:.65}
+.mock .avs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.mock .av{display:flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0 auto;
+  border:1.5px solid var(--line2);border-radius:50%;background:var(--soft);font-size:12px;line-height:1}
+/* 队伍色只住这一圈描边（不是底色）: emoji 自带颜色，再垫一块彩色圆就是两层色彩打架。 */
+.mock .av.t1{border-color:var(--acc)}
+.mock .av.t2{border-color:var(--info)}
+.mock .av.t3{border-color:var(--ok)}
+.mock .av.t4{border-color:var(--warn)}
+.mock .av.off{opacity:.5}
+/* 第 8 个坑里的 +N: 只回答"还有几个没画出来"，所以不画脸、只给一个数字。 */
+.mock .av.more{border-style:dashed;font:9px/1 var(--mono);color:var(--mute)}
+.mock .sect{display:flex;align-items:baseline;gap:8px;padding:14px 0 4px}
+.mock .sect .sn{font-size:12px;font-weight:500;color:var(--fg)}
+.mock .sect .sk{font:11px/1 var(--mono);color:var(--faint)}
+.mock .rr{padding:0 8px;border-bottom:1px solid var(--line)}
+.mock .rrl{display:grid;grid-template-columns:132px 150px minmax(0,1fr) auto;gap:14px;align-items:center;
+  padding:8px 0;font-size:12px}
+/* 队长竖条: 中性灰, **不是队伍色** —— 队伍已经由"在哪一节下面"回答了。 */
+.mock .rr.lead .rrl{box-shadow:inset 3px 0 0 var(--line2);padding-left:9px;margin-left:-9px}
+.mock .rr .rnm{font-weight:500;color:var(--fg);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mock .rr .rp{font:10.5px/1 var(--mono);text-align:center;padding:5px 0;border-radius:999px;
+  border:1px solid var(--line2);background:var(--soft);color:var(--mute);overflow:hidden;white-space:nowrap}
+.mock .rr .rp.run{color:var(--acc);border-color:var(--accbd);background:var(--accbg)}
+.mock .rr .rp.wait{color:var(--warn);border-color:var(--warnbd);background:var(--warnbg)}
+.mock .rr .rp.que{color:var(--info);border-color:var(--infobd);background:var(--infobg)}
+.mock .rr .rp.off{opacity:.55}
+/* 第②列: 一句里两段 —— 正在干（正文色）/ 职责（更淡）。**两段各有字数上限**，超了就是 … */
+.mock .rr .rtx{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--faint)}
+.mock .rr .rtx b{color:var(--fg);font-weight:400}
+.mock .rr .rnums{display:flex;gap:10px;white-space:nowrap;font:10.5px/1 var(--mono);color:var(--faint)}
+.mock .rr .rnums i{font-style:normal;color:var(--fg)}
+/* 展开面板: 长在**这一行下面**（旧版是屏幕底部一条 200pt 定高横栏 —— 人在上面、读数在下面，眼睛要来回跳）。 */
+.mock .xp{display:grid;grid-template-columns:1.1fr 1.3fr 250px;gap:14px;
+  margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
+.mock .xp .xcol{min-width:0}
+.mock .xp .xh{font:10px/1 var(--mono);color:var(--faint);margin-bottom:5px}
+.mock .xp .xt{font-size:11.5px;line-height:1.55;color:var(--mute)}
+.mock .xp .xm{margin-top:7px;font:10.5px/1.5 var(--mono);color:var(--faint)}
+.mock .xp .xm b{color:var(--mute);font-weight:400}
+.mock .xp .xrun{display:flex;gap:6px;font-size:11px;line-height:1.75}
+.mock .xp .xrun .xa{flex:none;font:10px/1.75 var(--mono);color:var(--faint)}
+.mock .xp .xrun .xg{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--mute)}
+.mock .xp .xrun .xw{flex:none;color:var(--ok)}
+.mock .xp .xrun .xw.bad{color:var(--bad)}
+.mock .xp .xrun .xw.zero{color:var(--faint)}
+.mock .xp .xbtns{display:flex;gap:8px;margin-top:10px}
+.mock .xp .xb{font:11px/1 var(--mono);color:var(--mute);background:var(--card);
+  border:1px solid var(--line2);border-radius:6px;padding:5px 10px}
+
 /* ---------- 窄屏 ---------- */
 @media (max-width:760px){
   .g3,.g2{grid-template-columns:1fr}
