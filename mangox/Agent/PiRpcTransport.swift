@@ -2678,6 +2678,21 @@ final class PiRpcTransport: AgentTransport {
             return { content: [{ type: "text", text: text }], details: undefined };
         }
 
+        // A refusal is NOT an answer. `isError` is the only field pi forwards to
+        // `tool_execution_end` as "this did not work" (see AgentToolResult in
+        // pi-agent-core: "Report a failure without throwing"), so returning a plain
+        // ok() with bad news in it makes the call indistinguishable from a success --
+        // the card then reads "done, 24.5s" and nothing downstream can tell.
+        //
+        // The text is passed through verbatim: the Swift side already turned the error
+        // code into a sentence a person can act on. It used to get a "Could not draw
+        // that: " prefix here, which was only there to supply the verdict that
+        // `isError` now carries -- and which pushed the actual reason past the point
+        // where the UI truncates.
+        function fail(text) {
+            return { content: [{ type: "text", text: text }], details: undefined, isError: true };
+        }
+
         // Framing is one JSON object per line: a request is one line, a reply is one line.
         function ask(sockPath, payload) {
             return new Promise(function (resolve, reject) {
@@ -2762,7 +2777,7 @@ final class PiRpcTransport: AgentTransport {
                         // Second gate -- the first is MangoX not mounting this extension at
                         // all. Reaching here means mount and env disagree, so say so rather
                         // than letting the model retry a tool that cannot work.
-                        return ok("generate_image is not enabled in this session: no "
+                        return fail("generate_image is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
                     }
                     let reply;
@@ -2781,11 +2796,12 @@ final class PiRpcTransport: AgentTransport {
                         throw new Error("the image service sent something that is not an object.");
                     }
                     if (reply.ok !== true) {
-                        // A refusal IS an answer. Hand back MangoX's own wording verbatim:
-                        // it has already turned the error code into something a person can
-                        // act on ("this plan does not include that feature"), and rephrasing
-                        // it here would only lose that.
-                        return ok("Could not draw that: " + (reply.text || "no reason given."));
+                        // A refusal is a **failure**, not an answer. This used to return
+                        // ok() -- see fail() above for why that hid the whole thing.
+                        // The wording is the backend's own: it has already turned the error
+                        // code into something a person can act on ("this plan does not
+                        // include that feature"), and rephrasing it here would only lose it.
+                        return fail(reply.text || "no reason given.");
                     }
                     return ok(typeof reply.text === "string"
                         ? reply.text
@@ -3920,11 +3936,31 @@ final class PiRpcTransport: AgentTransport {
             // 取完即删: 这个字典只为这一行服务, 留着就是随会话单调增长的泄漏。
             let toolName = toolNamesByCallId.removeValue(forKey: callId)
             let parsed = parseToolResult(dict["result"])
+            // 时长**与成败无关**: `agent-loop.js` 的 `executeToolCall` 无论走成功路径还是
+            // catch 都返回 `{ result, isError, durationMs }` 三个字段, 半小时后
+            // `emitToolExecutionEnd` 也三个一起发。原来只在成功分支取它, 于是
+            // "等了 24.5 秒才失败"这条信息在失败时反倒丢了 —— 而那时它才是要紧的。
+            //
+            // ⚠️ 取值用 `NSNumber` 而非 `as? Int`: 契约是 TS `number`（不承诺整数），浮点
+            //    形态也该被采用而不是被丢掉; 两种失败都保持**回落**自算墙钟。
+            // 引擎侧写明 "absent when the tool did not run" ⇒ **缺席是正常语义, 不是异常**。
+            let engineMs = (dict["durationMs"] as? NSNumber)?.intValue
+            let ms = engineMs ?? toolStartAt[callId].map { Int(Date().timeIntervalSince($0) * 1000) }
             if isError {
                 // 失败的 result 也是 AgentToolResult (content[0].text = 真错误文本,
                 // 见 agent-loop.js createErrorToolResult) ⇒ 取真话, 不再一律打印兜底文案。
-                let msg = parsed.text ?? L("工具执行失败")
-                card = card.withPhase(.error(String(msg.prefix(200))))
+                let msg = (parsed.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                // 两处都要写, 少一处就是"原因被截断且无处可看":
+                //   ① 徽标放**一句话**（右侧是 `lineLimit(1)` 的定宽列, 整段塞进去会把
+                //      标题挤没, 而且截断点由 SwiftUI 按可用宽度定 ⇒ 同一句话在不同窗口
+                //      宽度下读到的是不同的半句）;
+                //   ② 全文进 `details` —— 出错时卡片**自动展开**（见 `ToolCallCardView.expanded`）,
+                //      展开区才读得到剩下的部分。原先这里只改 phase 不填 details,
+                //      于是自动展开的是一张**空卡**（没有"输出"区, 也没有盒子）。
+                card.phase = .error(Self.errorHeadline(msg))
+                // 空文本不挂 details: 没内容还画盒子 = 凭空多出 36pt（同 `expandedBody` 那条）。
+                card.details = msg.isEmpty ? [] : [ToolDetail("输出", msg)]
+                card.durationMs = ms
             } else {
                 var rows: [ToolDetail] = []
                 if let out = parsed.text { rows.append(ToolDetail("输出", out)) }
@@ -3950,12 +3986,7 @@ final class PiRpcTransport: AgentTransport {
                 // P12.3: 时长**优先用引擎上报值** —— pi 1.1.0 起 `tool_execution_end` 带
                 // `durationMs`（`Math.round(performance.now() - startedAt)`，**单调时钟**、
                 // 只测 `execute()` 本体）；缺席时回落自算墙钟（含排队 / 流式 / 审批等待 ⇒ 偏大）。
-                // ⚠️ 取值用 `NSNumber` 而非 `as? Int`: 契约是 TS `number`（不承诺整数），
-                // 浮点形态也该被采用而不是被丢掉; 两种失败都保持**回落**。
-                // 引擎侧写明 "absent when the tool did not run" ⇒ **缺席是正常语义, 不是异常**。
-                // 失败分支 (上面 `isError`) 当前不记时长 —— 与改造前一致, 是有意边界。
-                let engineMs = (dict["durationMs"] as? NSNumber)?.intValue
-                let ms = engineMs ?? toolStartAt[callId].map { Int(Date().timeIntervalSince($0) * 1000) }
+                // 现算在两支之前（`isError` 也要它），所以这里直接用。
                 card = card.finalized(details: rows, imagePaths: images, durationMs: ms)
             }
             toolCards[callId] = card
@@ -4807,6 +4838,28 @@ final class PiRpcTransport: AgentTransport {
             out.detailsSummary = Self.flattenDetails(det)
         }
         return out
+    }
+
+    /// 失败徽标上那**一句话**（纯函数, 冒烟直测）。
+    ///
+    /// 为什么需要它: 徽标是右对齐的 `lineLimit(1)` 列（`phaseBadge`）, 整段错误文本塞进去
+    /// 会把左边的标题/命令挤到看不见。切到**第一个句末标点**是"取要点", 属于模型能表达的
+    /// 语义; 而"这一句放不放得下"是布局 —— 归视图的 `Tune.toolPhaseErrorMaxWidth`,
+    /// **不在这里按字数估**。字数与宽度不成比例（同样 16 字, 汉字约 176pt、英文约 105pt）,
+    /// 按字数截会把 `Command exited with code 127` 的尾巴切掉, 而那正是唯一有用的部分。
+    ///
+    /// ⚠️ 只认 `。！？!?` 与换行 —— **不认 `，；,`**: 那几样切出来的是半句话
+    ///    （"MiniMax 的额度用完了" 少个句号仍读得通, "升套餐或" 读不通）。
+    /// ⚠️ 也不认 ASCII `.`: `0.4.3` / `1.5s` 会被腰斩。
+    /// ⚠️ 空文本给兜底文案 —— 徽标留空等于什么都没说, 而那正是这次事故的样子。
+    nonisolated static func errorHeadline(_ msg: String) -> String {
+        let flat = msg.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let head = flat.trimmingCharacters(in: .whitespaces)
+        guard !head.isEmpty else { return L("工具执行失败") }
+        if let end = head.firstIndex(where: { "。！？!?".contains($0) }) {
+            return String(head[...end])
+        }
+        return head
     }
 
     /// `details` 折成一行可读文本 (`key=value · key.sub=1`)。

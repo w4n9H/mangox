@@ -453,10 +453,15 @@ struct ToolCallCardView: View {
                 .foregroundStyle(CodexTheme.toolError)
             }
         case .error(let msg):
+            // 整段原因会写在这里（`PiRpcTransport.errorHeadline` 只截到第一句, 全文在下面
+            // 的输出区）。给一个**宽度上界**: 没有它, 一句 60 字的额度提示会把左边的标题
+            // 与命令整个挤没 —— 而那一行本来是要说明"哪个工具出了什么事"的。
             Text(msg)
                 .font(CodexTheme.fontMonoXs)
                 .foregroundStyle(CodexTheme.toolError)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: Tune.toolPhaseErrorMaxWidth, alignment: .trailing)
         case .queued:
             Text(tool.phase.label)
                 .font(CodexTheme.fontMonoXs)

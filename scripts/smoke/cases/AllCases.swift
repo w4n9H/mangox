@@ -34,6 +34,7 @@ extension SmokeMain {
             caseModelPin,
             caseFollowBeats,
             caseFoldRule,
+            caseTailRule,
             caseTimeline,
             caseKnowledgeWeight,
             caseTurnBill,

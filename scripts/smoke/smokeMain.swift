@@ -952,11 +952,17 @@ struct SmokeMain {
             pi.handleRPCLine(#"{"type":"tool_execution_end","toolCallId":"d-non","toolName":"bash","result":{"content":[{"type":"text","text":"x"}],"details":{}},"isError":false}"#)
             check(lastTool(sink).flatMap { $0 }?.durationMs != nil,
                   "T-TOOL 无 durationMs 键 (1.0.x / 工具没跑) ⇒ 回落自算")
-            // 失败分支当前不记时长 —— **有意边界**, 将来补它时要改这条
+            // 失败也记时长 —— 2026-12-02 改口径。原来是"有意边界", 依据是"引擎在 catch
+            // 分支也给 durationMs, MangoX 尚未消费"; 现在消费了, 因为**"等了 24.5 秒才失败"
+            // 这条信息在失败时比在成功时更要紧**（额度用完那次, 界面上只剩一个灰色的秒数,
+            // 与"画完了"一模一样）。`agent-loop.js` 里 `{result, isError, durationMs}` 三个
+            // 字段无论成败都一起返回、一起发, 所以这不是"猜"出来的时长。
             pi.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"d-err","toolName":"bash","args":{}}"#)
             pi.handleRPCLine(#"{"type":"tool_execution_end","toolCallId":"d-err","toolName":"bash","result":{"content":[{"type":"text","text":"boom"}],"details":{}},"isError":true,"durationMs":999}"#)
-            check(lastTool(sink).flatMap { $0 }?.durationMs == nil,
-                  "T-TOOL 失败卡不记时长 (有意边界: 引擎在 catch 分支也给 durationMs, MangoX 尚未消费)")
+            check(lastTool(sink).flatMap { $0 }?.durationMs == 999,
+                  "T-TOOL 失败卡也记时长 (实测 \(String(describing: lastTool(sink).flatMap { $0 }?.durationMs)))")
+            check(detail(lastTool(sink).flatMap { $0 }, "输出") == "boom",
+                  "T-TOOL 失败也把全文挂进 details（徽标只放第一句, 剩下的要有处可看）")
 
             // ⑦ 流式 partialResult: 也是 AgentToolResult, 且是**快照**(整行替换)
             pi.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"r8","toolName":"bash","args":{"command":"long"}}"#)

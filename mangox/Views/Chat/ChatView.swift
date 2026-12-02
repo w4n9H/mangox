@@ -175,6 +175,33 @@ enum ChatFoldRule {
     }
 }
 
+/// 这一轮的**尾巴**（图卡 / html 卡 / 操作栏 + 账单）该不该从正文下面挪到组末 —— 纯函数，
+/// 判据只住这里（同 `ChatFoldRule` 的理由：散在投影里就只能靠像素探针守，而探针不进仓库）。
+///
+/// 触发条件（2026-12-02 boss 截图）：**这一轮以工具卡收尾** —— 模型在最后一次工具调用之后
+/// 再没说过一句话。额度用完、回合被掐断都长这样，但它跟额度**无关**：任何"工具收尾"的轮
+/// 都会中招（那天只是额度用完让它没能再开口）。
+///
+/// 中招时的样子：正文在中间，而尾巴全挂在"最后一段正文"下面 ⇒ 5 次 `imageGen` 排在
+/// 「复制/分享 · 00:40 · 5 次调用」**下面**，操作栏夹在整轮中间 —— 读起来像"答案讲完了，
+/// 然后又冒出东西"。
+enum ChatTailRule {
+    /// - Parameters:
+    ///   - hostId: 尾巴的宿主（组内最后一段 assistant 正文）；nil = 这一组没有正文 ⇒ 没有尾巴
+    ///   - lastId: 组内**最后一条**消息
+    ///   - 后两个参数与账单同一套判据（`isLastGroup` / `store.isStreaming`）
+    static func shouldMoveTail(hostId: UUID?, lastId: UUID?,
+                               isLastGroup: Bool, turnRunning: Bool) -> Bool {
+        guard let hostId, let lastId else { return false }
+        // 组末就是那段正文 ⇒ 原地不动（这是绝大多数轮：正文收尾 —— 形态必须与改前一致）
+        guard hostId != lastId else { return false }
+        // 还没落定 ⇒ 先别动。流式期间挪，操作栏会在正文与工具行之间来回跳，
+        // 而收尾正文一到它又跳回去 —— 那比错位更难读。
+        if isLastGroup && turnRunning { return false }
+        return true
+    }
+}
+
 /// 内容底读数的**引用盒子** —— 语义见 `ChatView.lastBottomY` 上那段注释。
 ///
 /// 判据: 改这里的字段**不许**让视图失效 ⇒ 必须是 class（引用语义）。
@@ -858,6 +885,8 @@ struct ChatView: View {
     private enum ChatBlockID: Hashable {
         case row(UUID)
         case receipt(UUID)
+        /// 轮末的尾巴（图卡 / html 卡 / 操作栏 + 账单）被挪到组末时的那一块。
+        case turnTail(UUID)
     }
 
     /// `headTaken` = 这一行的**作者小标 / 回合首间距已被收据接管**，渲染时不许再画一次。
@@ -869,10 +898,13 @@ struct ChatView: View {
     private enum ChatBlock: Identifiable {
         case row(MessageRow, headTaken: Bool)
         case receipt(ToolRun, authorHead: Bool, turnStart: Bool, isExpanded: Bool)
+        /// 这一轮的尾巴，**排在组末**（不在正文下面）。触发条件见 `tailMoved`。
+        case turnTail(ChatMessage)
         var id: ChatBlockID {
             switch self {
             case .row(let r, _): return .row(r.message.id)
             case .receipt(let run, _, _, _): return .receipt(run.id)
+            case .turnTail(let m): return .turnTail(m.id)
             }
         }
     }
@@ -901,9 +933,20 @@ struct ChatView: View {
         /// ⚠️ 与 html 那项的差别是"一个" vs "一组" —— 每张图都是一次独立的调用、独立的一笔钱，
         ///    只显示最后一张等于把另外两张的钱画掉了却让人看不见。
         let imageCards: [UUID: ImageCardHint]
+        /// 这一轮的尾巴要**挪到组末**的宿主（正文）消息 id。
+        ///
+        /// 触发条件（2026-12-02 boss 截图）：**这一轮以工具卡收尾** —— 模型在工具之后再没
+        /// 说过一句话（额度用完、回合被掐断都长这样）。此时"最后一段正文"在中间，而图卡 /
+        /// html 卡 / 操作栏 + 账单全挂在它下面 ⇒ 5 次 `imageGen` 排到了账单**后面**，
+        /// 操作栏夹在整轮中间，读起来像"答案讲完了，然后又冒出东西"。
+        ///
+        /// ⚠️ 与额度无关，任何"工具收尾"的轮都这样；额度不够只是让模型没能再开口的常见原因。
+        /// ⚠️ 只在**这一轮已落定**时才挪（同账单的判据）：流式期间挪来挪去会让操作栏
+        ///    在正文与工具行之间来回跳，而收尾正文一到它又跳回去。
+        let tailMoved: Set<UUID>
 
         static let empty = ProjectedChat(blocks: [], bills: [:], children: [:],
-                                        htmlPreviews: [:], imageCards: [:])
+                                        htmlPreviews: [:], imageCards: [:], tailMoved: [])
     }
 
     private var projectedChat: ProjectedChat {
@@ -944,9 +987,37 @@ struct ChatView: View {
         var out: [ChatBlock] = []
         out.reserveCapacity(rows.count)
 
+        let lastGroup = groups.count - 1
+
+        // 轮末产物的宿主 = 组内**最后一段 assistant 正文**（图卡 / html 卡 / 操作栏 + 账单
+        // 都挂在它上面：它们只画在有正文的消息里，所以宿主不可能是工具卡）。
+        //
+        // ⚠️ 它**未必是组末那一条**：这一轮以工具卡收尾时（模型在工具之后再没说话），
+        //    正文在中间 ⇒ 尾巴全插到了工具行**前面**。2026-12-02 boss 截图就是这个：
+        //    5 次 `imageGen` 排在「复制/分享 · 00:40 · 5 次调用」**下面**，操作栏夹在整轮
+        //    中间。⇒ 这种组把尾巴挪到组末（`tailMoved`）。
+        var hostByGroup: [Int: ChatMessage] = [:]
+        for (gi, group) in groups.enumerated() {
+            for row in group.reversed() where row.message.role == .assistant {
+                if case .text = row.message.content { hostByGroup[gi] = row.message; break }
+            }
+        }
+        var tailMoved: Set<UUID> = []
+
         for (gi, group) in groups.enumerated() {
             let keepOpen = ChatFoldRule.keepOpen(index: gi, count: groups.count,
                                                  tailIsLoneUserRow: awaitingReply)
+            // 尾巴该不该挪到组末 —— 判据在 `ChatTailRule`（纯函数, 冒烟能变红）。
+            let movedHost: ChatMessage? = {
+                let host = hostByGroup[gi]
+                guard ChatTailRule.shouldMoveTail(hostId: host?.id,
+                                                  lastId: group.last?.message.id,
+                                                  isLastGroup: gi == lastGroup,
+                                                  turnRunning: store.isStreaming)
+                else { return nil }
+                return host
+            }()
+            if let movedHost { tailMoved.insert(movedHost.id) }
             // 嵌套调用（codemode 的 `tools.bash(...)`）在本层**没有自己的行** —— 它们画在父卡
             // 的展开区里。⚠️ 判据是 `attached`（真挂上了父卡），**不是** `parentId != nil`：
             // 按后者判，一处挂错就是那一行从界面上消失；按前者判，挂不上就照常露出来。
@@ -958,6 +1029,7 @@ struct ChatView: View {
                 out.append(contentsOf: group.enumerated()
                     .filter { !isNested($0.offset) }
                     .map { ChatBlock.row($0.element, headTaken: false) })
+                if let movedHost { out.append(.turnTail(movedHost)) }
                 continue
             }
             var runAt: [Int: ToolRun] = [:]
@@ -1001,13 +1073,16 @@ struct ChatView: View {
                     i += 1
                 }
             }
+            // 尾巴排在**这一组的最后一个块**之后 —— 组末是工具卡时它才真正落在整轮末尾。
+            // 组末本来就是那段正文时 `movedHost` 是 nil，尾巴照旧画在正文下面（形态不变）。
+            if let movedHost { out.append(.turnTail(movedHost)) }
         }
 
         // ── 轮末的账 ───────────────────────────────────────────────
         // 宿主 = 该组**最后一条 assistant 正文**（不是"最后一条消息"）：账单要贴在
         // "讲完的那段话"下面，而那段话才是 footer 工具条的主人。
-        // 组末若是工具卡（模型崩在工具后面、没有收尾正文）⇒ 这一组没有宿主 ⇒ 没有账单。
-        // 一处残缺好过一处撒谎。
+        // 组末若是工具卡（模型崩在工具后面、没有收尾正文）⇒ 尾巴**挪到组末**（见 `tailMoved`），
+        // 而不是像原来那样原地留在中间、把账单顶到 5 条工具行上面。
         var bills: [UUID: TurnBill] = [:]
         // 2026-11-26: 这一轮写过 html ⇒ 在宿主下面挂一张预览卡。**只有最后一轮真渲染**
         // （`isLive`）—— 理由见 `HtmlPreview.swift` 文件头 ①：LazyVStack 会销毁屏外行，
@@ -1016,7 +1091,6 @@ struct ChatView: View {
         // P21 批 4: 这一轮画出来的图 —— 与 html 同一个宿主、同一套"轮末才上屏"判据。
         var imageCards: [UUID: ImageCardHint] = [:]
         let sid = store.selectedConversationId
-        let lastGroup = groups.count - 1
         for (gi, group) in groups.enumerated() {
             guard let host = group.last(where: { row in
                 guard row.message.role == .assistant,
@@ -1048,7 +1122,8 @@ struct ChatView: View {
             }
         }
         return ProjectedChat(blocks: out, bills: bills, children: children,
-                             htmlPreviews: htmlPreviews, imageCards: imageCards)
+                             htmlPreviews: htmlPreviews, imageCards: imageCards,
+                             tailMoved: tailMoved)
     }
 
     /// `You` / `MangoX` 是**角色标签, 原样保留英文**（与 Chat / Trace 同族，见 `Tune.authorLabelSpacing`）。
@@ -1066,6 +1141,9 @@ struct ChatView: View {
             ForEach(proj.blocks) { block in
                 switch block {
                 case .row(let row, let headTaken):
+                    // 这一轮的尾巴被挪到组末了 ⇒ 正文这边**不许再画一遍**
+                    // （否则操作栏出现两次、账单算两次）。
+                    let tailHere = !proj.tailMoved.contains(row.message.id)
                     VStack(alignment: .leading, spacing: Tune.authorLabelSpacing) {
                         // P16 §03 改动六 · 2026-10-14 boss 拍板: 回合**首行**的作者锚点。
                         // 参考图的解法正是「每回合一枚小标 + 用户消息一个整栏浅灰块」—— 少了小标,
@@ -1073,10 +1151,11 @@ struct ChatView: View {
                         // ⚠️ `headTaken` 时**不画**：收据已经替这行挂过小标了。
                         if row.isAuthorHead && !headTaken { authorLabel(isUser: row.message.role == .user) }
                         MessageBlockView(message: row.message, store: store,
-                                         bill: proj.bills[row.message.id],
+                                         bill: tailHere ? proj.bills[row.message.id] : nil,
                                          children: proj.children[row.message.id] ?? [],
-                                         htmlPreview: proj.htmlPreviews[row.message.id],
-                                         imageHint: proj.imageCards[row.message.id])
+                                         htmlPreview: tailHere ? proj.htmlPreviews[row.message.id] : nil,
+                                         imageHint: tailHere ? proj.imageCards[row.message.id] : nil,
+                                         showsTail: tailHere)
                     }
                     // 回合首间距同理：收据那一步已经加过了，这里再加就是双份。
                     .padding(.top, (row.isTurnStart && !headTaken)
@@ -1099,6 +1178,17 @@ struct ChatView: View {
                     .padding(.top, turnStart ? Tune.chatMessageSpacing - Tune.chatBlockSpacing : 0)
                     .id(block.id)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+                case .turnTail(let host):
+                    // 只画尾巴（图卡 / html 卡 / 操作栏 + 账单），正文已经在上面那一行画过。
+                    // ⚠️ 不挂 `authorLabel`、不加回合首间距：它属于宿主那段话，不是新的一轮。
+                    MessageBlockView(message: host, store: store,
+                                     bill: proj.bills[host.id],
+                                     htmlPreview: proj.htmlPreviews[host.id],
+                                     imageHint: proj.imageCards[host.id],
+                                     tailOnly: true)
+                        .id(block.id)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
 
@@ -1335,6 +1425,11 @@ struct MessageBlockView: View {
     var htmlPreview: HtmlPreviewHint? = nil
     /// 这一轮画出来的图（P21 批 4）—— 同宿主。**它排在 html 前面渲染**（见 body 里那条注释）。
     var imageHint: ImageCardHint? = nil
+    /// 要不要画尾巴（图卡 / html 卡 / 操作栏 + 账单）。`false` = 尾巴被挪到组末去了，
+    /// 由那一块 `.turnTail` 画 —— 不关掉的话尾巴会出现两次、账单算两次。
+    var showsTail: Bool = true
+    /// 只画尾巴、不画正文。`.turnTail` 那一块用它：正文已经在上面那行画过了。
+    var tailOnly: Bool = false
     @State private var hovering: Bool = false
     /// P7-M6c: 大图预览 (sheet, 不开独立 NSWindow — P4.2 尺寸控制坑)。
     @State private var previewAttachment: Attachment?
@@ -1352,32 +1447,49 @@ struct MessageBlockView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            // ⚠️ P16 §03 改动三：用户消息的附件挪进了整栏块**内**（见 `userBubble`）——
-            //    这里只留给非用户消息（助手消息理论上不带附件，但这条通用路径保持原样）。
-            if message.role != .user, let atts = message.attachments, !atts.isEmpty {
-                attachmentRow(atts)
+            if !tailOnly {
+                // ⚠️ P16 §03 改动三：用户消息的附件挪进了整栏块**内**（见 `userBubble`）——
+                //    这里只留给非用户消息（助手消息理论上不带附件，但这条通用路径保持原样）。
+                if message.role != .user, let atts = message.attachments, !atts.isEmpty {
+                    attachmentRow(atts)
+                }
+                content
             }
-            content
-            // P21 批 4: 这一轮画出来的图 —— **排在 html 上面**，顺序写死。
-            //
-            // 理由（§06）: **视觉先于阅读**，而且固定顺序让人记得住位置。按产生时间排会让
-            // 位置每次都变，"我上次看到的那张图在这儿"就再也不成立了。
-            if let imageHint {
-                ImageCard(hint: imageHint, store: store)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-            }
-            // 这一轮的 html 产物（2026-11-26）—— **夹在正文和账单之间**。
-            //
-            // 位置是 boss 定的（第一版放在最末、账单下面，被否）: 正文讲的是"我做了什么"，
-            // 卡就是那件事**本身**，两者要连着看；而账单（footer 右侧那个 chip）是"花了多少"，
-            // 属于收尾信息。卡放到账单后面会被那行小字隔开，读起来像附注。
-            if let htmlPreview, let root = store.activeProjectPath, !root.isEmpty {
-                HtmlPreviewCard(hint: htmlPreview, root: root)
-                    .padding(.top, 10)
-                    .padding(.bottom, 6)
-            }
-            if let raw = rawText {
+            if tailOnly || showsTail { tail }
+        }
+        .onHover { hovering = $0 }
+        .sheet(item: $previewAttachment) { att in
+            attachmentPreview(att)
+        }
+    }
+
+    /// 这一轮的**尾巴**：图卡 → html 卡 → 「复制 / 分享 / 记忆 / 重新生成」+ 账单。
+    ///
+    /// ⚠️ 单独抽出来是因为它**未必贴在正文下面**：这一轮以工具卡收尾时，尾巴要排到组末、
+    ///    工具行之后（见 `ChatView.projectedChat` 的 `tailMoved`）。原来它硬编码在 body 里，
+    ///    于是 5 次 `imageGen` 全排到了账单下面（2026-12-02 boss 截图）。
+    ///    拆成"正文"与"尾巴"两块之后，位置由投影决定，渲染这边不掺和。
+    @ViewBuilder private var tail: some View {
+        // P21 批 4: 这一轮画出来的图 —— **排在 html 上面**，顺序写死。
+        //
+        // 理由（§06）: **视觉先于阅读**，而且固定顺序让人记得住位置。按产生时间排会让
+        // 位置每次都变，"我上次看到的那张图在这儿"就再也不成立了。
+        if let imageHint {
+            ImageCard(hint: imageHint, store: store)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+        }
+        // 这一轮的 html 产物（2026-11-26）—— **夹在正文和账单之间**。
+        //
+        // 位置是 boss 定的（第一版放在最末、账单下面，被否）: 正文讲的是"我做了什么"，
+        // 卡就是那件事**本身**，两者要连着看；而账单（footer 右侧那个 chip）是"花了多少"，
+        // 属于收尾信息。卡放到账单后面会被那行小字隔开，读起来像附注。
+        if let htmlPreview, let root = store.activeProjectPath, !root.isEmpty {
+            HtmlPreviewCard(hint: htmlPreview, root: root)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+        }
+        if let raw = rawText {
                 // 这一行**同时**装两样东西 —— 左：「复制 / 分享 / 记忆 / 重新生成」（hover 才现）,
                 // 右：这一轮的账（常驻）。
                 //
@@ -1403,11 +1515,6 @@ struct MessageBlockView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-        .onHover { hovering = $0 }
-        .sheet(item: $previewAttachment) { att in
-            attachmentPreview(att)
-        }
     }
 
     // MARK: - 附件 (P7-M6c: 缩略图行 + 大图预览; replay 从 events 同源渲染)

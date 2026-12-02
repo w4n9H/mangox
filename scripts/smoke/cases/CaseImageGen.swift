@@ -108,6 +108,18 @@ extension SmokeMain {
               "T-IMG ①反例: 提示词照旧转发（不是把整个 payload 砍了）")
         check(source.contains("const SOCK_ENV = \"\(PiRpcTransport.imageSockEnvKey)\""),
               "T-IMG ①socket 的 env 名两边逐字一致")
+        // ⚠️ 2026-12-02 事故：额度用完时扩展回的是 `ok(...)`（**成功形状**，没有 `isError`）
+        //    ⇒ pi 判成功 ⇒ 传输层走 `finalized` ⇒ 界面只剩一个灰色的 `24.5s`。
+        //    一轮要 5 张、成了 3 张，欠的那两张与"画完了"在界面上一模一样，原因一个字没有。
+        //    ⇒ 判据是**失败分支必须是失败形状**。文本断言只能管这一半（扩展不参与 Swift
+        //    编译），"它真能改变流向"那一半在 ⑫ 用一行 `isError:true` 的事件真断言。
+        check(source.contains("function fail(") && source.contains("return fail(")
+                && source.contains("isError: true"),
+              "T-IMG ①失败分支是**失败形状**（fail() + isError）—— 回 ok() 就等于把失败说成成功")
+        // 反例：那层英文前缀是**为了补"这是失败"才有的**，`isError` 接手后它就只剩坏处
+        // —— 把中文结论推到截断点之后（实测徽标一行只放得下十几字）。
+        check(!source.contains("Could not draw that"),
+              "T-IMG ①不再用英文前缀冒充失败（含义已由 isError 承担）")
         // 超时必须大于 Swift 侧那个，否则这道闸永远看不见（同 computer 那条）。
         // 解析源码里那个字面量，而不是在这里再抄一个数 —— 抄了就变成第二真源。
         let declared = Int(source.components(separatedBy: "const IMAGE_WAIT_MS = ")
@@ -556,6 +568,59 @@ extension SmokeMain {
         } else {
             check(false, "T-IMG ⑪纯 429 必须被判成失败")
         }
+
+        // ── ⑫ 失败必须落成 .error，不是 .done ─────────────────────────────────
+        // 2026-12-02 boss 截图：一轮要 5 张图，第 4、5 张额度用完，界面上那两行只剩一个
+        // 灰色的 `24.5s` —— 与"画完了"一模一样。①组只能断言源码里有 `isError`；这一组
+        // 断言**它真能改变流向**，以及失败时"原因在哪看、时长还在不在"。
+        final class ESink: AgentTransportDelegate {
+            var events: [AgentEvent] = []
+            func transport(_ t: any AgentTransport, didEmit event: AgentEvent) { events.append(event) }
+            func transport(_ t: any AgentTransport, didFailEngineWithDiagnosis d: String) {}
+        }
+        let tp = PiRpcTransport()
+        let sink = ESink()
+        tp.delegate = sink
+        tp.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"g1","toolName":"generate_image","args":{"prompt":"一只猫"}}"#)
+        // 后端 `ImageGenServer` 回的就是这一整句（`face.title + "。" + face.detail`）。
+        let quota = "MiniMax 的额度用完了。这个月的 Token Plan 用量到顶了 —— 升套餐或买积分才能继续；给账户充值不会让它恢复"
+        tp.handleRPCLine(#"{"type":"tool_execution_end","toolCallId":"g1","toolName":"generate_image","result":{"content":[{"type":"text","text":"\#(quota)"}],"details":{}},"isError":true,"durationMs":24500}"#)
+        let failed = sink.events.compactMap { e -> ToolCall? in
+            if case .toolUpdated(let c) = e { return c }
+            return nil
+        }.last
+        if case .error(let head) = failed?.phase {
+            // 徽标 = 第一句原话（不是兜底文案、也不是全部文字，全文见下面那条）
+            check(head == "MiniMax 的额度用完了。",
+                  "T-IMG ⑫失败落成 .error 且徽标是第一句原话（实测「\(head)」）")
+        } else {
+            check(false, "T-IMG ⑫失败必须落成 .error，实测 \(String(describing: failed?.phase))")
+        }
+        check(failed?.durationMs == 24500,
+              "T-IMG ⑫失败也记时长（原来只有成功分支记，实测 \(String(describing: failed?.durationMs))）")
+        // 两个字段同源（同一条 details 行）⇒ 并成一条：键变了渲染层就不分节，值变了就没处看
+        check(failed?.details.count == 1
+                && failed?.details.first?.key == "输出"
+                && failed?.details.first?.value == quota,
+              "T-IMG ⑫全文进 details 且键沿用「输出」（徽标只留一句，剩下的必须有处可看）")
+        check(failed?.imagePaths.isEmpty == true, "T-IMG ⑫失败不产缩略图（欠的那张没有文件）")
+
+        // `errorHeadline` 是一张边界表 —— 四个输入各断一条会变成恒真的碎块，并成一条。
+        // 它只管**断句**，不管放不放得下（宽度上限归 `Tune.toolPhaseErrorMaxWidth`）。
+        let headlineCases: [(String, String, String)] = [
+            ("", L("工具执行失败"), "空文本 ⇒ 兜底（徽标留空 = 什么都没说）"),
+            ("第一行\n第二行", "第一行", "多行只取第一行"),
+            ("版本 0.4.3 起不再支持。", "版本 0.4.3 起不再支持。", "ASCII `.` 不是句末（否则 0.4.3 被腰斩）"),
+            ("Command exited with code 127", "Command exited with code 127",
+             "无句末标点就整行照给（按字数硬截会切掉 `code 127`）"),
+        ]
+        var headlineBad: [String] = []
+        for (input, want, why) in headlineCases {
+            let got = PiRpcTransport.errorHeadline(input)
+            if got != want { headlineBad.append("\(why): 实测「\(got)」") }
+        }
+        check(headlineBad.isEmpty,
+              "T-IMG ⑫errorHeadline 断句表 —— " + (headlineBad.isEmpty ? "4 例全对" : headlineBad.joined(separator: " / ")))
 
         MiniMaxImage.clearCacheForTesting()
         SecretVault.resetForSmoke()
