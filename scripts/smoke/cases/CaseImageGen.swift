@@ -622,6 +622,39 @@ extension SmokeMain {
         check(headlineBad.isEmpty,
               "T-IMG ⑫errorHeadline 断句表 —— " + (headlineBad.isEmpty ? "4 例全对" : headlineBad.joined(separator: " / ")))
 
+        // ── ⑬ 提示词不许被截断 ────────────────────────────────────────────────
+        // 2026-12-02 boss 报：生图后复制提示词，出来的是"…, soft rounded f" —— 正好 **120 字**。
+        // 根因是 `String(head.title.prefix(120))` 写在 `toolHead()` **之后**：那个函数里
+        // 逐个工具说清了谁该截谁不许截（生图那条明写"不截断"，理由正是「复制提示词 / 改提示词
+        // 都读它」），到这里一刀切 120 把契约推翻了。
+        // ⚠️ **图本身没受影响** —— 画的时候用的是工具的完整参数；坏的是卡片标题这份副本。
+        // ⚠️ 两条路径都要断：`toolcall_end`（权威参数）与 `tool_execution_start`（真执行），
+        //    漏一条就有一半的卡还是截断的。
+        let longPrompt = String(repeating: "一只猫坐在窗台上，", count: 30)   // 270 字 >> 120
+        check(longPrompt.count > 120, "T-IMG ⑬前提: 样本比上限长 (实测 \(longPrompt.count) 字)")
+        let tpTitle = PiRpcTransport()
+        let sinkTitle = ESink()
+        tpTitle.delegate = sinkTitle
+        func lastTitle() -> String? {
+            sinkTitle.events.compactMap { e -> ToolCall? in
+                if case .toolUpdated(let c) = e { return c }
+                return nil
+            }.last?.title
+        }
+        tpTitle.handleRPCLine(#"{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","toolCall":{"id":"p1","name":"generate_image","arguments":{"prompt":"\#(longPrompt)"}}}}"#)
+        let viaEnd = lastTitle()
+        tpTitle.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"p2","toolName":"generate_image","args":{"prompt":"\#(longPrompt)"}}"#)
+        let viaStart = lastTitle()
+        check(viaEnd == longPrompt && viaStart == longPrompt,
+              "T-IMG ⑬两条路径的 title 都是完整提示词 (toolcall_end \(viaEnd?.count ?? -1) 字 / "
+              + "execution_start \(viaStart?.count ?? -1) 字, 应为 \(longPrompt.count))")
+        // 反例：上限**没有**被整体撤掉 —— 别的工具（codemode 的 title 是整段脚本）照旧截 120，
+        // 否则野生 title 会把 events 载荷吹大。
+        check(PiRpcTransport.cappedTitle(String(repeating: "x", count: 300), toolName: "bash").count == 120
+                && PiRpcTransport.cappedTitle(String(repeating: "x", count: 300),
+                                              toolName: "generate_image").count == 300,
+              "T-IMG ⑬上限只对生图豁免 (别的工具仍 120)")
+
         MiniMaxImage.clearCacheForTesting()
         SecretVault.resetForSmoke()
         // 用例自己造的夹具目录由 `report()` 统一清（见 README 那条纪律）。

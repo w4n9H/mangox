@@ -3854,7 +3854,7 @@ final class PiRpcTransport: AgentTransport {
                 var card = toolCards[callId]
                     ?? ToolCall(kind: kind, title: name, command: nil, phase: .queued)
                 card.kind = kind
-                card.title = String(head.title.prefix(120))
+                card.title = Self.cappedTitle(head.title, toolName: name)
                 card.command = head.command
                 toolCards[callId] = card
                 emit(.toolUpdated(card))
@@ -3894,7 +3894,7 @@ final class PiRpcTransport: AgentTransport {
             // 永不落定 + 同一调用两张卡, 轨迹里被连续同类分组误并)
             var card = ToolCall(id: toolCards[callId]?.id ?? UUID(),
                                 kind: kind,
-                                title: String(head.title.prefix(120)),
+                                title: Self.cappedTitle(head.title, toolName: name),
                                 command: head.command,
                                 phase: .running)
             // 嵌套调用（codemode 的 `tools.bash(...)`）: 记父卡, 由视图画进父卡里面
@@ -4561,6 +4561,26 @@ final class PiRpcTransport: AgentTransport {
     /// 卡头两列 (title / command) 的**唯一**推导处 —— `toolcall_end` 与 `tool_execution_start`
     /// 都调它。两处各写一套必然分叉 (前者是"参数已定", 后者是"开始执行"), 分叉后的症状是
     /// 卡片在两步之间**跳一下**、或者审批时看到的命令和随后执行的不是一条。
+    /// 卡片标题要不要砍 —— **只砍非生图**。
+    ///
+    /// 这个 120 上限本意是防一个野生 `title` 把 `events` 载荷吹大（codemode 的 title 是**整段
+    /// 脚本**）。问题出在它被写在了 `toolHead()` **之后**：`toolHead` 里已经逐个工具说清了
+    /// "谁该截、谁不许截"（computer 的 60、delegate 的 40、生图的**不截断**），到这里一刀切
+    /// 120，把那条契约无条件推翻。
+    ///
+    /// 症状（2026-12-02 boss 报）：`generate_image` 的 title 被砍到 120 字，而
+    /// `ImageCardItem.prompt`（「复制提示词」「改提示词」读的就是它）要求的是**原文** ⇒
+    /// 复制出去是一句断在 `soft rounded f` 的废提示词，改提示词也从半句开始改。
+    /// ⚠️ **图本身没受影响** —— 画的时候用的是工具的完整参数，只有卡片标题这一份副本被砍了。
+    ///    "图有问题还是复制有问题" 两个都不是，是第三处：存下来的标题。
+    ///
+    /// ⚠️ 判据钉在**工具名**上（同 `toolHead` 里那些分支），不写成 `kind == .imageGen` ——
+    ///    kind 是渲染档，名字才是"这个参数的含义是什么"的依据。
+    nonisolated static func cappedTitle(_ title: String, toolName: String? = nil) -> String {
+        if let n = toolName, imageToolNames.contains(n) { return title }
+        return String(title.prefix(120))
+    }
+
     private static func toolHead(kind: ToolKind, name: String, args: [String: Any])
         -> (title: String, command: String?) {
         let cmd = args["command"] as? String
