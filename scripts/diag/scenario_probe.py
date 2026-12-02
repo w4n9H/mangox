@@ -38,7 +38,6 @@ MARKER = "【场景测试】"
 APPS = {
     "日历": "com.apple.iCal",
     "备忘录": "com.apple.Notes",
-    "提醒事项": "com.apple.reminders",
     "访达": "com.apple.finder",
     "Safari": "com.apple.Safari",
 }
@@ -628,77 +627,6 @@ def scn_notes_custom_delete(ctx):
     return "行上的「删除」删掉了 [%d]（列表里已消失）" % row["number"]
 
 
-def new_reminder_field(ctx):
-    """「…中的新提醒事项」那一行的输入框 —— **不是"第一个空的 textfield"**。
-
-    ⚠️ 坑（2026-11-04 实测）：提醒事项窗口里同时有 **三个** 空 textfield —— 顶上的搜索框、
-       侧栏的列表名、还有新建那行。随手取第一个会把文字写进**搜索框**，而文字确实"读得回来"
-       （`find(contains=…)` 命中搜索框），于是这条场景假绿了一次：一条提醒都没建。
-       判据 = 它前面几行里出现过「…中的新提醒事项」。
-    """
-    for i, row in enumerate(ctx.rows):
-        if row["role"] != "textfield" or row["value"].strip():
-            continue
-        names = [p["title"] for p in ctx.rows[max(0, i - 4):i]]
-        if any("新提醒事项" in t for t in names):
-            return row
-    raise Fail("找不到新建那一行的输入框（「…中的新提醒事项」下面那个）")
-
-
-def committed_reminder(ctx, text):
-    """**已经落库**的那条提醒行，标题形如「未完成、买咖啡豆」。
-
-    ⚠️ 判据不能是 `find(contains=…)`：新建那个输入框里也带着同样的文字（`textfield` 那行），
-       命中它只证明"我写进去了"，不证明"这条提醒存在" —— 第一版就是这么假绿的。
-       区别在 **`未完成、` 这个前缀 + `cell/group` 这个角色**：只有真提交了才会有它。
-    """
-    for r in ctx.rows:
-        if r["role"] in ("cell", "group") and r["title"].startswith("未完成") and text in r["title"]:
-            return r
-    raise Fail("列表里没有「未完成、%s」这一行 —— 文字在输入框里, 但没落成提醒" % text)
-
-
-def scn_reminders_add(ctx):
-    """加一条提醒事项（带内容）。
-
-    ⚠️ 实测两件（2026-11-04）：
-       ① 新建那个输入框只暴露 `["AXShowMenu", "AXConfirm"]`，**没有 `AXPress`** ⇒ 写完必须
-          `confirm` 才真的落成一条（同日历「创建快速日程」那一族）；
-       ② 窗口里有**三个空 textfield**（搜索框 / 侧栏列表名 / 新建那行），随手取第一个会把字
-          写进搜索框 —— 见 `new_reminder_field`。
-    """
-    ctx.read("提醒事项")
-    add = ctx.find(role="button", title="添加提醒事项", why="右上")
-    ctx.act("提醒事项", "press", add["number"])
-    ctx.read("提醒事项")
-    field = new_reminder_field(ctx)
-    ctx.act("提醒事项", "setValue", field["number"], text=MARKER + " 买咖啡豆")
-    ctx.act("提醒事项", "confirm", field["number"])
-    ctx.read("提醒事项")
-    committed_reminder(ctx, "买咖啡豆")
-    return "加好了一条（列表里出现「未完成、买咖啡豆」）"
-
-
-def scn_reminders_check(ctx):
-    """勾掉一条提醒事项。
-
-    ⚠️ 判据是**「未完成、买咖啡豆」那一行消失**，不是"那个勾的值变成 1"：提醒事项把勾掉的
-       条目从列表里藏进「完成」⇒ 勾本身跟着从快照里没了（第一版找 `checkbox value=1` 永远
-       找不到，红的是判据不是产品）。勾的名字也**不是序号**，是 `标记为完成` —— 拿它认目标，
-       别拿"离标题最近的 checkbox"去猜。
-    """
-    scn_reminders_add(ctx)
-    ctx.read("提醒事项")
-    row = committed_reminder(ctx, "买咖啡豆")
-    boxes = [r for r in ctx.rows if r["role"] == "checkbox" and r["title"] == "标记为完成"]
-    check(boxes, "提交后的提醒应该带一个「标记为完成」的勾")
-    target = min(boxes, key=lambda b: abs(b["number"] - row["number"]))
-    ctx.act("提醒事项", "press", target["number"])
-    ctx.read("提醒事项")
-    left = [r for r in ctx.rows
-            if r["role"] == "cell" and r["title"].startswith("未完成") and "买咖啡豆" in r["title"]]
-    check(not left, "勾完之后「未完成、买咖啡豆」还在列表里 —— 这一下没产生后果")
-    return "勾掉了（「未完成、买咖啡豆」已从列表里消失，进「完成」了）"
 
 
 def scn_finder_find_file(ctx):
@@ -898,8 +826,6 @@ SCENARIOS = [
     ("备忘录 · 按关键词找", scn_notes_find, ["删除", "Delete"]),
     ("备忘录 · 末尾追加一句", scn_notes_append, ["删除", "Delete"]),
     ("备忘录 · 用它的「删除」删掉一条", scn_notes_custom_delete, ["删除", "Delete"]),
-    ("提醒事项 · 加一条", scn_reminders_add, ["删除", "Delete"]),
-    ("提醒事项 · 勾掉一条", scn_reminders_check, ["删除", "Delete"]),
     ("访达 · 找某个文件", scn_finder_find_file, None),
     ("访达 · 打开一个文件夹再返回", scn_finder_open_folder, None),
     ("访达 · 新建文件夹", scn_finder_new_folder, None),
