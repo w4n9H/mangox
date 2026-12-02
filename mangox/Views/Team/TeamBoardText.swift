@@ -172,31 +172,75 @@ enum TeamBoardText {
     /// 为什么不用字数估: 第②列是中英混排（`跑 0.4.2 全量冒烟`、`Kev 在等槽位`），
     /// 英文和数字只有汉字的三到四成宽。按字数算会把"放得下"判成"放不下"，
     /// 于是本该露出来的职责被整段吞掉 —— 而这个函数的唯一用处就是决定吞不吞。
-    static func lineWidth(_ s: String, fontSize: CGFloat = Tune.teamLaneBodySize) -> CGFloat {
+    static func lineWidth(_ s: String, fontSize: CGFloat = Tune.teamLaneBodySize,
+                          weight: NSFont.Weight = .regular) -> CGFloat {
         guard !s.isEmpty else { return 0 }
-        let font = NSFont.systemFont(ofSize: fontSize)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: weight)
         return (s as NSString).size(withAttributes: [.font: font]).width
     }
 
-    /// 第②列里，「· 职责」那半句还画不画（2026-12-02 boss 定的 A 案）。
+    /// 按**宽度**裁一段文字（不是按字数）。
     ///
-    /// 判据 = **扣掉「正在干」之后，剩下的宽度够不够 8 个汉字**。
-    /// 阈值住在 `Tune.teamLaneDutyMinChars`，为什么是 8 也写在那边。
+    /// 为什么需要它: 第②列能用多宽是**量出来的**（`columnTwoWidth`），而能放多少字取决于中英
+    /// 文比例 —— 同样 487pt，中文放得下 42 个字，`Web Search, Compute` 那种放得下 60 多。
+    /// 按字数裁两边都会裁错: 中文留一大片空白（2026-12-02 boss 截图里那块红框就是这个），
+    /// 英文又切得太早。
     ///
-    /// `columnWidth == nil` = 还没量到内容宽（首帧）⇒ **先按"画"处理**。
-    /// 首帧本来就还没上屏，判成"不画"反而会在宽度收敛的那一刻闪一下。
-    /// 传 `0`（窗口窄到没有第②列）则一律不画。
+    /// ⚠️ 尾部一律补 `…`，判据是**补完之后**仍然放得下（所以先扣掉省略号自己的宽度）。
+    /// ⚠️ 连一个字都放不下时返回 `…` 而不是空串 —— 空串会让那一格读成"这个人没有数据"
+    ///    （同 `clipped(_:max:)` 的判据）。
+    static func clippedToWidth(_ s: String, width: CGFloat,
+                               fontSize: CGFloat = Tune.teamLaneBodySize,
+                               weight: NSFont.Weight = .regular) -> String {
+        guard !s.isEmpty, width > 0 else { return "" }
+        if lineWidth(s, fontSize: fontSize, weight: weight) <= width { return s }
+        let ellipsis = "…"
+        let room = width - lineWidth(ellipsis, fontSize: fontSize, weight: weight)
+        guard room > 0 else { return ellipsis }
+        // 二分: 找"放得下的最长前缀"。逐字减在长职责上是 O(n) 次 NSFont 测量。
+        var lo = 0
+        var hi = s.count
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if lineWidth(String(s.prefix(mid)), fontSize: fontSize, weight: weight) <= room {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        return lo == 0 ? ellipsis : String(s.prefix(lo)) + ellipsis
+    }
+
+    /// 第②列那一行的**切法**：`正在干 · 职责` 按宽度分，不按字数。
     ///
-    /// ⚠️ 这个判据**只回答"职责露不露"**，不回答"露多长" —— 露多长由
-    ///    `clipped(_:max:)` 的字数上限和 `lineLimit(1)` 两道门管，二者别混。
-    static func dutyFits(doing: String, in columnWidth: CGFloat?) -> Bool {
-        guard let columnWidth else { return true }
-        guard columnWidth > 0 else { return false }
-        guard !doing.isEmpty else { return true }   // 没有「正在干」⇒ 整列都归职责
-        let used = lineWidth(doing) + lineWidth(Tune.teamLaneDotSeparator)
-        // 汉字方块宽 = 字号，所以 8 个汉字 = 8 × 字号，不必再过一遍 NSFont。
-        let need = CGFloat(Tune.teamLaneDutyMinChars) * Tune.teamLaneBodySize
-        return columnWidth - used >= need
+    /// 结论只有三种，**最多一个省略号**（这是这个函数的全部目的）:
+    ///   · 「正在干」+ 分隔 + 职责最少额度都放得下 ⇒ 保留完整的「正在干」，
+    ///     剩下的宽度全给职责（职责可能被尾部截一次 —— 那也只有一个省略号）;
+    ///   · 「正在干」自己就超宽 ⇒ 只截它，**职责整段不画**。前两道门只能把职责截短，
+    ///     截到剩两三个字时一行会出现两个省略号（`… · 设计稿配色与暗…`），
+    ///     读的人得先分辨"这行是不全还是就这么多"（2026-12-02 A 案）;
+    ///   · 剩下的宽度不够 `teamLaneDutyMinChars` 个汉字 ⇒ 职责也不画（半截比不画更脏）。
+    ///
+    /// `width == nil` = 首帧还没量到内容宽 ⇒ 退回**旧的字数上限**
+    /// （`Tune.teamLaneDoingMaxChars` / `…DutyMaxChars`）先画出来，宽度收敛后的第二帧再按真宽度算。
+    /// 传 `0`（窄到没有第②列）⇒ 职责不画、正在干照画（与改前的 `dutyFits(in: 0)` 同结论）。
+    static func doingDutyLine(doing: String, duty: String, in width: CGFloat?,
+                              fontSize: CGFloat = Tune.teamLaneBodySize)
+        -> (doing: String, duty: String) {
+        guard let width else {
+            return (clipped(doing, max: Tune.teamLaneDoingMaxChars),
+                    clipped(duty, max: Tune.teamLaneDutyMaxChars))
+        }
+        guard width > 0 else { return (doing, "") }
+        guard !duty.isEmpty else { return (clippedToWidth(doing, width: width, fontSize: fontSize), "") }
+        let sep = doing.isEmpty ? 0 : lineWidth(Tune.teamLaneDotSeparator, fontSize: fontSize)
+        let doingW = lineWidth(doing, fontSize: fontSize)
+        // 汉字方块宽 = 字号，所以 N 个汉字 = N × 字号，不必再过一遍 NSFont。
+        let reserve = CGFloat(Tune.teamLaneDutyMinChars) * fontSize
+        if doingW + sep + reserve <= width {
+            return (doing, clippedToWidth(duty, width: width - doingW - sep, fontSize: fontSize))
+        }
+        return (clippedToWidth(doing, width: width, fontSize: fontSize), "")
     }
 
     // MARK: 第②列的宽度账
@@ -343,14 +387,18 @@ enum TeamBoardText {
     ///     自然就贴得近。代价: 谁把某个助理改成很长的名字，整页①块会变宽一点（罕见事件，
     ///     而且那本来就该是编辑器里的事）。
     ///
-    /// 中文字宽按 `Tune.teamLaneNameCharW`（= 字号 12.5）估，左右共留 6pt 余量；
+    /// 中文字宽**实测**（`NSFont`，字重与视图一致），左右共留 6pt 余量；
     /// 上下夹在 `[teamLaneNameMinWidth, teamLaneNameMaxWidth]` —— 上限之外的名字尾部截断。
-    /// ⚠️ 拉丁字母按同一个字宽估是**偏宽**的（"Kev" 只有 21.9pt，却按 3 个字 = 37.5 算），
-    ///    这个方向是安全的: 宽一点不会截断，窄了才会。
+    ///
+    /// ⚠️ 2026-12-02 第三轮: 原来是 `6 + 字数 × 12.5`。那个式子两端都错 ——
+    ///    对拉丁名**高估近 2 倍**（`DataVisualization` 实测 103.6pt，估成 218.5pt），
+    ///    而上限 96 又把它砍掉一半 ⇒ 队里两个英文名一起被截成 `DataVisualiza…`。
+    ///    现在直接量: 谁最宽就是谁，量出来多少给多少（上限仍是 150 兜底）。
     static func nameColumnWidth(_ names: [String]) -> CGFloat {
-        let chars = names.map(\.count).max() ?? 0
-        let need = 6 + CGFloat(chars) * Tune.teamLaneNameCharW
-        return min(Tune.teamLaneNameMaxWidth, max(Tune.teamLaneNameMinWidth, need))
+        let widest = names.map {
+            lineWidth($0, fontSize: Tune.teamLaneNameFontSize, weight: .medium)
+        }.max() ?? 0
+        return min(Tune.teamLaneNameMaxWidth, max(Tune.teamLaneNameMinWidth, widest + 6))
     }
 
     // MARK: 统计行
@@ -417,6 +465,12 @@ struct TeamCardStat: Equatable {
     var tokenLabel: String { TeamBoardText.tokenLabel(tokens) }
     /// 交活数: 0 显示 `—`（与 token 同一条理由 —— 没交过就是没交过，写 `0` 会被读成"交了但记成 0"）。
     var doneLabel: String { doneDelegations > 0 ? "\(doneDelegations)" : "—" }
+    /// 回合数: 0 也显示 `—`。
+    ///
+    /// ⚠️ 2026-12-02 补的: 原来直接写 `"\(turns)"`，于是同一行读成
+    ///    `— token · 0 回合 · 交活 —` —— **两个 `—` 夹着一个 `0`**。而这两组数只有一种
+    ///    同时为零的原因（没跑过），同一件事给出两种写法，读的人得先判断哪个是真的。
+    var turnsLabel: String { turns > 0 ? "\(turns)" : "—" }
 
     // ⚠️ 曾经有过一个 `isQuiet`（三项全零）用来"待命卡省掉那一行"，2026-11-27 已删:
     //    boss 的判据是**版式不许随状态变形** —— 同一张卡今天一句话、明天三格，

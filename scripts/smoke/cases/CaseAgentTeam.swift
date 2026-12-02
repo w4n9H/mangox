@@ -913,12 +913,13 @@ extension SmokeMain {
               + " (实测 \(dirtyFace ?? "nil"))")
 
 
-        // ══ ㊲（2026-12-02）名单第②栏: 两段的**字数上限** + 时长 + 「卡住」 ════════════
-        // boss: 「正在干嘛和职责要设置显示的长度上限，超过了就是 xxxx……」⇒ 14 字 / 20 字。
+        // ══ ㊲（2026-12-02）名单第②栏: 切法 + 时长 + 「卡住」 ══════════════════════
+        // boss: 「正在干嘛和职责要设置显示的长度上限，超过了就是 xxxx……」⇒ 最初按 14 / 20 个字。
         //
-        // ⚠️ 为什么按**字数**而不靠 `lineLimit` 截: `lineLimit` 按**可用宽度**截，而两段共享
-        //    一块弹性宽度 —— 同一个人今天写 24 字、明天写 30 字，右端那三格读数就跟着左右挪。
-        //    字数上限把"这一行长什么样"锁死（`Tune.teamLaneDoingMaxChars` / `…DutyMaxChars`）。
+        // ⚠️ 2026-12-02 第三轮改成**按宽度**（`doingDutyLine`）: 字数与可用宽度无关，
+        //    于是宽窗口下白白浪费、窄窗口下又得靠 `lineLimit` 二次截；而且同样 279pt，
+        //    中文放得下 24 个字、`Web Search, Compute` 放得下 40 多。字数上限**只剩首帧兜底**
+        //    （`in: nil`，还没量到内容宽），所以那两条断言守的是"兜底不许是空、也不许是无穷"。
         //
         // 四个点四个独立的失败模式，缺一个就有一条能悄悄坏的路径:
         //   ① **恰好等于上限** ⇒ 不许截（判据是 `>` 而不是 `>=`，写反了每行末尾都多一个 …）
@@ -949,23 +950,32 @@ extension SmokeMain {
                                             now: now35, thresholdHours: Tune.teamLaneStuckHours)
         let stuckRunning = TeamBoardText.isStuck(.running(since: now35.addingTimeInterval(-5 * 86_400)),
                                                  now: now35, thresholdHours: Tune.teamLaneStuckHours)
-        // ⑤ 第②栏的**第三道门**: 宽度不够时「职责」整段不画（2026-12-02 A 案）。
-        //    前两道门只能把职责截短，截到只剩两三个字时一行会出现**两个省略号**
-        //    （`… · 设计稿配色与暗…`），读的人得先分辨"这行是不全还是就这么多"。
-        //    判据用**真宽度账**（内容 797 = 窗 1053 − 侧栏 256）与**真文案**:
-        //    同一个「小雨」在窄档不画、在宽档（内容 1024）画 —— 两档结论必须不同，
-        //    否则这个函数是恒真的（那就成了假门）。
+        // ⑤ 第②栏的**切法**：按**宽度**分，一行最多一个省略号（2026-12-02 第三轮）。
+        //
+        // 判据用**真宽度账**（内容 797 = 窗 1053 − 侧栏 256）与**真文案**: 同一句话在窄档
+        // 只留「正在干」、在宽档两段都在 —— 两档结论必须不同，否则这个函数是恒真的（假门）。
+        //
+        // ⭐ 第三条（`idle`）是 boss 截图那个 bug 的判据: 「正在干」为空时职责**按宽度吃满整列**。
+        //    改前它被 `teamLaneDutyMaxChars = 20` 砍死，487pt 的列里只写 255pt，
+        //    右边空着 232pt —— 用户看到的就是"这行断了、后面一片空白"。
+        //    现在整段 34 个字在 506pt 里**一个省略号都没有**，而旧上限 20 会砍掉 14 个字。
         let colNarrow = TeamBoardText.columnTwoWidth(contentWidth: 797, nameColumnWidth: 48)
         let colWide = TeamBoardText.columnTwoWidth(contentWidth: 1024, nameColumnWidth: 48)
-        let rainDoing = TeamBoardText.clipped("要你定：配色对不上怎么办，是先改设计稿还是先改代码",
-                                              max: capDoing)
-        let zheDoing = TeamBoardText.clipped("改登录页的空态文案", max: capDoing)
-        let fitNarrow = TeamBoardText.dutyFits(doing: rainDoing, in: colNarrow)
-        let fitWide = TeamBoardText.dutyFits(doing: rainDoing, in: colWide)
-        let fitShort = TeamBoardText.dutyFits(doing: zheDoing, in: colNarrow)
-        let fitIdle = TeamBoardText.dutyFits(doing: "", in: colNarrow)
-        let fitUnmeasured = TeamBoardText.dutyFits(doing: rainDoing, in: nil)
-        let fitZero = TeamBoardText.dutyFits(doing: rainDoing, in: 0)
+        let rainDoing = "要你定：配色对不上怎么办，是先改设计稿还是先改代码"
+        let zheDoing = "改登录页的空态文案"
+        let dutyShort = "配色与暗色两套板"
+        let narrow = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: colNarrow)
+        let wide = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: colWide)
+        let short = TeamBoardText.doingDutyLine(doing: zheDoing, duty: dutyShort, in: colNarrow)
+        let idleDuty = "管理助理，负责合理调度手下的执行助理干活，并汇总每日结论交给老板过目"
+        let idle = TeamBoardText.doingDutyLine(doing: "", duty: idleDuty, in: colWide)
+        // 短「正在干」+ 长职责 ⇒ 只截职责那一段（这是"一行最多一个省略号"的另一半）
+        let shortLong = TeamBoardText.doingDutyLine(doing: zheDoing, duty: idleDuty, in: colNarrow)
+        let zeroCol = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: 0)
+        // 首帧（还没量到内容宽）: 退回**字数上限**。两条都要 —— 短职责**原样通过**（不许加 …），
+        // 长职责**被砍到 20 字并补 …**。只断言后者会漏掉"上限变成了恒截"。
+        let noWidth = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: nil)
+        let noWidthLong = TeamBoardText.doingDutyLine(doing: rainDoing, duty: idleDuty, in: nil)
         check(clipExact.count == capDoing && !clipExact.hasSuffix("…")
               && clipOver.count == capDoing && clipOver.hasSuffix("…")
               && clipEmoji.count == capDoing && clipEmoji.hasSuffix("…")
@@ -976,8 +986,25 @@ extension SmokeMain {
               && !stuck23 && stuck25 && !stuckRunning
               && Tune.teamLaneDoingMaxChars == 14 && Tune.teamLaneDutyMaxChars == 20
               && colNarrow == 279 && colWide == 506
-              && !fitNarrow && fitWide && fitShort && fitIdle && fitUnmeasured && !fitZero,
-              "T-TEAM ㊲(2026-12-02)名单第②栏: 字数上限 \(capDoing)/\(Tune.teamLaneDutyMaxChars)"
+              // 窄档: 「正在干」自己就超宽 ⇒ 只截它，职责让位（一个省略号）
+              && narrow.doing.hasSuffix("…") && narrow.duty.isEmpty
+              // 宽档: 两段都放得下 ⇒ 都不带省略号
+              && wide.doing == rainDoing && wide.duty == dutyShort
+              // 窄档但两段都短 ⇒ 一个字都不许截（"按宽度"不等于"一律截一点"）
+              && short.doing == zheDoing && short.duty == dutyShort
+              // 窄档 + 短「正在干」+ 长职责 ⇒ 只截职责，而且只有一个省略号
+              && shortLong.doing == zheDoing && shortLong.duty.hasSuffix("…")
+              && shortLong.duty.count < idleDuty.count && !shortLong.doing.hasSuffix("…")
+              // ⭐ 截图那个 bug: 没有「正在干」时职责吃满整列（34 字全画，旧上限 20 会砍掉 14 个）
+              && idle.duty == idleDuty && idle.duty.count > Tune.teamLaneDutyMaxChars
+              && zeroCol.duty.isEmpty
+              // 首帧兜底: 字数是上限而不是恒截 —— 短的照原样、长的砍到 20 补 …
+              && noWidth.doing.count == capDoing && noWidth.duty == dutyShort
+              && noWidthLong.doing.count == capDoing
+              && noWidthLong.duty.count == Tune.teamLaneDutyMaxChars
+              && noWidthLong.duty.hasSuffix("…"),
+              "T-TEAM ㊲(2026-12-02)名单第②栏: 首帧兜底 \(capDoing)/\(Tune.teamLaneDutyMaxChars) 字,"
+              + " 量到宽之后按宽度分"
               + " (恰好等于上限不截 / 超一个字截到 max-1 补 … / 按 Character 数所以 🐱 算一个字"
               + " / max≤1 只留 …) — 实测 \(clipExact.count) / \(clipOver.count) / \(clipEmoji.count)"
               + " / \(clipEmpty.isEmpty ? "空" : clipEmpty) / \(clipTiny);"
@@ -986,9 +1013,15 @@ extension SmokeMain {
               + " (实测 \(ageRun59 ?? "nil") / \(ageRun60 ?? "nil") / \(ageRun23h ?? "nil")"
               + " / \(ageQueued ?? "nil") / \(ageIdleLong ?? "nil")"
               + " / 卡住 \(stuck23)/\(stuck25)/\(stuckRunning));"
-              + " 第②列窄档 \(Int(colNarrow))pt 宽档 \(Int(colWide))pt,"
-              + " 职责整段不画的判据(窄档不画/宽档画/短的照画/空闲照画/未量到先画/零宽不画)"
-              + " = \(fitNarrow)/\(fitWide)/\(fitShort)/\(fitIdle)/\(fitUnmeasured)/\(fitZero)")
+              + " 第②列窄档 \(Int(colNarrow))pt 宽档 \(Int(colWide))pt, 一行最多一个省略号:"
+              + " 窄档只截「正在干」\(narrow.doing.count)/\(narrow.duty.count)、宽档两段都在"
+              + " \(wide.doing.count)/\(wide.duty.count)、两段都短就都不截"
+              + " \(short.doing.count)/\(short.duty.count)、只截职责那一段"
+              + " \(shortLong.doing.count)/\(shortLong.duty.count)、"
+              + " 空闲时职责整段画出来 \(idle.duty.count) 字(旧上限 \(Tune.teamLaneDutyMaxChars) 会砍掉"
+              + " \(max(0, idle.duty.count - Tune.teamLaneDutyMaxChars)) 个)、"
+              + " 零宽 \(zeroCol.duty.count)、首帧短的照原样 \(noWidth.doing.count)/\(noWidth.duty.count)、"
+              + "首帧长的砍到 \(noWidthLong.doing.count)/\(noWidthLong.duty.count)")
 
         // ══ ㊳（2026-11-25）"自己起的那一轮"也算在跑 —— 补的是**没有派活单**的那条路 ══════
         // boss 实机对比: worker 走满 已排上 → 在跑 → 等回执 → 空闲，而 main 的卡一动不动。

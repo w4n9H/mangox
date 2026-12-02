@@ -154,7 +154,7 @@ func render(_ dark: Bool, _ windowWidth: CGFloat, _ path: String) {
                                   //    `onPreferenceChange` 触发的重新布局不会来第二帧，
                                   //    真机那条量宽的路径在离屏渲染里走不通。给的是**内容区实宽**，
                                   //    与真机量到的同一个数（同一个 `frame(width:)`），
-                                  //    此后视图与探针走同一个 `columnTwoWidth` 与 `dutyFits`。
+                                  //    此后视图与探针走同一个 `columnTwoWidth` 与 `doingDutyLine`。
                                   overrideContentWidth: content)
             .environment(\.colorScheme, dark ? .dark : .light)
         let renderer = ImageRenderer(content: board.frame(width: content))
@@ -184,29 +184,41 @@ func numbers(_ windowWidth: CGFloat) -> String {
     // 报出来 295 而实际 279 —— 16pt 就够让最长那行多吞一个半字，而图上看不出来。
     let doing = TeamBoardText.columnTwoWidth(contentWidth: content, nameColumnWidth: nameW)
     let inner = content - Tune.teamBoardHPadding * 2
-    let col = (inner - Tune.teamLaneColumnGap * 4) / 5
+    let col = (inner - Tune.teamLaneColumnGap * CGFloat(TeamStage.allCases.count - 1))
+        / CGFloat(TeamStage.allCases.count)
     return "窗 \(Int(windowWidth)) → 内容 \(Int(content)) · 名字格 \(Int(nameW))pt"
         + " · 第②列 \(Int(doing))pt"
         + " · 泳道每列 \(Int(col))pt"
 }
 
-/// 这一档下，**哪些行会整段不画职责**（A 案的实际影响面）。
+/// 这一档下，第②列每一行**实际会被怎么切** —— 直接调真函数（`doingDutyLine`）。
+///
 /// 不报数量报名单: "丢 3 行"看不出丢的是不是最该看的那三行。
+/// 三桶分开报是因为读起来差得远: 「正在干被截」是**主角没说完**，比职责被截更该管。
+/// ⚠️ 「职责不画」与「职责截短」是**互斥**的（同一个函数返回两种结果），别加成两次。
 @MainActor
 func dutyReport(_ windowWidth: CGFloat) -> String {
     let content = windowWidth - Tune.sidebarWidth
     let nameW = TeamBoardText.nameColumnWidth(sections.flatMap { $0.people.map(\.name) })
     let colW = TeamBoardText.columnTwoWidth(contentWidth: content, nameColumnWidth: nameW)
-    var dropped: [String] = []
+    var noDuty: [String] = []
+    var cutDuty: [String] = []
+    var cutDoing: [String] = []
     for s in sections {
         for p in s.people {
-            let doing = TeamBoardText.clipped(p.doing, max: Tune.teamLaneDoingMaxChars)
-            if !TeamBoardText.dutyFits(doing: doing, in: colW) { dropped.append(p.name) }
+            // 与视图同一个入参（空职责在这里补成一个 `—`，否则两边算的不是同一行）。
+            let duty = p.duty.isEmpty ? "—" : p.duty
+            let parts = TeamBoardText.doingDutyLine(doing: p.doing, duty: duty, in: colW)
+            if parts.doing != p.doing { cutDoing.append(p.name) }
+            if parts.duty.isEmpty { noDuty.append(p.name) }
+            else if parts.duty != duty { cutDuty.append(p.name) }
         }
     }
-    return dropped.isEmpty
-        ? "职责全画（0 行降级）"
-        : "不画职责 \(dropped.count) 行: \(dropped.joined(separator: " / "))"
+    var bits: [String] = []
+    if !noDuty.isEmpty { bits.append("职责不画 \(noDuty.count) 行: " + noDuty.joined(separator: " / ")) }
+    if !cutDuty.isEmpty { bits.append("职责截短 \(cutDuty.count) 行: " + cutDuty.joined(separator: " / ")) }
+    if !cutDoing.isEmpty { bits.append("正在干截短 \(cutDoing.count) 行: " + cutDoing.joined(separator: " / ")) }
+    return bits.isEmpty ? "第②列全长放得下（0 行被切）" : bits.joined(separator: "\n   ")
 }
 
 MainActor.assumeIsolated {

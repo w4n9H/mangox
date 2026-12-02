@@ -177,7 +177,7 @@ struct TeamLaneBoard: View {
     /// 为什么需要这个口子: `ImageRenderer` 是**单帧**渲染 —— 量宽走的是
     /// `PreferenceKey` → `@State` → 下一帧重新布局，而离屏渲染不会来第二帧。
     /// 探针直接给宽度，视图和探针随后**调同一个** `TeamBoardText.columnTwoWidth`
-    /// 与同一个 `dutyFits` 判据，所以这条近路不会让图与真机分家。
+    /// 与同一个 `doingDutyLine` 切法，所以这条近路不会让图与真机分家。
     var overrideContentWidth: CGFloat? = nil
 
     @State private var expanded: UUID?
@@ -334,9 +334,14 @@ struct TeamLaneBoard: View {
         .padding(.vertical, Tune.teamLanePadV)
         .frame(maxWidth: .infinity, minHeight: Tune.teamLaneWellHeight, alignment: .topLeading)
         .background {
-            RoundedRectangle(cornerRadius: CodexTheme.radius)
-                .fill(stage == .awaiting && !list.isEmpty
-                      ? CodexTheme.teamLaneAwaitBg : CodexTheme.bgElevated)
+            // ⚠️ **空列不画底框**（2026-12-02 第三轮）。列头已经写着「在跑 0」，
+            //    再铺一块 72pt 高的灰框是同一个事实说两遍 —— 而代价是四个空列并排时
+            //    一屏 1/6 的面积是空灰（boss 截图）。
+            //    `minHeight` 保留 ⇒ 五列的列头与基线照旧对齐，只是没有内容的地方不画底。
+            if !list.isEmpty {
+                RoundedRectangle(cornerRadius: CodexTheme.radius)
+                    .fill(stage == .awaiting ? CodexTheme.teamLaneAwaitBg : CodexTheme.bgElevated)
+            }
         }
     }
 
@@ -507,38 +512,32 @@ struct TeamLaneBoard: View {
     /// ⚠️ 没有"正在"那半句时（空闲 / 停用 / 还没起跑）**不画那个占位破折号** ——
     ///    直接给职责。留一个 `—` 在前面会让"他没在干"读成"这一格缺数据"。
     ///
-    /// ⚠️ **恒一行**（`lineLimit(1)`），这是第二道门，与字数上限不重叠:
-    ///    字数上限管的是**宽窗口**（34 字在 522pt 里放得下），而最窄窗口（窗 1053）
-    ///    第②列只有 **279pt**（`TeamBoardText.columnTwoWidth` 算的）⇒ 全长那句会被
-    ///    SwiftUI 自己折成两行。一折行，同一个列表里就有一行高一行矮（实测 1053 档：
-    ///    整页从 970pt 涨到 1085pt，米粒一行、小满两行），而"逐行对齐"是这一页的立身之本。
-    ///    两道门的分工: 上限保**节奏**（宽度不决定行长），`lineLimit(1)` 保**高度**（宽度不决定行高）。
-    ///
-    /// ⚠️ **第三道门:「职责」整段不画**（2026-12-02 boss 定的 A 案）。
-    ///    前两道门只能把职责截**短**，截到只剩两三个字时会出现一行两个省略号:
-    ///    `要你定：配色对不上怎么办，… · 设计稿配色与暗…` —— 读的人得先分辨
-    ///    "这行是不全，还是它本来就这么多"。所以宽度扣掉「正在干」之后不够 8 个汉字时，
-    ///    连分隔符带职责**一起去掉**，只留「正在干」一个省略号。
-    ///    判据（含 8 的依据）在 `TeamBoardText.dutyFits`，这里只负责执行。
+    /// ⚠️ **恒一行**（`lineLimit(1)`）—— 判据是**高度**，与切法不重叠:
+    ///    折行会让同一个列表里出现一行高一行矮（实测 1053 档：整页从 970pt 涨到 1085pt，
+    ///    米粒一行、小满两行），而"逐行对齐"是这一页的立身之本。切法负责"这行有多满"，
+    ///    `lineLimit(1)` 负责"这行多高"，两者互不代替。
     private func doingLine(_ p: TeamLanePerson) -> some View {
-        // 两段都先按**字数**截，再交给排版 —— 顺序不能反:
-        // 先排后截的话，那行已经按全长排过一次，省略号会出现在被 `lineLimit` 吃掉之后。
-        let doing = TeamBoardText.clipped(p.doing, max: Tune.teamLaneDoingMaxChars)
-        let dutyText = p.duty.isEmpty
-            ? "—"
-            : TeamBoardText.clipped(p.duty, max: Tune.teamLaneDutyMaxChars)
-        let showDuty = TeamBoardText.dutyFits(doing: doing, in: columnTwoWidth)
+        // 切法住在 `TeamBoardText.doingDutyLine`（**按宽度**，不按字数）—— 视图这边只上色。
+        //
+        // ⚠️ 2026-12-02 第三轮: 原来是"两段各按字数截 + 第三道门判职责露不露"。
+        //    字数上限与可用宽度无关，于是 487pt 的列里只放 20 个汉字（255pt），
+        //    右边空着 232pt —— boss 截图里那块红框就是它（裁了字却没让出空间）。
+        //    现在按**量出来的**宽度分，同一列能放约 42 个字，空白自己就没了。
+        //    三道门合并成一个纯函数，保证**一行里最多一个省略号**。
+        let parts = TeamBoardText.doingDutyLine(doing: p.doing,
+                                                duty: p.duty.isEmpty ? "—" : p.duty,
+                                                in: columnTwoWidth)
         // 职责压到 `teamLaneDuty`（比 textMuted 再淡半档）: 深色下 primary 与 tertiary 只差
         // 3A3A41 的亮度，两段挤在一行里几乎分不出谁是主角（2026-12-02 出图看出来的）。
-        let doingPart = Text(doing).foregroundStyle(CodexTheme.textPrimary)
-        let dutyPart = Text(dutyText).foregroundStyle(CodexTheme.teamLaneDuty)
+        let doingPart = Text(parts.doing).foregroundStyle(CodexTheme.textPrimary)
+        let dutyPart = Text(parts.duty).foregroundStyle(CodexTheme.teamLaneDuty)
         let dotPart = Text(Tune.teamLaneDotSeparator).foregroundStyle(CodexTheme.textMuted)
         // 空串而不是"没画" —— 空闲那一行也要**从同一个 x 开始**排职责，
         // 拿掉这半句会让职责左移 40pt，16 行里 5 行缩进不同，比不画还乱。
         // （那是"职责还在只是位置不同"的情形；职责整段不画时这条不适用，整列只剩「正在干」。）
-        let line: Text = !showDuty
+        let line: Text = parts.duty.isEmpty
             ? doingPart                                   // 分隔符也不留，孤零零一个「·」更怪
-            : (doing.isEmpty ? dutyPart : doingPart + dotPart + dutyPart)
+            : (parts.doing.isEmpty ? dutyPart : doingPart + dotPart + dutyPart)
         return line
             .font(.system(size: Tune.teamLaneBodySize))
             .lineLimit(1)
@@ -574,9 +573,15 @@ struct TeamLaneBoard: View {
         let num = quiet ? CodexTheme.textMuted : CodexTheme.textPrimary
         let label = CodexTheme.textTertiary
         return HStack(spacing: 14) {
+            // 三格**各自定宽**（不是自然宽 + 整块右对齐）。自然宽时
+            // `41.2k token / 128 回合` 与 `— token / — 回合` 的格子左边缘每行都不一样 ——
+            // 那正是当初给胶囊定宽 140 治的"锯齿列"，读数块没道理再犯一次。
             statCell(p.stat.tokenLabel, L("token"), num: num, label: label)
-            statCell("\(p.stat.turns)", L("回合"), num: num, label: label)
+                .frame(width: Tune.teamLaneStatTokenW, alignment: .trailing)
+            statCell(p.stat.turnsLabel, L("回合"), num: num, label: label)
+                .frame(width: Tune.teamLaneStatTurnsW, alignment: .trailing)
             statCell(p.stat.doneLabel, L("交活"), num: num, label: label, labelFirst: true)
+                .frame(width: Tune.teamLaneStatDoneW, alignment: .trailing)
         }
     }
 

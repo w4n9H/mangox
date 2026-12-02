@@ -4,7 +4,7 @@
 不是聊天框。你说「保证 CI 是绿的」，它每天自己去看，回来告诉你哪儿坏了、怎么修，<b>等你点头再动手</b>。</p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.4.3-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-0.4.4-orange">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14.8%2B-blue">
   <img alt="arch" src="https://img.shields.io/badge/arch-arm64-lightgrey">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-green">
@@ -197,6 +197,7 @@ open MangoX.app
 - 没有手动压缩入口，什么时候压缩由 pi 自己定
 - 英文界面缺项会回落成中文 key（不报错），词表对账在 `gen_strings.py --check`
 - **「团队」页是看板不是编辑器**：点一行展开的是**只读详情**（职责 / 最近五次 / 台账），要改还得跳回定时任务页。存量助理一律算管理助理，想用队伍得新建一个执行助理
+- **名单第②列在窄窗口下会把职责整段隐去**（有意）：宽度只够「在干什么」时，宁可一行只留一个省略号，也不留「… · 设计稿配色与暗…」那种两个 —— 后者要读的人先判断"这行是不全，还是它本来就这么多"。窗口拉宽职责自己就回来了
 - **执行助理没有定时、没有飞书入口、不发通知** —— 它只被派活叫起来，也只写台账和回执
 - **只有最近一轮的 html 预览是真渲染的**：往上翻到的历史轮次只留一行「文件名 + 预览」，点开才是放大窗。对话里同时挂很多个网页会让滚动变卡、内部滚动位置乱跳，所以整场对话只留一个活着的预览
 - **分享图里的网页只截首屏**（约一屏高）：长页面不会整页截进去 —— 那会把分享图变成一张超长图，缩到屏宽后什么都看不清。要完整内容请直接分享文件本身
