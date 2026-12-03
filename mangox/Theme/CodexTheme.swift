@@ -96,11 +96,6 @@ enum CodexTheme {
 
     /// 泳道里「等回执」那一列的底（2026-12-02）。
     ///
-    /// 五列里**只有这一列要人动手** —— 在跑是它在干活、空闲是没事、停用是不派活，
-    /// 只有等回执是"卡在我这儿"。所以给这一列一个例外底色，其余四列统一 `bgElevated`。
-    /// ⚠️ 只在这一列**非空**时才上色（空列上色会读成"这里有个待办"，而其实一个人都没有）。
-    static let teamLaneAwaitBg = adaptive(light: 0xFAF0E1, dark: Dark.teamLaneAwaitBg)
-
     // MARK: - 交互态 (悬停 / 选中)
     //
     // 用**半透明叠加**而不是实色: 实色只在"比它更暗的面"上成立。侧栏选中行 (底=侧栏)、
@@ -316,9 +311,6 @@ enum CodexTheme {
         static let textMuted: UInt32     = 0x6C6C77
         /// 团队页职责段。比 textMuted（0x6C6C77）再压半档。
         static let teamLaneDuty: UInt32  = 0x5E5E68
-        /// 团队页「等回执」列的底色。原 0x38301F 在整屏里偏跳（面积大、比页面底色亮太多），
-        /// 2026-12-02 压到 0x2E2718：仍能看出这一列"被标出来了"，但不再抢过列头的字。
-        static let teamLaneAwaitBg: UInt32 = 0x2E2718
         static let textMono: UInt32      = 0xB6B6C0
         static let toolQueued: UInt32    = 0x8A8A95
         // 板块色（P16 收进来）—— 在此之前它们的暗色侧**直接写在 `adaptive(dark: 0x…)` 里**，
@@ -716,49 +708,23 @@ enum Tune {
     /// 给身份再配一个色，同一行上就有两套色编码（"正在跑的 main"分不出是身份还是状态）。
     /// ⇒ 竖条本身用中性灰，**不是 accent**。P5 的泳道卡复用同一个数。
     static let teamIdentityBarWidth: CGFloat = 3
-    // P20 P5 助理团队页（泳道单行 + 名单 · 纯展示）—— 布局度量。
+    // P20 P5 助理团队页（**表格：一行一人** · 纯展示）—— 布局度量。
     //
-    // 2026-12-02 第三次换主轴：泳道回来但**只占一行**。之前那面分组卡片墙（2026-11-27）
-    // 连同它的一整套度量一起退役了 —— `teamCardWidth` / `teamCardMaxColumns` /
-    // `teamBoardMaxWidth` / `teamCardPadH` / `teamCardPadV` / `teamInspectorHeight` 全部删掉。
-    // ⚠️ **别为了"以后可能还用得上"把它们留着**: 一个没人读的常量会让人以为布局还在按它走，
-    //    而已经生效的那一套在别处（下面 `泳道` 那一段）。宽度这类数尤其危险 —— 改错了不报警。
-    /// 泳道五列之间的横向间距。10 = "两列还看得出是两列"。
-    static let teamLaneColumnGap: CGFloat = 10
-    /// 名单与泳道的左右内边距。16 与定时任务列表页同一个数。
+    // 2026-12-03 第四次换主轴（boss: 更喜欢一行一人的表格）: 泳道那排五列撤掉，
+    // 头像从"井"里搬回行首，读数改成上下两行。泳道专用的一整套度量（`teamLaneColumns` /
+    // `teamLaneRows` / `teamLaneSlots` / `teamLaneAvatarCap` / `teamLaneGap` / `teamLanePadH` /
+    // `teamLanePadV` / `teamLaneWellHeight` / `teamLaneColumnGap`）随之删掉。
+    // ⚠️ **别为了"以后可能还用得上"把它们留着**: 一个没人读的常量会让人以为布局还在按它走。
+    //    宽度这类数尤其危险 —— 改错了不报警。
+    /// 名单与顶栏的左右内边距。16 与定时任务列表页同一个数。
     static let teamBoardHPadding: CGFloat = 16
-    /// 头像直径。26 与名字（12.5pt）并排时等高 —— 再大就把那一行撑成两行。
-    static let teamAvatarSize: CGFloat = 26
+    /// 行内头像直径。22 —— 它只是行首的小锚点，不是泳道井里那种"一格一人"的主角；
+    /// 26 会把行撑到 40pt 以上，而这一页靠"行与行一样高"才读得出是一张表。
+    static let teamRowAvatarSize: CGFloat = 22
+    /// 角色列的定宽（「管理」/「执行」）。两个汉字约 23pt，40 让它左右各有呼吸。
+    /// 定宽的理由与胶囊、读数同一套: 逐行参差的列边界会让整页看起来像手写的。
+    static let teamRowRoleWidth: CGFloat = 34
 
-    // MARK: 泳道（2026-12-02 单行化）
-    //
-    // 第三次改这一页的主轴。前两次各留了一个病，这次是把两个病**同时**治掉:
-    //   · 2026-11-25 泳道（队伍 × 状态二维）: 非工作态四列空着 = 四条空跑道，
-    //     而且高度 = 队伍数 × 格高，队伍一多就吃掉整屏。
-    //   · 2026-11-27 卡片墙: 空白没了，但同屏分不清谁在什么状态（每张卡自成一体，没有共同锚点）。
-    //   ⇒ 现在: **只有状态这一维**（五行变一行），队伍维度整个撤掉（名单里按队伍分组还给）。
-    //     格子的**尺寸与人数无关** —— 8 个坑固定，多的收成 `+N`。这是"空白"的最后一次回答:
-    //     不是把空白藏起来，是让空白的形状可预期。
-    //
-    // ⚠️ 状态由**列位置**回答，不再靠底色/明暗（那两个通道让给了头像和胶囊）。
-    //    五列的顺序即 `TeamStage.allCases` —— 与"最该被我看见"的排序同源，别在视图里另排。
-    /// 每行摆几个头像。4 是在最窄窗口（内容宽 796）下仍然读得出 emoji 的上限。
-    static let teamLaneColumns: Int = 4
-    /// 固定几行。**格子高度只跟这个数有关，跟总人数无关**。
-    static let teamLaneRows: Int = 2
-    /// 一排坑的总数（含放 `+N` 的那一个）。
-    static var teamLaneSlots: Int { teamLaneColumns * teamLaneRows }
-    /// 最多画几个**人** —— 最后一个坑永远留给 `+N`，所以是 `slots - 1`。
-    /// 7 人 ⇒ 7 个头像（不满不画 `+N`）；8 人 ⇒ 7 个头像 + `+1`。
-    static var teamLaneAvatarCap: Int { teamLaneSlots - 1 }
-    /// 坑之间的间距（横竖同值）。5 是"两排头像还分得开"的下限。
-    static let teamLaneGap: CGFloat = 5
-    static let teamLanePadH: CGFloat = 8
-    static let teamLanePadV: CGFloat = 7
-    /// 泳道那一排的高度 —— **派生，别手填**：改了行数/头像尺寸它会自己跟着变。
-    static var teamLaneWellHeight: CGFloat {
-        teamAvatarSize * CGFloat(teamLaneRows) + teamLaneGap * CGFloat(teamLaneRows - 1) + teamLanePadV * 2
-    }
     /// 名单第②列两段的**字数上限** —— 2026-12-02 第三轮起**只在首帧兜底**。
     ///
     /// ⚠️ 现在真正决定切法的是**宽度**（`TeamBoardText.doingDutyLine`）: 同一列里
@@ -771,18 +737,19 @@ enum Tune {
     static let teamLaneDoingMaxChars: Int = 14
     static let teamLaneDutyMaxChars: Int = 20
 
-    // MARK: 名单三块的定宽（2026-12-02 第二轮收紧）
+    // MARK: 名单四块的定宽（2026-12-03 表格版）
     //
-    // ① 名称+胶囊 ② 弹性（在干什么 · 职责）③ 读数 240。三块都是**定值**，
-    // 逐行参差的列边界会让整页看起来像手写的；定宽之后每一行的 ①②③ 都落在同一条线上。
+    // ① 头像+名称+胶囊 ② 弹性（正在干 · 职责）③ 角色 ④ 读数 240。四块都是**定值**，
+    // 逐行参差的列边界会让整页看起来像手写的；定宽之后每一行的 ①②③④ 都落在同一条线上。
     //
     // ⚠️ ① 原来是 120 + 16 + 140 = 276，而名字列 120 里只装着 25.5~51pt 的内容
     //    （人均 2~4 个汉字）⇒ 胶囊离名字 70~95pt。现在名字列**按全页最长的名字算**
-    //    （`TeamBoardText.nameColumnWidth`），间隔收到 10，省下的宽度全给第②列 ——
-    //    窗 1053 那一档第②列 217 → 279pt（额度从 19 个字提到 25 个）。
-    //    ⚠️ 但那还装不下最长那行（约 390pt），"两个省略号"是 `doingDutyLine` 治好的，不是这一步。
-    /// 名字格的下限。再窄连三个汉字都放不下（3 × 12.5 + 余量）。
-    static let teamLaneNameMinWidth: CGFloat = 48
+    //    （`TeamBoardText.nameColumnWidth`），间隔收到 10。
+    //    ⚠️ 2026-12-03 加行首头像(22) + 角色列(34) + 一个块间隔(16) 之后，
+    //    窗 1053 第②列 **279 → 209pt** —— 代价明写: 窄档下第②列只剩「正在干」，
+    //    职责半句被 `doingDutyLine` 的门槛整段让掉（探针实测 11/16 行）。
+    /// 名字格的下限。两个汉字 25 + 余量 6 ≈ 31，36 留一点富余；再窄两字名就顶边了。
+    static let teamLaneNameMinWidth: CGFloat = 36
     /// 名字格的上限。超过就尾部截断 —— 名字长到装不下的那种，该在编辑器里改短。
     ///
     /// ⚠️ 96 → **150**（2026-12-02 第三轮）: 96 是按"助理 X"那种 2~4 个汉字定的，
@@ -818,6 +785,8 @@ enum Tune {
     ///   留半截（`… · 设计稿配色与暗…`）比不留更脏 —— 两个省略号挤在一行里，
     ///   读的人还得先判断"这行是不全还是就这么多"。
     /// 10 的依据是**实测出来的五条线**（窗 1053 第②列 279pt、探针那 16 行数据，
+    /// ⚠️ 2026-12-03 表格版把那一档压到 209pt，这个门槛**没有重扫** —— 现在的表现是
+    ///    "窄档大部分行不画职责"，比"半截职责"干净，先按原值留着；要调先跑探针重扫。
     /// 2026-12-02 第三轮按宽度重算后重扫了一遍 —— 换切法就会换数，别照抄旧的）:
     ///   · 门槛 6 / 8 / 10 / 12 ⇒ 都只降级**小雨那 1 行**。她是唯一「正在干」本身就
     ///               溢出的那行（279pt 装不下），所以门槛压到多低都轮不到职责，

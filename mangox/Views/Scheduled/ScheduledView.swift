@@ -1372,7 +1372,7 @@ struct ScheduledView: View {
     /// ⚠️ 每项必须是 `Button` —— `Menu` 里塞带 `.tag` 的其它视图会**静默失效**（本项目踩过）。
     private var followUpQuotaPicker: some View {
         CodexPillMenu {
-            ForEach([0, 1, 2, 3, 5], id: \.self) { n in
+            ForEach(ScheduledTask.followUpQuotaChoices(current: draftFollowUpsPerDay), id: \.self) { n in
                 Button(followUpQuotaLabel(n)) { draftFollowUpsPerDay = n }
             }
         } label: {

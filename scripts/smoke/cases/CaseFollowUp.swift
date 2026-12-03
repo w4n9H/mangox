@@ -177,6 +177,24 @@ extension SmokeMain {
               + " Cron 档**恒 0**(那一档没有这个入口)"
               + " (实测 \(unsetValue) / \(offIsOff) / \(fiveIsFive) / \(cronZero))")
 
+        // ══ ③b2 档位（2026-12-03 boss: 原来的 1/2/3/5 太挤在低位 ⇒ 1/5/10/20）════════
+        check(ScheduledTask.followUpQuotaSteps == [0, 1, 5, 10, 20],
+              "T-FOLLOWUP ③b2 档位是 0/1/5/10/20（实际 \(ScheduledTask.followUpQuotaSteps)）")
+        // 出厂值落在档位上 —— 不落的话新建助理一打开就显示一个候选里没有的数。
+        check(ScheduledTask.followUpQuotaSteps.contains(ScheduledTask.factoryFollowUpsPerDay),
+              "T-FOLLOWUP ③b2 出厂值必须**落在档位上**（出厂 \(ScheduledTask.factoryFollowUpsPerDay),"
+              + " 档位 \(ScheduledTask.followUpQuotaSteps)）")
+        // 存量行上还留着旧档位的 2 / 3 ⇒ 必须补进候选，否则人把自己的值改没了就选不回来。
+        check(ScheduledTask.followUpQuotaChoices(current: 2) == [0, 1, 2, 5, 10, 20],
+              "T-FOLLOWUP ③b2 旧档位 2 要临时补进候选（不补 = 菜单写「每天 2 次」而列表里没有 2;"
+              + " 实际 \(ScheduledTask.followUpQuotaChoices(current: 2))）")
+        check(ScheduledTask.followUpQuotaChoices(current: 3) == [0, 1, 3, 5, 10, 20]
+              && ScheduledTask.followUpQuotaChoices(current: 5) == [0, 1, 5, 10, 20],
+              "T-FOLLOWUP ③b2 旧档位 3 同样补，而**已在表里的值不重复补**"
+              + "（重复项会让 `ForEach` 的 id 撞车; 实测 "
+              + "\(ScheduledTask.followUpQuotaChoices(current: 3)) / "
+              + "\(ScheduledTask.followUpQuotaChoices(current: 5))）")
+
         // ── 三道配额闸: 每道一个**独立任务** ──
         // 日配额与未兑现计数都按 task_id 累加; 共用一个任务会互相污染, 于是"这条是被哪道闸
         // 挡回去的"就说不清了 —— 而这三道闸正是这个功能里唯一会**误伤**的地方。

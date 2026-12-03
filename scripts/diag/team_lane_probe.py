@@ -68,6 +68,7 @@ func person(_ name: String, _ glyph: String, _ tintIdx: Int?, _ stage: TeamStage
                    glyph: glyph,
                    tint: tintIdx.map { CodexTheme.teamTints[$0 % CodexTheme.teamTints.count] },
                    isLead: lead,
+                   roleText: lead ? "管理" : "执行",
                    stage: stage,
                    ageText: TeamBoardText.ageWord(state, now: now),
                    doing: doing,
@@ -183,12 +184,8 @@ func numbers(_ windowWidth: CGFloat) -> String {
     // 第②列**直接调真函数**。这里曾经手抄过一套账（漏了行内左右各 8 的 padding），
     // 报出来 295 而实际 279 —— 16pt 就够让最长那行多吞一个半字，而图上看不出来。
     let doing = TeamBoardText.columnTwoWidth(contentWidth: content, nameColumnWidth: nameW)
-    let inner = content - Tune.teamBoardHPadding * 2
-    let col = (inner - Tune.teamLaneColumnGap * CGFloat(TeamStage.allCases.count - 1))
-        / CGFloat(TeamStage.allCases.count)
     return "窗 \(Int(windowWidth)) → 内容 \(Int(content)) · 名字格 \(Int(nameW))pt"
         + " · 第②列 \(Int(doing))pt"
-        + " · 泳道每列 \(Int(col))pt"
 }
 
 /// 这一档下，第②列每一行**实际会被怎么切** —— 直接调真函数（`doingDutyLine`）。
@@ -222,8 +219,6 @@ func dutyReport(_ windowWidth: CGFloat) -> String {
 }
 
 MainActor.assumeIsolated {
-    print("泳道 \(Tune.teamLaneColumns)×\(Tune.teamLaneRows) = \(Tune.teamLaneSlots) 个坑，"
-          + "最多画 \(Tune.teamLaneAvatarCap) 个人 + 1 个 +N，坑高 \(Int(Tune.teamLaneWellHeight))pt")
     for w in WINDOWS { print(numbers(w) + "\n   " + dutyReport(w)) }
     print("")
     for w in WINDOWS {

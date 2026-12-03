@@ -959,8 +959,18 @@ extension SmokeMain {
         //    改前它被 `teamLaneDutyMaxChars = 20` 砍死，487pt 的列里只写 255pt，
         //    右边空着 232pt —— 用户看到的就是"这行断了、后面一片空白"。
         //    现在整段 34 个字在 506pt 里**一个省略号都没有**，而旧上限 20 会砍掉 14 个字。
-        let colNarrow = TeamBoardText.columnTwoWidth(contentWidth: 797, nameColumnWidth: 48)
-        let colWide = TeamBoardText.columnTwoWidth(contentWidth: 1024, nameColumnWidth: 48)
+        // ⚠️ 这里喂的是**固定列宽**（280 / 560），不从 `columnTwoWidth` 推 —— 后者随布局变
+        //    （2026-12-03 表格版加了头像与角色列，窄档从 279 掉到 209pt），而这一格测的是
+        //    `doingDutyLine` 的**切法**，不是"某个窗口下第②列有多宽"。两者混在一起的话，
+        //    每次调版式都要回来改这一格，而改的却是别人的判据。
+        let colNarrow: CGFloat = 280
+        let colWide: CGFloat = 560
+        // 第②列**随内容宽线性变化**（其余各项都是定宽）—— 这一条管的是 `columnTwoWidth`
+        // 本身：公式里一旦混进"按内容宽的比例"，差值就不再是 227。
+        let colDelta = TeamBoardText.columnTwoWidth(contentWidth: 1024,
+                                                    nameColumnWidth: Tune.teamLaneNameMinWidth)
+            - TeamBoardText.columnTwoWidth(contentWidth: 797,
+                                           nameColumnWidth: Tune.teamLaneNameMinWidth)
         let rainDoing = "要你定：配色对不上怎么办，是先改设计稿还是先改代码"
         let zheDoing = "改登录页的空态文案"
         let dutyShort = "配色与暗色两套板"
@@ -985,7 +995,7 @@ extension SmokeMain {
               && ageIdleLong == "1 天" && ageRunUnknown == nil
               && !stuck23 && stuck25 && !stuckRunning
               && Tune.teamLaneDoingMaxChars == 14 && Tune.teamLaneDutyMaxChars == 20
-              && colNarrow == 279 && colWide == 506
+              && colDelta == 227
               // 窄档: 「正在干」自己就超宽 ⇒ 只截它，职责让位（一个省略号）
               && narrow.doing.hasSuffix("…") && narrow.duty.isEmpty
               // 宽档: 两段都放得下 ⇒ 都不带省略号

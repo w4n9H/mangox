@@ -65,10 +65,29 @@ struct ScheduledTask: Identifiable {
     /// 老助理永远用不上这个功能，要么把用户关掉的重新打开（与 `layer` 缺省那个坑同族）。
     var followUpsPerDay: Int? = nil
 
-    /// 出厂默认：**存量助理也按它**（2026-11-23 boss 拍板）。选 2 而不是 0 的理由:
-    /// 默认关掉等于这个能力只有新建助理能用上，而存量正是主力；选 2 而不是 3+ 的理由:
-    /// 先给一个温和的默认，觉得不够的人自己调高。
-    static let factoryFollowUpsPerDay = 2
+    /// 出厂默认：**存量助理也按它**（2026-11-23 boss 拍板；2026-12-03 从 2 调到 5）。
+    /// 不选 0: 默认关掉等于这个能力只有新建助理能用上，而存量正是主力。
+    /// 不选 10 / 20: 那两档是"它真在长跑一件事"时才该给的 —— 默认给太高，日预算会先被
+    /// 自约烧掉，而人还没意识到自己在为"它还回来看"付钱。觉得不够的人自己往上调；
+    /// 原档位 1/2/3/5 被 boss 判为偏小，现在是 1/5/10/20。
+    /// ⚠️ 这个值**必须落在菜单档位上**（`followUpQuotaSteps`）——
+    ///    否则新建助理一打开就显示一个选不回来的数。
+    static let factoryFollowUpsPerDay = 5
+
+    /// 菜单档位。`0` = 不用；其余是"一天最多自约几次"。
+    /// 2026-12-03 boss: 原来的 1/2/3/5 太挤在低位，改成 1/5/10/20。
+    static let followUpQuotaSteps = [0, 1, 5, 10, 20]
+
+    /// 渲染菜单用的档位表。**当前值不在表里时要临时补一项**：存量行上还留着旧档位的 2 / 3，
+    /// 直接把 `followUpQuotaSteps` 塞进 `ForEach` 会让菜单显示「每天 2 次」而候选里没有 2 ——
+    /// 人只能单向往外跳，自己那个值选不回来（"看着像支持"的反面）。
+    /// 补进去仍按升序，菜单看着还是一张整齐的表。
+    static func followUpQuotaChoices(current: Int) -> [Int] {
+        let cur = max(0, current)
+        return followUpQuotaSteps.contains(cur)
+            ? followUpQuotaSteps
+            : (followUpQuotaSteps + [cur]).sorted()
+    }
 
     /// 生效值 —— **唯一读数口**（工具挂不挂、能约几条，两处都读它，别再各算一遍）。
     ///
