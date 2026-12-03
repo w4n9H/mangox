@@ -42,6 +42,12 @@ final class PiRpcTransport: AgentTransport {
     private var startupWatchdog: Task<Void, Never>?
     /// 本次 spawn 是否已报过启动失败 (看门狗与退出回调都会触发, 只报一次)。
     private var engineFailureReported = false
+    /// SIGTERM 之后等多久强拆 —— 见 `teardownProcess` 里的原因。
+    ///
+    /// 3 秒的依据: pi 1.7 的 orderly shutdown 要刷会话文件、收 MCP 连接、等子进程；
+    /// 给太短会在写盘中途打断（会话 jsonl 半行 = 这个会话打不开），给太长则切模型/切目录时
+    /// 旧进程与新进程叠得太久（两个 pi 共用同一个 `~/.pi/agent`）。
+    private static let terminateGraceSeconds: TimeInterval = 3
 
     // 回合状态
     private var turnActive = false
@@ -3245,6 +3251,28 @@ final class PiRpcTransport: AgentTransport {
         p.terminate()   // terminationHandler 会走 processDidExit, 靠身份守卫不误伤
         process = nil
         stdinHandle = nil
+        // P21(2026-12-03) pi 1.7 起 **SIGTERM 不再等于"立刻死"**：
+        // 1.7 的 `rpc.md` 把这条改成 "Pi disposes the active runtime **and waits for pending
+        // work to finish before exiting, so give it time to exit before killing it**"，
+        // 且 SIGTERM / SIGHUP 也开始走 orderly shutdown（1.5 是直接退）。
+        //
+        // ⇒ 这里必须兜一道强拆。没有它的话，退不干净的 pi 会一直挂着；切模型 / 切目录时
+        //   还会和新 spawn 的进程叠着跑（两个 pi 共用一个 `~/.pi/agent`）。
+        //
+        // 为什么用 SIGKILL 而不是"再发一次 SIGTERM"：1.7 文档里确实写了"第二次信号立刻退"，
+        // 但那是它自己的实现细节，1.8 改了这里就静默失效；SIGKILL 不依赖任何约定。
+        //
+        // 身份守卫（`processDidExit` 的 `process === proc`）已经保证迟到的进程不会串事件 ——
+        // 这段只负责**收尸**，不碰任何状态。
+        let expiring = p
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.terminateGraceSeconds) {
+            MainActor.assumeIsolated {
+                guard expiring.isRunning else { return }
+                kill(expiring.processIdentifier, SIGKILL)
+                Log.process("sigkill", ["pid": "\(expiring.processIdentifier)",
+                                        "reason": "terminateGrace"])
+            }
+        }
     }
 
     private func spawnProcess(cwd: String) {
