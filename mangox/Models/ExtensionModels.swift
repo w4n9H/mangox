@@ -77,7 +77,9 @@ struct ExtensionItem: Identifiable {
                                            "mangox-delegate",
                                            // P21 (2026-12-01): 生图。同族坑同上 —— 漏登记就带
                                            // 删除按钮，点一下下次重扫又回来（打地鼠）。
-                                           "mangox-image"]
+                                           "mangox-image",
+                                           // 2026-12-03: DeepSeek 联网（search + fetch）。同族坑同上。
+                                           "mangox-deepseek-web"]
 
     /// 自带扩展里**连启停开关都不给**的那些 —— approval 四档恒挂、codemode 由**档位轴**决定、
     /// dream 只在那次 fire 挂、computer 由**作用域开关**决定。
@@ -145,6 +147,11 @@ struct ExtensionItem: Identifiable {
         /// P10.1b: 自建联网搜索扩展没配博查 API Key。挂上它也**必然每次调用都回"未启用"**,
         /// 所以干脆不挂 —— 这是"能由产品回答的问题不要拿去问用户"那条的正面应用。
         case needsBochaKey
+
+        /// 2026-12-03: DeepSeek 联网扩展没配 DeepSeek 搜索 Key。与 `.needsBochaKey` 同一条判据,
+        /// 但**是另一把钥匙**（两条独立的配置）⇒ 必须是独立一档: 合成一个"未配置 Key"
+        /// 会让配了博查的人看到"你去补博查"，而真正缺的是 DeepSeek 那一条。
+        case needsDeepSeekWebKey
 
         /// P21: 生图扩展没配 MiniMax 能力 key。与 `.needsBochaKey` 同一条判据，
         /// 但**去的地方不同**（设置 → 音频），所以必须是独立一档：合成一个

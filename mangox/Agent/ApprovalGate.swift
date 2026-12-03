@@ -40,6 +40,9 @@ enum ApprovalGate {
     static let readOnlyTools: Set<String> = [
         "read", "grep", "ls", "find",
         "bocha_web_search",
+        // 2026-12-03: DeepSeek 的两个联网工具 —— 与博查同一条判据（只发网络请求，不落盘、
+        // 不改本机任何东西）。fetch 读的是**远端的**网页，不是本地文件，所以它也不是 `read`。
+        "deepseek_web_search", "deepseek_web_fetch",
         "computer_read",
     ]
 

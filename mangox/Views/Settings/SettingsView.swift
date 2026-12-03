@@ -39,6 +39,8 @@ struct SettingsView: View {
 
     // P10.1b 联网搜索 (博查)
     @State private var bochaKeyInput = ""
+    // 2026-12-03 DeepSeek 联网 (第二把搜索 Key)
+    @State private var deepSeekKeyInput = ""
 
     // P19 S7 常驻: 登录项状态**从系统现读**（`.onAppear` 刷新），不从开关的点击历史推断。
     @State private var loginItemState: LoginItemService.State = .off
@@ -710,12 +712,17 @@ struct SettingsView: View {
         lastFetchedIds = []
     }
 
-    // MARK: - P10.1b 联网搜索 (博查 API Key)
+    // MARK: - P10.1b 联网搜索 (博查 + DeepSeek, 两把独立的 Key)
 
-    /// 博查 key 是**内置搜索扩展的挂载条件** —— 没它还把扩展挂上, 只会让模型每次调用都收到
+    /// 搜索 key 是**内置搜索扩展的挂载条件** —— 没它还把扩展挂上, 只会让模型每次调用都收到
     /// "未配置"。所以这一栏不是"可选项", 而是插件面板里那一行的**电源**。
+    ///
+    /// 2026-12-03: 加第二把（DeepSeek，boss: 「增加信息源，用于交叉比对」）。
+    /// ⚠️ 两把 key **各自独立**: 只配一家就只挂一家，另一家留在面板里挂"缺 Key"的胶囊。
+    ///    这也是"不复用 DeepSeek 的模型 key"那条决定的直接后果 —— 换模型不该顺手换掉搜索源。
     private var webSearchSection: some View {
-        let hasKey = store.bochaKey != nil
+        let hasBocha = store.bochaKey != nil
+        let hasDeepSeek = store.deepSeekWebKey != nil
         return VStack(alignment: .leading, spacing: 12) {
             settingRow(title: "联网搜索 (博查 API Key)",
                        detail: "配好 Key 才会挂上内置搜索扩展 (工具 bocha_web_search); Key 存 Keychain, 只在 spawn 时以环境变量注入 pi 进程, 不落盘") {
@@ -727,27 +734,61 @@ struct SettingsView: View {
                     Button("保存") { saveBochaKey() }
                         .fixedSize()
                         .disabled(bochaKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if hasKey {
+                    if hasBocha {
                         Button("清除") { store.setBochaKey(nil) }
                             .fixedSize()
                     }
                 }
             }
             Divider().overlay(CodexTheme.divider)
-            // ⚠️ 两个分支**各写一个字面量** —— 压成 `LK(三目)` 会让英文界面恒中文 (verbatim 渲染)。
-            if hasKey {
+            // ⚠️ 分支里**各写一个字面量** —— 压成 `LK(三目)` 会让英文界面恒中文 (verbatim 渲染)。
+            if hasBocha {
                 Text("已保存 (重新输入可覆盖)")
                     .font(.system(size: 11))
                     .foregroundStyle(CodexTheme.toolDone)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("未配置 —— 联网搜索不可用")
+                Text("未配置 —— 博查搜索不可用")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CodexTheme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider().overlay(CodexTheme.divider)
+            settingRow(title: "交叉比对搜索 (DeepSeek API Key)",
+                       detail: "配好 Key 才会挂上第二个搜索扩展 (工具 deepseek_web_search / deepseek_web_fetch); 与博查是两把独立的 Key, 同一把 DeepSeek Key 可以两处都填") {
+                HStack(spacing: 8) {
+                    SecureField("DeepSeek 搜索 Key", text: $deepSeekKeyInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(CodexTheme.fontSmall)
+                        .frame(minWidth: 220)
+                    Button("保存") { saveDeepSeekKey() }
+                        .fixedSize()
+                        .disabled(deepSeekKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if hasDeepSeek {
+                        Button("清除") { store.setDeepSeekWebKey(nil) }
+                            .fixedSize()
+                    }
+                }
+            }
+            Divider().overlay(CodexTheme.divider)
+            if hasDeepSeek {
+                Text("已保存 (重新输入可覆盖)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(CodexTheme.toolDone)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("未配置 —— 交叉比对搜索不可用")
                     .font(.system(size: 11))
                     .foregroundStyle(CodexTheme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .settingsCard()
+    }
+
+    private func saveDeepSeekKey() {
+        store.setDeepSeekWebKey(deepSeekKeyInput)
+        deepSeekKeyInput = ""
     }
 
     private func saveBochaKey() {

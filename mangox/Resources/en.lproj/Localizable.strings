@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1354
+   条数: 1359
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -115,6 +115,8 @@
 "Cron 定时" = "Cron schedule";
 "Cron 定时任务" = "Cron scheduled task";
 "Cron 定时：到点执行 `prompt` 里写好的动作" = "Cron schedule: runs the actions written in `prompt` when due";
+"DeepSeek 搜索 Key" = "DeepSeek search key";
+"DeepSeek 联网扩展没配 DeepSeek 搜索 Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一把 Key 并保存, 它就会挂上（与博查那把是两个独立的 Key）。" = "The DeepSeek web extension has no DeepSeek search key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Integrations and save; it gets mounted right away. It is a separate key from the Bocha one.";
 "HTML 已导出 · 已在 Finder 显示" = "HTML exported · revealed in Finder";
 "IMAP 主机" = "IMAP host";
 "IMAP 正常, 但 SMTP 未通过: %@" = "IMAP works, but SMTP failed: %@";
@@ -271,6 +273,7 @@
 "二" = "Tue";
 "五" = "Fri";
 "交互" = "Interactive";
+"交叉比对搜索 (DeepSeek API Key)" = "Cross-check search (DeepSeek API key)";
 "交活" = "delivered";
 "产出" = "Output";
 "人手还在键鼠上时我不抢 —— 你让我继续, 我下一步接着来。" = "While your hands are on the keyboard or mouse I stay out of the way - say the word and I pick up from here.";
@@ -905,7 +908,8 @@
 "未选择备份目录" = "No backup directory chosen";
 "未配置" = "Not configured";
 "未配置 Key" = "No key set";
-"未配置 —— 联网搜索不可用" = "Not configured - web search unavailable";
+"未配置 —— 交叉比对搜索不可用" = "Not configured - cross-check search unavailable";
+"未配置 —— 博查搜索不可用" = "Not configured - Bocha search unavailable";
 "未配置: %@" = "Not configured: %@";
 "未验证 — 拉取失败, 使用预设清单兜底" = "Not verified — fetch failed, using the built-in preset list";
 "本会话改动" = "Changes in this session";
@@ -1104,7 +1108,7 @@
 "职责必填 —— 名单与注入段只读这一行" = "Role is required — the roster and the injection read only this line";
 "职责说明" = "Role details";
 "联网搜索 (博查 API Key)" = "Web search (Bocha API key)";
-"联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 联网搜索 里填一个 Key 并保存, 它就会挂上。" = "The web search extension has no Bocha API key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Web search and save; it gets mounted right away.";
+"联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一个 Key 并保存, 它就会挂上。" = "The web search extension has no Bocha API key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Integrations and save; it gets mounted right away.";
 "聚焦" = "Focus";
 "聚焦 #" = "Focus #";
 "自动" = "Auto";
@@ -1307,6 +1311,7 @@
 "邮箱地址不像一个地址" = "That does not look like an email address";
 "邮箱账号" = "Mailbox accounts";
 "配好 Key 才会挂上内置搜索扩展 (工具 bocha_web_search); Key 存 Keychain, 只在 spawn 时以环境变量注入 pi 进程, 不落盘" = "The built-in search extension (tool bocha_web_search) is mounted only once a key is set; the key lives in the Keychain and is passed to the pi process as an environment variable at spawn time, never written to disk";
+"配好 Key 才会挂上第二个搜索扩展 (工具 deepseek_web_search / deepseek_web_fetch); 与博查是两把独立的 Key, 同一把 DeepSeek Key 可以两处都填" = "The second search extension (tools deepseek_web_search / deepseek_web_fetch) is mounted only once a key is set; it is a separate key from Bocha, and the same DeepSeek key works in both places";
 "配置里缺少 MiniMax 的接口地址" = "Missing the MiniMax endpoint URL in the preset";
 "采纳" = "Accept";
 "采纳前, 磁盘上的笔记一个字节都不会变 —— 上面那份 diff 只是「如果」。" = "Nothing on disk changes until you accept — the diff above is only a \"what if\".";

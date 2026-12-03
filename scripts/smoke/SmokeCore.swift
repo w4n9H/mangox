@@ -59,7 +59,7 @@ extension SmokeMain {
     /// 说明: 条数**不是** CI 时间的主因 —— 2707 条里 2647 条合计只占 5 秒, 耗时在 2 条重
     ///    断言与 `swiftc` 编译。这个数管的是**维护成本**（每条都要有人读、有人判断红了是
     ///    改坏了还是判据过期了）。
-    private static let recordedCount = 3107
+    private static let recordedCount = 3141
 
     @MainActor
     static func check(_ cond: Bool, _ what: String) {
@@ -89,6 +89,20 @@ extension SmokeMain {
         guard !cond else { return }
         print("FAIL - [前置] " + what)
         failures.append("[前置] " + what)
+    }
+
+    /// 一条**因为环境缺失**而没跑的门 —— 记一笔, 当场打一行, 收尾再汇总一次。
+    ///
+    /// 判据是"门在不在这个环境里", 不是"产品有没有问题" ⇒ **不进 `failures`**（判红等于让
+    /// 没装 node 的机器永远红, 那种门最后一定被人整个删掉）。但也**绝不能静默**: 一条会自己
+    /// 消失的门 = 没有门, 所以它同时在收尾处（`report()`）再报一次 —— 日志中间的一行没人看。
+    ///
+    /// ⚠️ 唯一允许跳过的是"宿主工具缺失"这一类。凡是我们自己能造出反例的判据（产品行为、
+    ///    纯函数、源码形态）一律不许走这条路。
+    @MainActor
+    static func noteSkip(_ what: String, _ why: String) {
+        skips.append("\(what) —— \(why)")
+        print("SKIP - \(what)（\(why)）")
     }
 
     /// 一正一反**合成一条**断言：正面（该有的有）+ 反面（不该有的没有）。
@@ -158,6 +172,12 @@ extension SmokeMain {
                  ? "（比上次记录 \(recordedCount) 多 \(checkCount - recordedCount) 条 —— 按规则先合并再新增;"
                    + " 确认要留着就改 SmokeCore.recordedCount）"
                  : ""))
+        // 跳过的门要**在结论旁边**再报一次: 中间那行 SKIP 早被几万行日志冲掉了。
+        // 位置刻意放在 `ALL PASS` 之前 —— 最后一行仍然是结论。
+        if !skips.isEmpty {
+            print("⚠️ 跳过 \(skips.count) 条（这次没跑, 不计入红绿 —— 它们不是绿, 只是没验）:")
+            skips.forEach { print(" - " + $0) }
+        }
         print(failures.isEmpty ? "\nALL PASS" : "\nFAILURES: \(failures.count)")
         failures.forEach { print(" - " + $0) }
         // 夹具清理 (2026-09-22): **只在全绿时清** —— 失败时留下现场供排查 (那正是最需要它的时刻)。

@@ -156,6 +156,11 @@ protocol AgentTransport: AnyObject {
     /// **实例级**, 与 `updateDreamSpool` 同一层 —— 但语义不同: 那个是**任务**语义（只有 dream
     /// 的那次 fire 有值）, 这个是**配置**投影（本机配没配联网搜索）。变更后需重启引擎才生效。
     func updateWebSearchKey(_ key: String?)
+    /// 2026-12-03: 下发 DeepSeek 搜索 API Key (nil = 未配置; spawn 期注入 `MANGOX_DEEPSEEK_KEY`)。
+    ///
+    /// 与 `updateWebSearchKey` **同层同语义, 只是另一把钥匙**: 两个引擎各自一份配置，
+    /// 合成一个字段就只能"要么都配、要么都不配"。变更后同样需重启引擎才生效。
+    func updateDeepSeekWebKey(_ key: String?)
     /// P10.2b: 本回合 `autoJudge` 档拦下的命令 (回执写"卡在哪"的数据来源; 空 = 无拦截)。
     /// 语义: 调用时机在回合**落定后**、下一次 `send` 前 (send 时清零)。
     var autoJudgeBlocks: [AutoJudgeBlock] { get }

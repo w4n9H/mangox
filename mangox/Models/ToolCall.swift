@@ -24,9 +24,22 @@ enum ToolKind: String, Hashable, Codable, CaseIterable {
     /// ⚠️ 落 `.other` 的后果同 codemode 那条：`toolHead` 对 `.other` 先一步 return，
     ///    卡头会变成 `OTHER · generate_image · prompt=…`，而"用了哪一档"（钱花在哪）消失。
     case imageGen
-    /// 通用"搜索"档。当前**唯一**生产方 = P10.1b 的自建联网搜索扩展（工具名 `bocha_web_search`,
-    /// 真源在 `PiRpcTransport.webSearchToolNames`, 由 `kindFor` 按名归位到这里）。
+    /// 通用"搜索"档。**2026-12-03 起不再有生产方** —— 三个联网工具各自归到下面那三档。
+    /// 保留它只为一件事: **解码旧事件**。已落库的 `kind` 是字符串 `"search"`,
+    /// 删掉这个 case 会让历史会话里所有博查卡片退成 `OTHER`（`ToolKind(rawValue:)` 返 nil）。
     case search
+    /// 2026-12-03: 三个联网工具**各自一档**（boss: 「工具卡调整成 .bocha_web_search
+    /// .deepseek_web_search .deepseek_web_fetch」）。
+    ///
+    /// ⚠️ **rawValue 与工具名逐字相同是这个设计的支点**: `label` 取 `rawValue`, 所以卡上直接
+    ///    写着 `deepseek_web_search`。加 DeepSeek 的目的就是**交叉比对信息源** —— 两张卡要是
+    ///    都显示一个笼统的 `search`, 回看时分不出哪条来自哪个引擎, 这个能力就等于白加。
+    /// ⚠️ 下划线命名在这里是**刻意的**, 与本文件其余驼峰 case 不一致。别"顺手规范掉":
+    ///    改成 `.deepseekWebSearch` 之后 rawValue 会变成 `deepseekWebSearch`, 与工具名分岔,
+    ///    卡头标签当场就错, 而且 `Codable` 落库的键也跟着变 —— 旧数据解不回来。
+    case bocha_web_search
+    case deepseek_web_search
+    case deepseek_web_fetch
     /// 留位: pi 0.85.1 内置 8 个工具 (read/bash/edit/write/find/grep/ls/powershell) **无 delegate**,
     /// 全项目当前**零生产方** —— 保留是为了让"扩展给的子代理工具"有确定归处, 不落 `other`。
     case delegate
@@ -101,7 +114,9 @@ enum ToolKind: String, Hashable, Codable, CaseIterable {
         case .bash, .delegate, .codemode, .computerAct, .computerOpen,
              .computerTap, .computerType, .computerKeys, .feishuAttach:
             return CodexTheme.accent
-        case .read, .grep, .find, .ls, .fetch, .search, .computerRead: return CodexTheme.info
+        case .read, .grep, .find, .ls, .fetch, .search, .computerRead,
+             .bocha_web_search, .deepseek_web_search, .deepseek_web_fetch:
+            return CodexTheme.info
         case .edit, .write: return CodexTheme.toolDone
         // 「还没落地的产出」: 图还没回来 / 约定还没到点 / 提案还没被采纳。
         // ⚠️ `noteProposal` **不许**用 `toolDone` —— 那支绿的语义是"已经改了"，

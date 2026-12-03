@@ -47,6 +47,8 @@ final class PiRpcTransport: AgentTransport {
     /// 3 秒的依据: pi 1.7 的 orderly shutdown 要刷会话文件、收 MCP 连接、等子进程；
     /// 给太短会在写盘中途打断（会话 jsonl 半行 = 这个会话打不开），给太长则切模型/切目录时
     /// 旧进程与新进程叠得太久（两个 pi 共用同一个 `~/.pi/agent`）。
+    /// ⚠️ 这不是"实测出来的耗时"：空闲态真机实测只要 **19 ms**（1.7.0，见 `teardownProcess`），
+    ///    3 秒是**上限**，只有真的有在途活时才会用到这么多。
     private static let terminateGraceSeconds: TimeInterval = 3
 
     // 回合状态
@@ -235,6 +237,13 @@ final class PiRpcTransport: AgentTransport {
 
     /// 协议侧入口 (P10.1b)。key 变更后需重启引擎才生效。
     func updateWebSearchKey(_ key: String?) { webSearchKey = key }
+
+    /// 2026-12-03: DeepSeek 搜索 key —— 与上面那条**各自一份**: 两个引擎是两把 key，
+    /// 合成一个字段就只能"要么都配、要么都不配"。
+    private var deepSeekWebKey: String?
+
+    /// 协议侧入口。同 `updateWebSearchKey`: key 变更后需重启引擎才生效。
+    func updateDeepSeekWebKey(_ key: String?) { deepSeekWebKey = key }
 
     /// **一个会话一份**(2026-11-12 boss 拍板)。
     ///
@@ -1619,6 +1628,34 @@ final class PiRpcTransport: AgentTransport {
     /// 写死三次就会漂。面板那一处见 `ChatStore.scanExtensions`。
     nonisolated static let webSearchExtensionFileName = "mangox-web-search.ts"
 
+    // MARK: - 2026-12-03 DeepSeek 联网扩展 (search + fetch, 自建, 只读)
+
+    /// DeepSeek 搜索 key 的 env 名 —— **契约 token**: 逐字进子进程 env,
+    /// `mangox-deepseek-web.ts` 那侧读的就是它。改它 = 两边一起改（同 `webSearchKeyEnvKey`）。
+    ///
+    /// ⚠️ 与博查的 key **不是同一把**（boss 定：不复用 DeepSeek 的模型 key）。同一个账号、
+    ///    同一套 Bearer 鉴权，但产品上分开两条 —— 谁都不想在"换模型"时顺手把搜索也换掉。
+    static let deepSeekWebKeyEnvKey = "MANGOX_DEEPSEEK_KEY"
+
+    nonisolated static let bochaSearchToolName = "bocha_web_search"
+    nonisolated static let deepSeekSearchToolName = "deepseek_web_search"
+    nonisolated static let deepSeekFetchToolName = "deepseek_web_fetch"
+
+    /// DeepSeek 扩展注册出来的两个工具名 —— 与 `deepSeekWebExtensionSource` **同源同改**
+    /// （冒烟断言同 `webSearchToolNames` 那条）。
+    nonisolated static let deepSeekWebToolNames: [String] =
+        [deepSeekSearchToolName, deepSeekFetchToolName]
+
+    /// **所有"搜索"类工具**（两个引擎）—— 卡头抽 `query` 只认这一张表。
+    ///
+    /// ⚠️ 与 `webSearchToolNames` 分开的理由: 后者是"博查扩展注册了哪些工具"（面板/冒烟用），
+    ///    这一张是"哪些工具的查询词叫 `query`"（卡头用）。两者今天恰好只差一个成员，
+    ///    但混用会让"加了个 fetch"顺手被当成"又一个搜索" —— fet 的参数叫 `url`。
+    nonisolated static let searchToolNames: [String] =
+        [bochaSearchToolName, deepSeekSearchToolName]
+
+    nonisolated static let deepSeekWebExtensionFileName = "mangox-deepseek-web.ts"
+
     /// P10.1b: 自建联网搜索扩展 —— **只调博查**, 一次 POST, 零依赖。
     ///
     /// ⚠️ **为什么自建而不是挂 npm 包**（本方案的立项依据, 数字全是实测）:
@@ -1933,6 +1970,418 @@ final class PiRpcTransport: AgentTransport {
         }
         """#
 
+    /// 2026-12-03: 自建 DeepSeek 联网扩展 —— **search + fetch 两个工具**，一次 POST，零依赖。
+    ///
+    /// ## 为什么要第二个搜索工具（boss: 「增加信息源，用于交叉比对」）
+    ///
+    /// 与博查不是替代关系。两边都能出中文结果、都能拿摘要和正文，真正的差别有三处：
+    ///   · **质量信号**：DeepSeek 每条带 `rerank_score`(0~3, ≥1.5 优质) 与
+    ///     `authority`(0~4, ≥3 极权威)，博查没有这两个数 ⇒ 交叉比对时可以按分数取舍；
+    ///   · **查询语法**：`site:` / `-site:` / `"精确短语"` / `lang:` / `after:` / `before:`
+    ///     直接写在 query 里，博查是 `freshness` 枚举 + `include`/`exclude` 域名参数；
+    ///   · **fetch 能读任意 URL**（博查的 `content:true` 只能读**搜索结果里已命中**的页面）。
+    ///
+    /// ## 输出上限与博查**完全相同**（boss 定）
+    ///
+    /// 理由也一样：工具输出在卡片里是**一个 `Text`**，而单块 `Text` 是平方级的。
+    /// 超了落临时文件，不在这里偷偷砍结果。
+    static let deepSeekWebExtensionSource: String = #"""
+        // Auto-deployed by MangoX (2026-12-03). DeepSeek web search + fetch: two POSTs,
+        // zero runtime deps beyond node built-ins and typebox.
+        //
+        // The key is NOT read from disk: MangoX injects MANGOX_DEEPSEEK_KEY into this
+        // process (Keychain -> spawn env), so the secret never lands on the filesystem.
+        // If the variable is unset the tools refuse -- only a session with a configured
+        // key gets this extension mounted in the first place.
+        import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+        import { Type } from "typebox";
+        import { mkdtemp, writeFile } from "node:fs/promises";
+        import { tmpdir } from "node:os";
+        import { join } from "node:path";
+
+        const KEY_ENV = "MANGOX_DEEPSEEK_KEY";
+        const SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search";
+        const FETCH_ENDPOINT = "https://api.deepseek.com/v1/tools/fetch";
+
+        // DeepSeek's retry guidance is NOT the same as Bocha's: 408, 429 and 5xx are all
+        // "wait and retry". The rest are permanent -- 400 bad params, 401 bad key, 402 no
+        // balance, 403 fetch blocked by policy, 404 nothing extractable. Retrying a 402
+        // only makes the user wait longer for the same answer.
+        const MAX_ATTEMPTS = 5;
+        const BACKOFF_MS = [1000, 2000, 4000];
+        const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
+        const ATTEMPT_TIMEOUT_MS = 20000;
+
+        // Same ceiling as the Bocha extension (boss: "输出上限沿用 Bocha 那一套").
+        const MAX_LINES = 2000;
+        const MAX_BYTES = 80000;
+        const MAX_BODY_CHARS = 8000;
+        const MAX_URL_CHARS = 8192;
+
+        function ok(text) {
+            return { content: [{ type: "text", text: text }], details: undefined };
+        }
+
+        function sleep(ms) {
+            return new Promise(function (resolve) { setTimeout(resolve, ms); });
+        }
+
+        function brief(body) {
+            const flat = String(body || "").replace(/\s+/g, " ").trim();
+            return flat.length > 400 ? flat.slice(0, 400) + "..." : flat;
+        }
+
+        function hintFor(status, what) {
+            if (status === 401) {
+                return "DeepSeek rejected the API key. Check it in MangoX: Settings - Integrations.";
+            }
+            if (status === 402) {
+                return "DeepSeek account has no balance left. Top up, then try again.";
+            }
+            if (status === 429) {
+                return "DeepSeek rate limit reached. Wait a moment and retry.";
+            }
+            // `what` 是 **工具名的后半截**（`web_fetch` / `web_search`），不是 `fetch` ——
+            // 它同时被拿来拼 `deepseek_<what>` 的报错主体。这里曾经按 `"fetch"` 比，
+            // 于是 403/404 两条 fetch 专属文案**一次都没触发过**（全落进兜底那句
+            // "Unexpected response"），而错误分类的其余分支都是对的，所以看不见。
+            if (status === 403 && what === "web_fetch") {
+                return "DeepSeek refused to fetch that URL (blocked by its safety policy).";
+            }
+            if (status === 404 && what === "web_fetch") {
+                return "DeepSeek could not extract a usable page from that URL"
+                    + " (unreachable, blocked by the site, or no readable body).";
+            }
+            if (status === 400) return "DeepSeek rejected the request parameters.";
+            return "Unexpected response from DeepSeek.";
+        }
+
+        // Per-attempt deadline relayed from the caller's cancellation signal. Same shape
+        // as the Bocha extension on purpose: AbortSignal.any / AbortSignal.timeout are not
+        // available on every node pi may run on.
+        function deadline(parent, ms) {
+            const box = new AbortController();
+            let expired = false;
+            const timer = setTimeout(function () { expired = true; box.abort(); }, ms);
+            const relay = function () { box.abort(); };
+            if (parent) {
+                if (parent.aborted) box.abort();
+                else parent.addEventListener("abort", relay);
+            }
+            return {
+                signal: box.signal,
+                expired: function () { return expired; },
+                release: function () {
+                    clearTimeout(timer);
+                    if (parent) parent.removeEventListener("abort", relay);
+                },
+            };
+        }
+
+        async function postJson(endpoint, what, body, key, signal) {
+            let lastFailure = "no attempt was made";
+            for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                if (signal && signal.aborted) {
+                    throw new Error("deepseek_" + what + " was cancelled before it reached DeepSeek.");
+                }
+                const guard = deadline(signal, ATTEMPT_TIMEOUT_MS);
+                let response;
+                try {
+                    response = await fetch(endpoint, {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Accept: "application/json",
+                            Authorization: "Bearer " + key,
+                        },
+                        body: JSON.stringify(body),
+                        signal: guard.signal,
+                    });
+                } catch (error) {
+                    const why = guard.expired()
+                        ? "timed out after " + ATTEMPT_TIMEOUT_MS + "ms"
+                        : String(error);
+                    lastFailure = "could not reach " + endpoint + " (" + why + ")";
+                    if (signal && signal.aborted) throw new Error("deepseek_" + what + " was cancelled.");
+                    if (attempt < MAX_ATTEMPTS) {
+                        await sleep(BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)]);
+                        continue;
+                    }
+                    break;
+                } finally {
+                    guard.release();
+                }
+                if (response.ok) {
+                    const rawBody = await response.text();
+                    try {
+                        return JSON.parse(rawBody);
+                    } catch (error) {
+                        throw new Error("DeepSeek returned a body that is not JSON: "
+                            + String(error) + " - " + brief(rawBody));
+                    }
+                }
+                const raw = await response.text();
+                if (!RETRYABLE.has(response.status)) {
+                    throw new Error("DeepSeek HTTP " + response.status + ". "
+                        + hintFor(response.status, what)
+                        + (raw ? " Body: " + brief(raw) : ""));
+                }
+                lastFailure = "DeepSeek HTTP " + response.status + (raw ? " (" + brief(raw) + ")" : "");
+                if (attempt < MAX_ATTEMPTS) {
+                    await sleep(BACKOFF_MS[Math.min(attempt - 1, BACKOFF_MS.length - 1)]);
+                    continue;
+                }
+            }
+            throw new Error("DeepSeek " + what + " failed after " + MAX_ATTEMPTS
+                + " attempts: " + lastFailure);
+        }
+
+        // The URL text itself is sent to api.deepseek.com, so an intranet host would leak
+        // internal topology even though DeepSeek cannot reach it. This covers IP literals
+        // and the obvious local names -- a guard for the common accident, not a firewall.
+        function looksInternal(hostname) {
+            const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+            if (host === "localhost" || host === "::1" || host === "0.0.0.0") return true;
+            if (host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".lan")) {
+                return true;
+            }
+            const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+            if (!ipv4) return false;
+            const a = Number(ipv4[1]);
+            const b = Number(ipv4[2]);
+            if (a === 0 || a === 10 || a === 127) return true;
+            if (a === 169 && b === 254) return true;
+            if (a === 172 && b >= 16 && b <= 31) return true;
+            if (a === 192 && b === 168) return true;
+            if (a === 100 && b >= 64 && b <= 127) return true;
+            return false;
+        }
+
+        // Validated locally because the API contract is explicit: <= 8192 chars, http or
+        // https, must carry a host, must not carry a username or password. Sending a bad
+        // URL costs a round trip and returns a 400 that says nothing useful.
+        function checkUrl(raw) {
+            const url = String(raw || "").trim();
+            if (!url) throw new Error("deepseek_web_fetch needs a URL.");
+            if (url.length > MAX_URL_CHARS) {
+                throw new Error("URL is " + url.length + " characters; the limit is "
+                    + MAX_URL_CHARS + ".");
+            }
+            let parsed;
+            try {
+                parsed = new URL(url);
+            } catch (error) {
+                throw new Error("Not an absolute URL: " + url);
+            }
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                throw new Error("Only http and https URLs can be fetched (got "
+                    + parsed.protocol + ").");
+            }
+            if (!parsed.hostname) throw new Error("URL has no host: " + url);
+            if (parsed.username || parsed.password) {
+                throw new Error("URLs carrying a username or password are rejected.");
+            }
+            if (looksInternal(parsed.hostname)) {
+                throw new Error("Refusing to fetch an internal address (" + parsed.hostname
+                    + "): the URL is sent to api.deepseek.com, so it would leave this machine. "
+                    + "Public pages only.");
+            }
+            return url;
+        }
+
+        function renderSearch(query, results, requested, withBody) {
+            const lines = [];
+            lines.push("Results for " + query + " - " + results.length + " of " + requested
+                + " requested");
+            lines.push("");
+            for (let i = 0; i < results.length; i++) {
+                const hit = results[i];
+                lines.push((i + 1) + ". " + (hit.title || "Untitled"));
+                if (hit.url) lines.push("   " + hit.url);
+                const body = String(hit.summary || hit.snippet || "").replace(/\s+/g, " ").trim();
+                if (body) lines.push("   " + body);
+                if (withBody) {
+                    const content = String(hit.content || "").replace(/\s+/g, " ").trim();
+                    if (content) {
+                        lines.push("   body: " + (content.length > MAX_BODY_CHARS
+                            ? content.slice(0, MAX_BODY_CHARS) + "..."
+                            : content));
+                    }
+                }
+                const meta = [];
+                if (typeof hit.rerank_score === "number") meta.push("score " + hit.rerank_score);
+                if (typeof hit.authority === "number" && hit.authority >= 0) {
+                    meta.push("authority " + hit.authority);
+                }
+                if (hit.site_name) meta.push(hit.site_name);
+                if (hit.date) meta.push(hit.date);
+                if (meta.length) lines.push("   " + meta.join(" | "));
+                lines.push("");
+            }
+            return lines.join("\n").trim();
+        }
+
+        function renderFetch(url, page) {
+            const lines = [];
+            const title = String(page.title || "").trim();
+            if (title) lines.push(title);
+            lines.push(url);
+            lines.push("");
+            const content = String(page.content || "").trim();
+            lines.push(content || "(DeepSeek returned an empty body.)");
+            return lines.join("\n").trim();
+        }
+
+        // Cut on a line boundary: the budget is measured on the UTF-8 form and a line is
+        // kept or dropped whole, so a multi-byte character is never split in half.
+        function truncate(text) {
+            const lines = text.split("\n");
+            const encoder = new TextEncoder();
+            let bytes = 0;
+            let kept = 0;
+            for (const line of lines) {
+                bytes += encoder.encode(line + "\n").length;
+                if (kept >= MAX_LINES || bytes > MAX_BYTES) break;
+                kept += 1;
+            }
+            if (kept >= lines.length) return { text: text, note: "" };
+            return {
+                text: lines.slice(0, kept).join("\n"),
+                note: "[" + kept + " of " + lines.length + " lines shown; "
+                    + (lines.length - kept) + " omitted.]",
+            };
+        }
+
+        async function finish(full) {
+            const trimmed = truncate(full);
+            if (!trimmed.note) return ok(trimmed.text);
+            let note = trimmed.note;
+            try {
+                const dir = await mkdtemp(join(tmpdir(), "mangox-deepseek-web-"));
+                const path = join(dir, "results.txt");
+                await writeFile(path, full, "utf8");
+                note += " Full output: " + path;
+            } catch (error) {
+                note += " (writing the full output failed: " + String(error) + ")";
+            }
+            return ok(trimmed.text + "\n\n" + note);
+        }
+
+        function readKey(what) {
+            const key = process.env[KEY_ENV];
+            if (key) return key;
+            // Second gate -- the first is MangoX not mounting this extension at all.
+            // Reaching here means the mount and the env disagree, so say so instead of
+            // failing silently.
+            throw new Error("deepseek_" + what + " is not enabled in this session: "
+                + "no DeepSeek API key was provided.");
+        }
+
+        export default function (pi: ExtensionAPI) {
+            pi.registerTool({
+                name: "deepseek_web_search",
+                label: "DeepSeek web search",
+                description: [
+                    "Search the web with DeepSeek's own search engine and return a plain list of",
+                    "results: title, URL, summary, published date, plus two quality numbers that",
+                    "Bocha does not give you -- `score` (relevance/authority/freshness, 0-3,",
+                    ">=1.5 is a good hit) and `authority` (0-4, >=3 is highly authoritative).",
+                    "",
+                    "Use it as a SECOND source next to bocha_web_search when the answer matters",
+                    "and you want two independent engines to agree. The query language is richer",
+                    "than Bocha's: operators go straight into the query string --",
+                    "`site:github.com`, `-site:example.com`, `\"exact phrase\"`, `lang:zh,en`,",
+                    "`after:2025-01-01`, `before:2026-06-01`.",
+                    "",
+                    "Results are trimmed to " + MAX_LINES + " lines or " + MAX_BYTES + " bytes. If",
+                    "trimmed, the full text is written to a temp file whose path is appended.",
+                ].join("\n"),
+                parameters: Type.Object({
+                    query: Type.String({
+                        description: "Search query. May carry site:/lang:/after:/before: operators.",
+                    }),
+                    count: Type.Optional(Type.Integer({
+                        minimum: 1, maximum: 50,
+                        description: "How many results to ask for (1-50). Default 10.",
+                    })),
+                    ori_question: Type.Optional(Type.String({
+                        description: "The user's original question (<=128 chars). Helps DeepSeek"
+                            + " understand intent when the query is a keyword fragment.",
+                    })),
+                    content: Type.Optional(Type.Boolean({
+                        description: "Also return page body text (up to " + MAX_BODY_CHARS
+                            + " characters each). Default false.",
+                    })),
+                }, { additionalProperties: false }),
+
+                async execute(_toolCallId, params, signal) {
+                    const key = readKey("web_search");
+                    const requested = params.count || 10;
+                    const body = {
+                        query: params.query,
+                        count: requested,
+                        need_content: params.content === true,
+                    };
+                    if (params.ori_question) body.ori_question = params.ori_question;
+                    const payload = await postJson(SEARCH_ENDPOINT, "web_search", body, key, signal);
+
+                    if (!payload || typeof payload !== "object") {
+                        throw new Error("DeepSeek returned a payload that is not an object.");
+                    }
+                    const results = payload.results;
+                    if (results === undefined) {
+                        return ok('No web results for "' + params.query + '".');
+                    }
+                    if (!Array.isArray(results)) {
+                        throw new Error("DeepSeek returned `results` that is not an array.");
+                    }
+                    const hits = results.filter(function (hit) {
+                        return typeof hit === "object" && hit !== null;
+                    }).slice(0, requested);
+                    if (hits.length === 0) {
+                        return ok('No web results for "' + params.query + '".');
+                    }
+                    return finish(renderSearch(params.query, hits, requested,
+                                               params.content === true));
+                },
+            });
+
+            pi.registerTool({
+                name: "deepseek_web_fetch",
+                label: "DeepSeek web fetch",
+                description: [
+                    "Fetch ONE public web page and return its title plus the main text as",
+                    "Markdown. Use it to actually read a page that a search turned up --",
+                    "bocha_web_search and deepseek_web_search only return summaries.",
+                    "",
+                    "Public pages only: http/https, no credentials in the URL, and internal",
+                    "hosts (localhost, .local, private IP ranges) are refused before the",
+                    "request leaves this machine. That is deliberate -- the URL is sent to",
+                    "api.deepseek.com, and an intranet address would leak internal topology.",
+                    "",
+                    "Output is trimmed to " + MAX_LINES + " lines or " + MAX_BYTES + " bytes.",
+                    "If trimmed, the full text is written to a temp file whose path is appended.",
+                ].join("\n"),
+                parameters: Type.Object({
+                    url: Type.String({
+                        description: "Absolute http/https URL of a public page.",
+                    }),
+                }, { additionalProperties: false }),
+
+                async execute(_toolCallId, params, signal) {
+                    const key = readKey("web_fetch");
+                    const url = checkUrl(params.url);
+                    const payload = await postJson(FETCH_ENDPOINT, "web_fetch", { url: url },
+                                                   key, signal);
+                    if (!payload || typeof payload !== "object") {
+                        throw new Error("DeepSeek returned a payload that is not an object.");
+                    }
+                    return finish(renderFetch(url, payload));
+                },
+            });
+        }
+        """#
+
     /// 把 `webSearchExtensionSource` 写到 `<dir>/mangox-web-search.ts`, 返回路径。
     ///
     /// 三个调用点，都**幂等**（内容相等就不写）:
@@ -1958,6 +2407,23 @@ final class PiRpcTransport: AgentTransport {
         return path
     }
 
+    /// 2026-12-03: DeepSeek 联网扩展的落地 —— 与上面那个同形，理由也一样（幂等、可指夹具目录）。
+    ///
+    /// ⚠️ 它**不合并**进 `mangox-web-search.ts`: 两个引擎的 key 是两个真源（博查一个、
+    ///    DeepSeek 一个），合成一个文件就没法"只配了一家时只挂一家" —— 那会让没配的那家
+    ///    每次都回"未启用"，而面板上只有一颗说得出原因的胶囊。
+    static func ensureDeepSeekWebExtensionFile(dir: String? = nil) -> String {
+        let dir = dir ?? (NSHomeDirectory() + "/.mangox/extensions")
+        let path = dir + "/" + Self.deepSeekWebExtensionFileName
+        let source = Self.deepSeekWebExtensionSource
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let existing = try? String(contentsOfFile: path, encoding: .utf8)
+        if existing != source {
+            try? source.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+        return path
+    }
+
     /// P10.1b: 把「这个 key 该怎么进子进程环境」抽成**纯函数** —— 门禁要能对四种组合变红
     /// （同 `businessExtensionPaths` 那条"提成 static 纯函数是为了这条判据能变红"）。
     ///
@@ -1973,9 +2439,35 @@ final class PiRpcTransport: AgentTransport {
     static func webSearchEnvironment(existing: [String: String]?,
                                      key: String?,
                                      inherited: [String: String]) -> [String: String]? {
-        if key == nil, inherited[webSearchKeyEnvKey] == nil { return nil }
+        secretEnvironment(webSearchKeyEnvKey, existing: existing, key: key, inherited: inherited)
+    }
+
+    /// 2026-12-03: DeepSeek 搜索 key 的同款组合 —— **与上面逐条同构**, 只是键名不同。
+    ///
+    /// ⚠️ 两条都留成公开函数（而不是让调用方直接传键名）是为了让冒烟**分别**对两边断言:
+    ///    合成一个之后, "博查那条守卫改对了、DeepSeek 这条漏了" 只会在其中一半变红，
+    ///    而漏掉的那一半正好是"父进程残留同名变量 ⇒ 面板说没配、扩展却拿到了"。
+    static func deepSeekWebEnvironment(existing: [String: String]?,
+                                       key: String?,
+                                       inherited: [String: String]) -> [String: String]? {
+        secretEnvironment(deepSeekWebKeyEnvKey, existing: existing, key: key, inherited: inherited)
+    }
+
+    /// 只读密钥进子进程环境的**唯一实现**（两个 key 共用）。
+    ///
+    /// 四种组合的判据:
+    ///   · `key != nil` ⇒ 设进去（`existing` 为空就拿父环境当底，同 dream 那道守卫的写法）；
+    ///   · `key == nil` 且**父进程环境里已有同名变量** ⇒ 必须**删掉**它 ——
+    ///     反例: 用户在终端 `export MANGOX_…=…` 之后从这个 shell 起 App ⇒ 子进程会继承它,
+    ///     于是「App 里没配 key」与「扩展其实拿到了 key」**同时为真**，且**不亮任何红灯**；
+    ///   · 谁也不提这个变量 ⇒ **返回 nil**（不要凭空造一份，那会把父环境整个复制进去）。
+    private static func secretEnvironment(_ envKey: String,
+                                          existing: [String: String]?,
+                                          key: String?,
+                                          inherited: [String: String]) -> [String: String]? {
+        if key == nil, inherited[envKey] == nil { return nil }
         var env = existing ?? inherited
-        env[webSearchKeyEnvKey] = key      // nil = 移除该键（Swift 字典下标赋 nil 即删除）
+        env[envKey] = key      // nil = 移除该键（Swift 字典下标赋 nil 即删除）
         return env
     }
 
@@ -3251,13 +3743,20 @@ final class PiRpcTransport: AgentTransport {
         p.terminate()   // terminationHandler 会走 processDidExit, 靠身份守卫不误伤
         process = nil
         stdinHandle = nil
-        // P21(2026-12-03) pi 1.7 起 **SIGTERM 不再等于"立刻死"**：
-        // 1.7 的 `rpc.md` 把这条改成 "Pi disposes the active runtime **and waits for pending
-        // work to finish before exiting, so give it time to exit before killing it**"，
-        // 且 SIGTERM / SIGHUP 也开始走 orderly shutdown（1.5 是直接退）。
+        // P21(2026-12-03) pi 1.7 的退出契约变了，这里兜一道强拆。
         //
-        // ⇒ 这里必须兜一道强拆。没有它的话，退不干净的 pi 会一直挂着；切模型 / 切目录时
-        //   还会和新 spawn 的进程叠着跑（两个 pi 共用一个 `~/.pi/agent`）。
+        // 1.7 的 `rpc.md`: "Pi disposes the active runtime **and waits for pending work to
+        // finish before exiting, so give it time to exit before killing it**"，且 SIGTERM /
+        // SIGHUP 也走 orderly shutdown（并且"第二次信号立刻退"）。
+        //
+        // ⚠️ **别把这条读成"1.5 立刻死、1.7 会拖"** —— 2026-12-03 真机各测了一遍, 空闲态
+        //    两者都没在等什么: 1.7.0 **19 ms** 退出、rc **143**（143 是 pi 自己选的、
+        //    模仿 shell 的"128+信号"语义, 不是被信号打死）；1.5 同法是 10 ms / 143。
+        //    差别只在**真的有在途活**的时候（在途 LLM 请求 / 跑着的工具）, 那时 1.7 会等。
+        //    所以这道兜底在空闲路径上恒为空转, 它是给"有在途活"那一种准备的。
+        //
+        // 没有它的话, 退不干净的 pi 会一直挂着；切模型 / 切目录时还会和新 spawn 的进程
+        // 叠着跑（两个 pi 共用一个 `~/.pi/agent`）。
         //
         // 为什么用 SIGKILL 而不是"再发一次 SIGTERM"：1.7 文档里确实写了"第二次信号立刻退"，
         // 但那是它自己的实现细节，1.8 改了这里就静默失效；SIGKILL 不依赖任何约定。
@@ -3312,6 +3811,12 @@ final class PiRpcTransport: AgentTransport {
         // `Error: Failed to load extension` 并直接退出。
         if desiredExtensions.contains(where: { $0.hasSuffix(Self.webSearchExtensionFileName) }) {
             _ = Self.ensureWebSearchExtensionFile()
+        }
+        // 2026-12-03: DeepSeek 扩展同款保底 —— 判据同样是"它在启用列表里"
+        // （= 用户开着 + 配了 DeepSeek key 的交集）。两个扩展各自一条: 只配了博查时，
+        // DeepSeek 那个不该被写盘，也不该出现在 `-e` 里。
+        if desiredExtensions.contains(where: { $0.hasSuffix(Self.deepSeekWebExtensionFileName) }) {
+            _ = Self.ensureDeepSeekWebExtensionFile()
         }
         // P18 批 1: computer 的**挂载闸门这一半** —— 作用域为空 ⇒ `start` 返回 nil
         // (那条判据只写在 `ComputerHost.start` 里, 这里不重复判断), 于是扩展不挂(下面)、
@@ -3543,6 +4048,13 @@ final class PiRpcTransport: AgentTransport {
         if let env = Self.webSearchEnvironment(existing: p.environment,
                                                key: webSearchKey,
                                                inherited: ProcessInfo.processInfo.environment) {
+            p.environment = env
+        }
+        // 2026-12-03: DeepSeek 搜索 key —— 同款注入，同款"必须整体赋值"那条守卫
+        // （`p.environment` 此刻可能还是 nil，`p.environment?[k] = v` 会是静默空操作）。
+        if let env = Self.deepSeekWebEnvironment(existing: p.environment,
+                                                 key: deepSeekWebKey,
+                                                 inherited: ProcessInfo.processInfo.environment) {
             p.environment = env
         }
         // P18 批 1/2b: computer 的五个 env 键。⚠️ 同上面那条守卫 —— `p.environment` 此时可能还是
@@ -4672,7 +5184,14 @@ final class PiRpcTransport: AgentTransport {
         // ⚠️ 判据钉在**工具名**上 (`webSearchToolNames`), **不**写成 `kind == .search`: `.search`
         //    是通用的"搜索"档, 将来别的搜索工具的参数未必叫 `query` —— 拿它去猜就是"把 A 的
         //    字段喂给 B"。`kind == .codemode` 那条敢按 kind 写, 是因为 codemode 只会有一个生产方。
-        if Self.webSearchToolNames.contains(name) { return (args["query"] as? String ?? name, nil) }
+        // ⚠️ 判据钉在**工具名**上 (`searchToolNames`), **不**写成 `kind == .search` 或
+        //    "kind 名里有 search 就算": 搜索档的口径是"参数里有 `query`", 而 fetch 的参数是
+        //    `url` —— 按标签猜就是"把 A 的字段喂给 B"。`kind == .codemode` 那条敢按 kind 写,
+        //    是因为 codemode 只会有一个生产方。
+        if Self.searchToolNames.contains(name) { return (args["query"] as? String ?? name, nil) }
+        // 2026-12-03 DeepSeek fetch: 关键参数是 **URL** —— 走通用式会让 title 退成工具名
+        // `deepseek_web_fetch`, 而"它读了哪一页"正是这张卡唯一的信息。
+        if name == Self.deepSeekFetchToolName { return (args["url"] as? String ?? name, nil) }
         // P21 生图: 要留的是**两件事** —— 画的是什么 + 花了多少钱。
         // 走通用式的话 `title` 会退成工具名 `generate_image`、`command` 变成首个标量参数
         // （按 key 排序是 `prompt`）⇒ **价钱整个消失**，而用户事后要算账时唯一能看的就是它。
@@ -4805,6 +5324,16 @@ final class PiRpcTransport: AgentTransport {
         // P21: 生图 —— 按名归位（同 codemode / bocha 那条）。用常量比较而不是字面量：
         // 名字改了忘了同步，这里立刻两边不一致（冒烟拿 `imageToolNames` 当工具名发 RPC）。
         if Self.imageToolNames.contains(toolName) { return .imageGen }
+        // 2026-12-03: 三个联网工具**各自一档** —— 用常量比较而不是字面量（同上面
+        // `imageToolNames` 那条: 名字改了忘同步，这里立刻两边不一致；冒烟拿常量当工具名发
+        // RPC ⇒ 谁改错名字那条断言立刻红）。
+        // ⚠️ 卡上显示的标签就是 `ToolKind.label`（= `rawValue`），所以这三档的 rawValue 必须
+        //    与工具名**逐字相同** —— 见 `ToolCall.swift` 里那段下划线命名的说明。
+        // ⚠️ 博查那次从 `.search` 挪到 `.bocha_web_search` 之后，`.search` 只剩解码旧事件一个
+        //    用途；历史卡片仍是 `search`，不重写、不迁移（改写落库键等于改历史）。
+        if toolName == Self.bochaSearchToolName { return .bocha_web_search }
+        if toolName == Self.deepSeekSearchToolName { return .deepseek_web_search }
+        if toolName == Self.deepSeekFetchToolName { return .deepseek_web_fetch }
         switch toolName {
         case "bash", "powershell": return .bash   // P6.0④: powershell 是 Windows 同族
         case "read": return .read
@@ -4821,10 +5350,8 @@ final class PiRpcTransport: AgentTransport {
         // 但上报的工具名恒为 `codemode` ⇒ 按名归位, 不落 other。
         case "codemode": return .codemode
         // P10.1b: 自建联网搜索扩展注册的工具 —— 同 codemode 那条, 按名归位。
-        // ⚠️ 这里**只能写死字面量** (`switch` 的 case 模式放不下 `webSearchToolNames`),
-        //    所以"字面量与 `webSearchToolNames` 不许漂"靠冒烟那条 — 它用常量当工具名发 RPC
-        //    ⇒ 谁把这里改错名字, 那条断言立刻红。
-        case "bocha_web_search": return .search
+        // 2026-12-03: 挪到上面那三行 `if` 里了（要跟 DeepSeek 两个工具并排，才能一眼看出
+        // "三个联网工具各自一档"这条口径）。这里留一行说明，免得后来的人以为漏了博查。
         // ⚠️ **不许再 return .read** —— 那是谎报: 装了 subagents / mcp-adapter 这类扩展后,
         // 卡片标签会**读作 READ**, 轨迹页 chip 更连**颜色一起错** (`defaultColor` 只在轨迹页用;
         // 卡片标签色走 `railColor`, 由相态决定 ⇒ 那里错的是文字不是颜色)。

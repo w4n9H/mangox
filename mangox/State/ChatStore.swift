@@ -674,6 +674,33 @@ final class ChatStore: ObservableObject {
         scanExtensions()
     }
 
+    // MARK: - 2026-12-03 DeepSeek 联网 (第二把搜索 Key)
+
+    /// DeepSeek 搜索 Key 的 Keychain 账号名 —— 与 `bochaKeyAccount` **同一套口径**（account = 服务名）。
+    static let deepSeekWebKeyAccount = "deepseek-web"
+
+    /// 当前配的 DeepSeek 搜索 key（空串/缺失都算"没配"）。唯一读数口，同 `bochaKey`。
+    ///
+    /// ⚠️ account 用 `"deepseek-web"` 而不是 `"deepseek"`: 后者是**模型** key 的账号名
+    /// （`ModelMaterializer` 物化 auth.json 时按 provider 名取）。混用会让"改了搜索 key"
+    /// 顺手把模型的 key 改掉 —— 那是两个完全不同的东西（boss 定：不复用）。
+    var deepSeekWebKey: String? {
+        let key = modelKeyStore.key(account: Self.deepSeekWebKeyAccount) ?? ""
+        return key.isEmpty ? nil : key
+    }
+
+    /// 存/清 DeepSeek 搜索 key 的唯一写口。`nil` 或空串 = 清除。
+    /// 写完必须跑 `scanExtensions()` —— 理由与 `setBochaKey` 逐条相同（三样东西一起翻）。
+    func setDeepSeekWebKey(_ key: String?) {
+        let trimmed = (key ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try? modelKeyStore.deleteKey(account: Self.deepSeekWebKeyAccount)
+        } else {
+            try? modelKeyStore.setKey(trimmed, account: Self.deepSeekWebKeyAccount)
+        }
+        scanExtensions()
+    }
+
     /// 扫描三区扩展并叠加启停状态 (spawn 带 --no-extensions, 自动发现区在 MangoX 内不生效)
     func scanExtensions() {
         let fm = FileManager.default
@@ -684,6 +711,9 @@ final class ChatStore: ObservableObject {
         // P10.1b: 博查 key 是自建搜索扩展的**挂载条件**, 每次重扫现读一次 ——
         // 用户在设置里存/清 key 之后, 就是靠这里把状态翻过来的。
         let searchKey = bochaKey
+        // 2026-12-03: DeepSeek 那把 key 是**第二个**挂载条件 —— 两个引擎各配各的，
+        // 只配一家时另一家不挂（不是"挂了但回未启用"）。
+        let deepSeekKey = deepSeekWebKey
         // P10.1b: 搜索扩展**无条件落地** —— 与 approval 同判据（都是"我们自带的、不可删的"）。
         //
         // ⚠️ 早先写成"有 key 才落地"是错的, 两个理由:
@@ -693,11 +723,16 @@ final class ChatStore: ObservableObject {
         //      于是"删除"变成点一下又回来。真正的根因是"自动维护的文件不许删", 已在
         //      `ExtensionItem.builtInNames` 里解决（web-search 归自带 ⇒ 删除按钮根本不给）。
         _ = PiRpcTransport.ensureWebSearchExtensionFile(dir: managedExtensionsDir)
+        // 2026-12-03: DeepSeek 扩展同款"无条件落地"（同上面两条理由: 面板才有一行可看,
+        // 也才有一颗"去设置里补 key"的胶囊挂得上）。真正挡它挂载的是下面的 `deepSeekBlocked`。
+        _ = PiRpcTransport.ensureDeepSeekWebExtensionFile(dir: managedExtensionsDir)
         // P21 批 3: 生图扩展**同样无条件落地**（同 webSearch 那两条理由: 面板才有一行可看,
         // 也才有一颗"去设置里补 key"的胶囊挂得上）。真正挡它挂载的是下面的 `imageBlocked`。
         _ = PiRpcTransport.ensureImageExtensionFile(dir: managedExtensionsDir)
         // 没配 key ⇒ 挂不上（原因见 `ExtensionItem.BlockedReason.needsBochaKey`）。
         let searchBlocked: ExtensionItem.BlockedReason? = searchKey == nil ? .needsBochaKey : nil
+        let deepSeekBlocked: ExtensionItem.BlockedReason? =
+            deepSeekKey == nil ? .needsDeepSeekWebKey : nil
         // P21: 生图有两个"挂不上"的原因，且它们指向**不同的下一步动作** —— 所以是两个 case。
         //
         // ⚠️ 判据用 `MiniMaxClient.isConfigured`（现读钥匙串）而**不是** `MiniMaxSettings.hasKey`
@@ -713,6 +748,7 @@ final class ChatStore: ObservableObject {
             //    扩展一起卷进"缺 key 就不给开关"里 —— 别人家的扩展不归我们的 key 管。
             let blocked: ExtensionItem.BlockedReason? =
                 (f == PiRpcTransport.webSearchExtensionFileName) ? searchBlocked
+                : (f == PiRpcTransport.deepSeekWebExtensionFileName) ? deepSeekBlocked
                 : (f == PiRpcTransport.imageExtensionFileName) ? imageBlocked
                 : nil
             items.append(managedItem(name: (f as NSString).deletingPathExtension,
@@ -764,6 +800,9 @@ final class ChatStore: ObservableObject {
         // 清 key 时下发 nil（`MockTransport` 会记下来, 冒烟据此断言"清掉不是留旧值"）。
         injectedTransport?.updateWebSearchKey(searchKey)
         transports.values.forEach { $0.updateWebSearchKey(searchKey) }
+        // 2026-12-03: 第二把搜索 key 与列表**同源下发**（同上面那条，含注入实例那一半）。
+        injectedTransport?.updateDeepSeekWebKey(deepSeekKey)
+        transports.values.forEach { $0.updateDeepSeekWebKey(deepSeekKey) }
     }
 
     /// 构造一条**托管**扩展项 —— 磁盘扫描与 dream 投影走**同一个入口** (P15.7)。
@@ -1786,6 +1825,8 @@ final class ChatStore: ObservableObject {
         t.updateMode(agentMode)   // P7-M4: 档位快照 (新实例补发)
         t.updatePIConfig(model.currentPIConfig)   // P7-M3: 物化产物快照 (缺失 = 会话 spawn 读 ~/.pi/agent → 全量目录泄漏)
         t.updateWebSearchKey(bochaKey)            // P10.1b: 搜索 key 快照 (env 只在 spawn 期定格)
+        // 2026-12-03: 第二把搜索 key 同样在**建实例时**推一次 —— 两个引擎各一份配置投影。
+        t.updateDeepSeekWebKey(deepSeekWebKey)
         if !currentProvider.isEmpty {
             t.setModel(provider: currentProvider, modelId: currentModelId)
             t.setThinkingLevel(thinkingLevel.rawValue)

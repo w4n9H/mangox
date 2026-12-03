@@ -170,8 +170,9 @@ extension SmokeMain {
         try? PiRpcTransport.approvalExtensionSource().write(toFile: extPath, atomically: true,
                                                            encoding: .utf8)
         let syntax = runNodeSyntaxCheck(extPath)
-        check(syntax.found && syntax.ok,
-              "T-WATCHEXEC ⑧b 审批扩展源码语法正确（\(syntax.detail)）—— 解析不了 = 审批卡全不弹")
+        // 2026-12-03: 找不到 node ⇒ SKIP（同 computer 那条, 见 `checkNodeSyntaxGate`）。
+        checkNodeSyntaxGate("T-WATCHEXEC ⑧b 审批扩展源码语法正确 —— 解析不了 = 审批卡全不弹",
+                            syntax)
 
         // MARK: ⑨ 端到端: 采纳 → 快照 → 开回合（带守卫）→ 收尾回写
 

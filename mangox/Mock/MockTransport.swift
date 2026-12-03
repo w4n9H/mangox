@@ -53,6 +53,9 @@ final class MockTransport: AgentTransport {
     /// **"被清回 nil"要能观察到**（清了 key 却还挂在旧值上 = 面板说没配、实际还在用）。
     private(set) var lastWebSearchKey: String?
     private(set) var webSearchKeyUpdates: Int = 0
+    /// 2026-12-03: DeepSeek 搜索 key 的下发记录（与博查分开，见 `updateDeepSeekWebKey`）。
+    private(set) var lastDeepSeekWebKey: String?
+    private(set) var deepSeekWebKeyUpdates: Int = 0
 
     func updateDreamSpool(_ spool: String?) {
         lastDreamSpool = spool
@@ -96,6 +99,13 @@ final class MockTransport: AgentTransport {
     func updateWebSearchKey(_ key: String?) {
         lastWebSearchKey = key
         webSearchKeyUpdates += 1
+    }
+
+    /// 2026-12-03: DeepSeek 搜索 key —— 与上面那条分开记: 合成一个计数器就分不清
+    /// "清掉了博查"与"清掉了 DeepSeek"（两者是两条独立的配置）。
+    func updateDeepSeekWebKey(_ key: String?) {
+        lastDeepSeekWebKey = key
+        deepSeekWebKeyUpdates += 1
     }
 
     /// P19 smoke 断言用: 最近一次的 system 注入段。判据同 `lastDreamSpool` ——

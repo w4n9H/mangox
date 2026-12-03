@@ -221,7 +221,7 @@ struct ExtensionsView: View {
 
     private static func blockedLabel(_ reason: ExtensionItem.BlockedReason) -> String {
         switch reason {
-        case .needsBochaKey: return L("未配置 Key")
+        case .needsBochaKey, .needsDeepSeekWebKey: return L("未配置 Key")
         case .needsMiniMaxKey: return L("未配置 Key")
         case .imageGenOff: return L("已关闭")
         }
@@ -231,7 +231,9 @@ struct ExtensionsView: View {
     private static func blockedHelp(_ reason: ExtensionItem.BlockedReason) -> String {
         switch reason {
         case .needsBochaKey:
-            return L("联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 联网搜索 里填一个 Key 并保存, 它就会挂上。")
+            return L("联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一个 Key 并保存, 它就会挂上。")
+        case .needsDeepSeekWebKey:
+            return L("DeepSeek 联网扩展没配 DeepSeek 搜索 Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一把 Key 并保存, 它就会挂上（与博查那把是两个独立的 Key）。")
         case .needsMiniMaxKey:
             return L("图像生成扩展没配 MiniMax 的 key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 音频 里填一把 key, 它就会挂上（语音识别用的是同一把）。")
         case .imageGenOff:

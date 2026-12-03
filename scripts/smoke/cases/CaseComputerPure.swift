@@ -545,19 +545,18 @@ extension SmokeMain {
         // ⚠️ 为什么是 node 而不是"自己数括号": 那只是一个更差的解析器。扩展带 `import type`
         //    与类型标注, node 22 的 `--experimental-strip-types --check` 只做语法解析 + 类型擦除、
         //    不解析 import, 正好够用, 而且是**别人写好的真解析器**。
-        // ⚠️ 找不到 node 就**红**, 不跳过: 一条会自己消失的门 = 没有门 (这条判据的全部价值
-        //    就在于它真的跑过)。
-        let syntax = runNodeSyntaxCheck(cePath)
-        check(syntax.found,
-              "T-COMPUTER 扩展语法门跑得起来 (需要 node; 找不到就红, 不静默跳过)")
-        check(syntax.ok,
-              "T-COMPUTER 扩展源码语法正确 (node 的 stripTypeScriptTypes 真解析; \(syntax.detail))")
+        // ⚠️ 找不到 node **不再判红**（2026-12-03 boss 改的口径：「node 在 CI 上不一定有」）。
+        //    之前这里是两条 `found` + `ok` 硬判, 理由是"一条会自己消失的门 = 没有门"。那个顾虑
+        //    没有消失, 只是换了处理方式: 消失这件事现在**必须留痕** —— 当场一行 SKIP, 收尾处再
+        //    汇总一次（`SmokeCore.report`）。判红的坏处是"没装 node 的机器永远红", 而红久了的门
+        //    会被整个删掉, 那比跳过更彻底。
+        checkNodeSyntaxGate("T-COMPUTER 扩展源码语法正确 (node 的 stripTypeScriptTypes 真解析)",
+                            runNodeSyntaxCheck(cePath))
         // ⚠️ **判据的判据**: 上面那条绿了不代表检查器在工作 —— 0.2.11 就是拿
         //    `node --check` 当语法门, 而它对含 `import` 的 ESM 一律退 0 ⇒ 扩展里多一个
         //    右括号照样全绿, 直到 pi 加载失败、**引擎起不来**。所以这里再喂一段坏 TS。
-        let fake = nodeCheckRejectsBroken()
-        check(fake.ok,
-              "T-COMPUTER 语法门真的会判错 (喂一段写坏的 TS 必须被拒, 恒绿的门 = 没有门; \(fake.detail))")
+        checkNodeSyntaxGate("T-COMPUTER 语法门真的会判错 (喂一段写坏的 TS 必须被拒, 恒绿的门 = 没有门)",
+                            nodeCheckRejectsBroken())
 
         // MARK: 开关与作用域 —— 关 ⇒ 空, 无论勾过什么
 
@@ -1389,6 +1388,24 @@ extension SmokeMain {
             .joined(separator: " ⏎ ")
         return (true, p.terminationStatus == 0,
                 "exit \(p.terminationStatus)" + (out.isEmpty ? "" : ": \(out)"))
+    }
+
+    /// node 语法门的**唯一出口**: 三态在这里收敛, 调用点只说"这是什么门"。
+    ///
+    /// 2026-12-03 boss 定：「node 在 CI 上不一定有」⇒ 找不到 node 记 **SKIP**, 不判红。
+    /// - 跑得到 ⇒ 一条断言（成功/失败照常记账）；
+    /// - 跑不到 ⇒ `noteSkip`（当场一行 + 收尾汇总），**不判红也不假装绿**。
+    ///
+    /// ⚠️ 这条**只适用于"宿主工具缺失"**。判据本身能造反例的一律不许借这个口子 ——
+    ///    跳过一旦被用来解释"为什么这条没红", 门就等于不存在了。
+    @MainActor
+    static func checkNodeSyntaxGate(_ what: String,
+                                    _ r: (found: Bool, ok: Bool, detail: String)) {
+        if r.found {
+            check(r.ok, "\(what)（\(r.detail)）")
+        } else {
+            noteSkip(what, r.detail)
+        }
     }
 
     /// **这支检查器是真会判错的吗** —— 拿一段故意写坏的 TS 喂给它，必须报错。

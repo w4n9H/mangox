@@ -748,9 +748,16 @@ VALUES = {
     '博查 API Key': 'Bocha API key',
     '配好 Key 才会挂上内置搜索扩展 (工具 bocha_web_search); Key 存 Keychain, 只在 spawn 时以环境变量注入 pi 进程, 不落盘': 'The built-in search extension (tool bocha_web_search) is mounted only once a key is set; the key lives in the Keychain and is passed to the pi process as an environment variable at spawn time, never written to disk',
     '已保存 (重新输入可覆盖)': 'Saved (type a new key to replace)',
-    '未配置 —— 联网搜索不可用': 'Not configured - web search unavailable',
+    '未配置 —— 博查搜索不可用': 'Not configured - Bocha search unavailable',
     '未配置 Key': 'No key set',
-    '联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 联网搜索 里填一个 Key 并保存, 它就会挂上。': 'The web search extension has no Bocha API key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Web search and save; it gets mounted right away.',
+    '联网搜索扩展没配博查 API Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一个 Key 并保存, 它就会挂上。': 'The web search extension has no Bocha API key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Integrations and save; it gets mounted right away.',
+
+    # ── 2026-12-03 · DeepSeek 联网 (第二个搜索源, 交叉比对) ──
+    '交叉比对搜索 (DeepSeek API Key)': 'Cross-check search (DeepSeek API key)',
+    'DeepSeek 搜索 Key': 'DeepSeek search key',
+    '配好 Key 才会挂上第二个搜索扩展 (工具 deepseek_web_search / deepseek_web_fetch); 与博查是两把独立的 Key, 同一把 DeepSeek Key 可以两处都填': 'The second search extension (tools deepseek_web_search / deepseek_web_fetch) is mounted only once a key is set; it is a separate key from Bocha, and the same DeepSeek key works in both places',
+    '未配置 —— 交叉比对搜索不可用': 'Not configured - cross-check search unavailable',
+    'DeepSeek 联网扩展没配 DeepSeek 搜索 Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一把 Key 并保存, 它就会挂上（与博查那把是两个独立的 Key）。': 'The DeepSeek web extension has no DeepSeek search key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Integrations and save; it gets mounted right away. It is a separate key from the Bocha one.',
 
     # ── 2026-10-19 · 用户消息折叠 (长输入不再原样铺满对话区) ──
     # ⚠️ `%lld` 是 `String(format:)` 的说明符, 位置与个数必须与中文一致。

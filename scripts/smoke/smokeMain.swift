@@ -19,6 +19,15 @@ struct SmokeMain {
     @MainActor
     static var failures: [String] = []
 
+    /// **被跳过的门**（`noteSkip` 记账）。与 `failures` 分开: 跳过不是红, 但它也**不是绿**。
+    ///
+    /// 为什么要有这张表（2026-12-03 boss 定：「node 在 CI 上不一定有」）：把"这台机器少跑了几道门"
+    /// 只打一行在几万行日志中间, 等于没有 —— 它必须在收尾处、紧挨着 `ALL PASS` 再报一次。
+    /// ⚠️ 这张表**不许**并进 `failures`: 跳过是环境事实, 不是产品缺陷; 判红会让"没装 node 的机器"
+    ///    永远红, 于是这条门会被整个删掉（比跳过更坏）。
+    @MainActor
+    static var skips: [String] = []
+
     /// **所有用例夹具的共同根** (在临时目录下)。`run()` 一开始就把它指到本次运行的 `dir`。
     ///
     /// 为什么要有这一层: 9 个用例原先各自 `NSHomeDirectory() + "/.mangox/smoke-<tag>-…"`,
@@ -847,14 +856,37 @@ struct SmokeMain {
             let wsTool = PiRpcTransport.webSearchToolNames[0]
             pi.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"ws1","toolName":"\#(wsTool)","args":{"query":"武汉今天天气","count":10}}"#)
             let bsearch = lastTool(sink).flatMap { $0 }
-            check(bsearch?.kind == .search,
-                  "T-TOOL \(wsTool) 按名归位到 search (不落 other ⇒ 徽章不再显示 OTHER, 实测 \(String(describing: bsearch?.kind)))")
-            check(bsearch?.kind.label == "search", "T-TOOL 联网搜索徽章 = search (原样工具名不变式之外的单点)")
+            // 2026-12-03: 博查从通用的 `.search` 挪到**自己的档**（boss: 工具卡调整成三档）。
+            // 判据一并改成"档 == 同名 case"且"徽章 == 真实工具名"—— 后者正是交叉比对的支点:
+            // 两张卡都显示 `search` 的话，回看时分不出哪条来自哪个引擎。
+            check(bsearch?.kind == .bocha_web_search,
+                  "T-TOOL \(wsTool) 按名归位到 bocha_web_search (不落 other ⇒ 徽章不再显示 OTHER, 实测 \(String(describing: bsearch?.kind)))")
+            check(bsearch.map({ $0.kind.label }) == wsTool,
+                  "T-TOOL 联网搜索徽章 = 真实工具名（rawValue 与工具名逐字相同, 交叉比对时才分得清来源）")
             check(bsearch?.title == "武汉今天天气",
                   "T-TOOL 查询词占 title (走通用式会退成工具名 ⇒ 查询词凭空消失)")
             check(bsearch?.command == nil, "T-TOOL 联网搜索不降级到 command 副列")
             check(bsearch?.kind.defaultColor == ToolKind.fetch.defaultColor,
                   "T-TOOL 联网搜索与 fetch 同族色 (检索族都走 info 冷蓝)")
+            // 2026-12-03: DeepSeek 两个工具 —— 各自同名档, 且**关键参数占 title**
+            // （搜索是 `query`、fetch 是 `url` —— 后者走通用式会让"读了哪一页"凭空消失）。
+            let dsSearch = PiRpcTransport.deepSeekSearchToolName
+            pi.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"ds1","toolName":"\#(dsSearch)","args":{"query":"Anthropic 最新公告"}}"#)
+            let dsHit = lastTool(sink).flatMap { $0 }
+            check(dsHit?.kind == .deepseek_web_search && dsHit.map({ $0.kind.label }) == dsSearch,
+                  "T-TOOL \(dsSearch) 归到同名档, 徽章就是工具名"
+                  + "（实测 \(String(describing: dsHit?.kind)) / badge \(dsHit.map { $0.kind.label } ?? "nil")）")
+            check(dsHit?.title == "Anthropic 最新公告",
+                  "T-TOOL DeepSeek 搜索的查询词占 title")
+            let dsFetchTool = PiRpcTransport.deepSeekFetchToolName
+            pi.handleRPCLine(#"{"type":"tool_execution_start","toolCallId":"ds2","toolName":"\#(dsFetchTool)","args":{"url":"https://example.com/a"}}"#)
+            let dsFetched = lastTool(sink).flatMap { $0 }
+            check(dsFetched?.kind == .deepseek_web_fetch
+                  && dsFetched.map({ $0.kind.label }) == dsFetchTool,
+                  "T-TOOL \(dsFetchTool) 归到同名档, 徽章就是工具名"
+                  + "（实测 \(String(describing: dsFetched?.kind))）")
+            check(dsFetched?.title == "https://example.com/a",
+                  "T-TOOL DeepSeek fetch 的 URL 占 title（走通用式 ⇒ 读了哪一页凭空消失）")
             // 内置 8 个仍全部正确 (回归)
             for (name, kind) in [("read", ToolKind.read), ("bash", .bash), ("edit", .edit),
                                  ("write", .write), ("find", .find), ("grep", .grep), ("ls", .ls)] {
@@ -5484,6 +5516,9 @@ struct SmokeMain {
         // `installMissing()` 顶掉、**扩展整段静默消失**。这里能抓的是源码形态 / 闸门判据 /
         // 面板与 `-e` 列表的联动; 抓不到"博查真的返回了结果"（那要真 key, 冒烟不联网）。
         await caseWebSearchExt()
+        // 2026-12-03: 第二个搜索源（DeepSeek search + fetch）。单独一段的理由见该文件头 ——
+        // 它真正新增的判据是「两把 key 各自独立」，不是"博查的附加校验"。
+        await caseDeepSeekWebExt()
 
         // ===== P15.8 (2026-10-13): 空根也进 [笔记] 段 + dream 的归属（项目优先, 全局是例外）=====
         //
