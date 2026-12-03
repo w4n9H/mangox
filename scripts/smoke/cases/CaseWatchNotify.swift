@@ -301,5 +301,36 @@ extension SmokeMain {
               "T-WATCHNOTIFY ⑧不支持时状态恒 .unavailable")
         check(LoginItemService.enable() != nil,
               "T-WATCHNOTIFY ⑧不支持时注册要**返回原因**而不是假装成功")
+
+        // MARK: - ⑨ 推不出去的时间线：稳态回声一天只说一次
+
+        // 2026-12-03 boss 报「每跑一次就污染一次日志」：没绑机器人时 `pushFinding` 每个巡检点
+        // 都 `.skipped`，而时间线落的是 `role: .user` 的**消息** ⇒ 一天十几个点等于往会话里
+        // 塞十几行「没绑机器人」，还跟着进上下文。规则收在 `shouldRecordPush` 一处。
+        let skipLog = UUID()
+        let skipOutcome = NotifyOutcome.skipped("没绑机器人 —— 在助理的「入口 · 飞书」里选一个")
+        let d9 = Date()
+        check(fireStore.scheduler.shouldRecordPush(skipOutcome, logId: skipLog, now: d9),
+              "T-WATCHNOTIFY ⑨第一次 skipped 必须落一行（「没发」得看得见, 不许静默）")
+        check(!fireStore.scheduler.shouldRecordPush(skipOutcome, logId: skipLog, now: d9),
+              "T-WATCHNOTIFY ⑨同一场会话 · 同一天 · 同一句话 ⇒ 不再落"
+              + "（否则一天十几个巡检点把时间线塞满 —— 这条是 boss 12-03 报的那个 bug）")
+        check(fireStore.scheduler.shouldRecordPush(.skipped("通道没连上（ws failed）"),
+                                                  logId: skipLog, now: d9),
+              "T-WATCHNOTIFY ⑨**换了原因**要重新说（「没绑机器人」和「通道断了」是两件要人做的事）")
+        check(fireStore.scheduler.shouldRecordPush(skipOutcome, logId: skipLog,
+                                                  now: d9.addingTimeInterval(25 * 3600)),
+              "T-WATCHNOTIFY ⑨隔一天要重新说（「今天还是没绑」是当天的事实, 不是终身判决）")
+        check(fireStore.scheduler.shouldRecordPush(skipOutcome, logId: UUID(), now: d9),
+              "T-WATCHNOTIFY ⑨换一场会话要写第一行（新会话里一行都没有 = 「它跑了但没发」看不见）")
+        check(fireStore.scheduler.shouldRecordPush(.sent("已推给「工作号」的私聊"),
+                                                  logId: skipLog, now: d9)
+              && fireStore.scheduler.shouldRecordPush(skipOutcome, logId: skipLog, now: d9),
+              "T-WATCHNOTIFY ⑨推成功了要记，而且它要**清掉**之前那句「没发」"
+              + "（成功之后再跳过必须重新说 —— 不清的话通道恢复又断掉就永远静默了）")
+        check(fireStore.scheduler.shouldRecordPush(.failed("发送超时"), logId: skipLog, now: d9)
+              && fireStore.scheduler.shouldRecordPush(.failed("发送超时"), logId: skipLog, now: d9),
+              "T-WATCHNOTIFY ⑨failed **不参与去重**（那是要人来修的故障, 反复说才对; "
+              + "去掉去重时的宽松口径 = 通道断了一整天只吭一声）")
     }
 }

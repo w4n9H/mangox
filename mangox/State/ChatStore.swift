@@ -2942,8 +2942,12 @@ final class ChatStore: ObservableObject {
         objectWillChange.send()   // "授权码已设置/缺授权码"那行要跟着变
     }
 
-    /// 触达邮件用的发件账号 = **第一个能发的**（有 SMTP 主机 + 钥匙串里有授权码）。
+    /// 发件账号 = **第一个能发的**（有 SMTP 主机 + 钥匙串里有授权码）。
     /// 让人在每条任务上再选一次发件人只会多一个会错的字段。
+    ///
+    /// ⚠️ 当前**没有真正的调用者**（结论的邮件通道 2026-11-18 删了；设置页只用它标
+    ///    「发件账号」那枚徽章）。留着是给将来的 `send_mail` 工具（boss 2026-12-03）——
+    ///    别按"没人用"把它连同 `mailbox_accounts` 一起清掉。
     func firstSendableMailboxAccount() -> MailboxAccount? {
         mailboxAccounts.first { a in
             !a.smtpHost.trimmingCharacters(in: .whitespaces).isEmpty && hasMailboxAccountAuth(a.id)

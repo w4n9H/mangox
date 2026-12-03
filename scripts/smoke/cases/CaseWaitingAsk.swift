@@ -119,6 +119,16 @@ extension SmokeMain {
         check(addedC == 1, "T-WAITASK ④加一行只该多一条（本轮多了 \(addedC) 条 —— "
               + "多出来的都是被重复问的旧问题）")
 
+        // —— ④b 同一场会话里「没绑机器人」只说一次（2026-12-03 boss 报的污染）——
+        // 打的是**真路径**: ④ 产生了新 finding ⇒ `deliverFinding` 真的又被调了一次，
+        // 而时间线行数不该变。规则在 `SchedulerService.shouldRecordPush`（纯函数由
+        // `T-WATCHNOTIFY ⑨` 管）；这里只验它**接上了**。去掉那道 guard 时这一格会变 2。
+        let pushesAfterC = timelineCount("触达 · 飞书私聊", in: sid1)
+        check(pushesAfterC == pushes,
+              "T-WAITASK ④b 同一场会话同一天同一句「没绑机器人」不再重复写"
+              + "（否则每天十几个巡检点往时间线塞十几行, 还跟着进上下文; "
+              + "实际 \(pushesAfterC) 行, 应为 \(pushes)）")
+
         // —— ⑤ 占位的「无」不是问题 ——
         // ⚠️ 判据必须看**本轮增量**，不能看总数 —— 看总数的话这一格会被前面几轮的累积污染
         //    （2026-11-18 实测：反例下它跟着 ③④ 一起红，等于它不是独立判据，认领不了任何东西）。

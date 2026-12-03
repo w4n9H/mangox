@@ -3175,6 +3175,39 @@ final class SchedulerService: ObservableObject {
 
     // MARK: - P19 S7 结论推送：只剩飞书私聊（只发不收）
 
+    /// 上一次「推不出去」落进时间线是**本地哪天、哪一句话**，键 = 会话 id。
+    ///
+    /// 为什么要有它（2026-12-03 boss 报）: 没绑机器人时 `pushFinding` 每个巡检点都 `.skipped`，
+    /// 而时间线落的是**一条 `role: .user` 的消息** ⇒ 一天十几个巡检点就等于往会话里塞十几行
+    /// 「没绑机器人」，把"它今天真跑了什么"淹掉，还跟着进了上下文。
+    ///
+    /// 去重维度 = **同一场会话 · 同一本地日 · 同一句话**。换一场会话仍写第一行（"没收到"和
+    /// "没发"必须还分得清，这是下面那条老原则的落点）；同一场里只写一次。**不落库** ——
+    /// 重启后当天至多再写一行，代价可以忽略。
+    private var lastSkipNote: [UUID: (day: String, reason: String)] = [:]
+
+    /// 这一次外发结果该不该落进时间线。
+    ///
+    /// `sent` / `failed` 恒写: 前者是稀疏的成功事实，后者是**要人来修**的故障。
+    /// 只对 `skipped` 去重 —— 它是配置缺失的**稳态回声**，同一个点重复写不增加任何信息。
+    ///
+    /// internal — 冒烟直访: 判据要打在真规则上（`CaseWatchFindings`）。
+    func shouldRecordPush(_ outcome: NotifyOutcome, logId: UUID, now: Date) -> Bool {
+        switch outcome {
+        case .sent, .failed:
+            // 通道回去了 ⇒ 之前那句"没发"不再代表现状，下一次 skipped 要重新说一遍。
+            lastSkipNote[logId] = nil
+            return true
+        case .skipped(let reason):
+            let day = Self.dayKey(now)
+            if let last = lastSkipNote[logId], last.day == day, last.reason == reason {
+                return false
+            }
+            lastSkipNote[logId] = (day, reason)
+            return true
+        }
+    }
+
     /// 把一条结论推到**助理绑定的那个机器人的私聊**。
     ///
     /// 2026-11-18 晚（boss）: 编辑器里的「触达」卡整张删了 —— 系统通知由全局开关管、
@@ -3182,9 +3215,11 @@ final class SchedulerService: ObservableObject {
     /// 它唯一的配置入口就是那张卡，卡没了还留着投递路径 = "我看不见它，但它还在发信"。
     /// （底层 `MailTransport` / `CurlMailTransport` 保留 —— 设置页的"测试连接"用它。）
     ///
-    /// ⚠️ **推不出去也要写进时间线**："没收到"和"没发"必须长得不一样。
-    /// ⚠️ 只在**助理**档走这一句：入口（机器人绑定）是助理才有的东西。不加这个守卫的话，
-    ///    每条 Cron 任务每次跑完都会落一行「没绑机器人」—— 真话，但是噪音。
+    /// ⚠️ **推不出去也要写进时间线**："没收到"和"没发"必须长得不一样 —— 但 `skipped`
+    ///    是配置缺失的稳态回声（没绑机器人 / 助理关着 / 还没人跟它说过话），同一场会话
+    ///    同一天只写一次，见 `shouldRecordPush`。
+    /// ⚠️ 下面那个 `kind == .assistant` 是**第二道**守卫: 上游 `watchFires` 只在助理档才写
+    ///    （`runScheduledFire` 的采集段），Cron 走不到这里。留着 = 不依赖那个前提。
     ///
     /// internal — 冒烟直访：判据要打在**真路径**上。
     func deliverFinding(_ f: AgentFinding, task: ScheduledTask, logId: UUID) {
@@ -3192,6 +3227,8 @@ final class SchedulerService: ObservableObject {
         let payload = WatchNotifyService.payload(finding: f, taskName: task.name)
         // 同步（`link.send` 只是往桥的 stdin 写一行，没有网络等待）。
         let outcome = store.remote.pushFinding(payload, taskId: task.id)
+        // 稳态的"没发"一天只说一次 —— 每轮都写会把它自己变成噪音（见 `lastSkipNote`）。
+        guard shouldRecordPush(outcome, logId: logId, now: Date()) else { return }
         appendTimeline("── 触达 · 飞书私聊: \(outcome.text) ──", to: logId)
     }
 
