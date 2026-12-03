@@ -960,13 +960,14 @@ extension SmokeMain {
         //    右边空着 232pt —— 用户看到的就是"这行断了、后面一片空白"。
         //    现在整段 34 个字在 506pt 里**一个省略号都没有**，而旧上限 20 会砍掉 14 个字。
         // ⚠️ 这里喂的是**固定列宽**（280 / 560），不从 `columnTwoWidth` 推 —— 后者随布局变
-        //    （2026-12-03 表格版加了头像与角色列，窄档从 279 掉到 209pt），而这一格测的是
+        //    （2026-12-03 名单行加了行首头像与角色列，窄档从 279 掉到 209pt），而这一格测的是
         //    `doingDutyLine` 的**切法**，不是"某个窗口下第②列有多宽"。两者混在一起的话，
         //    每次调版式都要回来改这一格，而改的却是别人的判据。
         let colNarrow: CGFloat = 280
         let colWide: CGFloat = 560
         // 第②列**随内容宽线性变化**（其余各项都是定宽）—— 这一条管的是 `columnTwoWidth`
-        // 本身：公式里一旦混进"按内容宽的比例"，差值就不再是 227。
+        // 本身：公式里一旦混进"按内容宽的比例"，或者漏减了某一列（常量的加减不影响差值，
+        // 漏掉一个**跟随 contentWidth 的项**才会），差值就不再是 227。
         let colDelta = TeamBoardText.columnTwoWidth(contentWidth: 1024,
                                                     nameColumnWidth: Tune.teamLaneNameMinWidth)
             - TeamBoardText.columnTwoWidth(contentWidth: 797,

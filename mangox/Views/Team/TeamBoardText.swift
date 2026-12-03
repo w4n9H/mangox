@@ -9,9 +9,9 @@
 //     于是冒烟可以直接喂一组人和一组状态，把组内排序、字数上限、时长口径逐条钉死。
 //     与 P4 的 `TeamRowText` 同一款式（视图层无门 ⇒ 把能断言的抽出来）。
 //
-//  ⚠️ 2026-12-02 起，"摆得下几张"这件事**不再属于这一层**: 名单是**一行一个人**。
+//  ⚠️ 2026-12-02 起，"摆得下几张"这件事**不再属于这一层**: 泳道是固定 4×2 个坑
+//     （`Tune.teamLaneColumns` / `teamLaneRows`），名单是一行一个人。
 //     原来那套 `cardColumns(available:)` 连同卡片墙一起删了 —— 见下面 `度量` 那一段的说明。
-//     （2026-12-03: 泳道那排固定坑也撤了，改成表格）
 //
 
 import AppKit
@@ -251,21 +251,18 @@ enum TeamBoardText {
     /// 注释里的估算），于是探针报 295 而实际是 279 —— 漏了行内左右各 8 的 padding，
     /// 差这 16pt 就够让最长那行多吞一个半字。视图与探针都调这里，别再手抄。
     ///
-    /// 六项：内容区左右内边距 · 名单行左右内边距 · ① 块（名字 + 间隔 + 胶囊）· 两处块间距 · 读数。
-    /// 第②列（弹性那一块）能拿到的宽度 —— 视图 `rowLine` 那一行 HStack 的**算术副本**。
+    /// 八项：内容区左右内边距 · 名单行左右内边距 · ① 块（行首头像 + 间隔 + 名字 + 间隔 +
+    /// 胶囊）· 三处块间距 · 角色列 · 读数。
     ///
-    /// ⚠️ **改版式时这里必须与 `TeamLaneBoard.rowLine` 一起改**：两边是两份手写，漂了之后
-    ///    切字按错的宽度算，表现是"明明放得下却截了一个省略号"（或反过来，画出去被 `lineLimit`
-    ///    二次截成两个省略号）。冒烟 ㊲ 的 `colDelta` 只抓"公式里混进了按比例的项"，
-    ///    抓不到漏掉一个定宽块 —— 那种错只有人对账。
+    /// ⚠️ **加一列就要来这里减一次**。2026-12-03 名单行加了行首头像与角色列，这里同步减掉；
+    ///    只改 `rowLine` 不改这里的话，第②列会以为自己还有原来那么宽 —— 职责那一段
+    ///    就会在放不下的宽度上被画出去（省略号的判断全错）。
     static func columnTwoWidth(contentWidth: CGFloat, nameColumnWidth: CGFloat) -> CGFloat {
         contentWidth
             - Tune.teamBoardHPadding * 2
             - Tune.teamLaneRowPadH * 2
-            // ① 块：头像 + 间隔 + 名字格 + 间隔 + 胶囊（2026-12-03 表格版把头像搬到了行首）
             - (Tune.teamRowAvatarSize + Tune.teamLaneNameGap
                + nameColumnWidth + Tune.teamLaneNameGap + Tune.teamLanePillWidth)
-            // 四块之间**三个**间隔（①② / ②③ / ③④）—— 原来只有三块所以是 2。
             - Tune.teamLaneBlockGap * 3
             - Tune.teamRowRoleWidth
             - Tune.teamLaneReadoutWidth
@@ -384,8 +381,8 @@ enum TeamBoardText {
     // MARK: 度量
     //
     // ⚠️ `cardColumns(available:)`（"一行摆几张 200pt 的卡"）2026-12-02 **删了** ——
-    //    卡片墙退役，这一页不再有"摆几张"这回事: 名单是一行一个人（2026-12-03 起是表格）。
-    //    留着它同样是"只有冒烟在守的死代码"。
+    //    卡片墙退役，这一页不再有"摆几张"这回事: 泳道是固定的 4×2 个坑（`Tune.teamLaneColumns`
+    //    / `teamLaneRows`），名单是一行一个人。留着它同样是"只有冒烟在守的死代码"。
 
     /// 名字那一格多宽 —— **按这一页最长的名字算一次**，不是每人一格、也不是写死一个数。
     ///

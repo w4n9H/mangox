@@ -46,7 +46,7 @@ struct TeamLanePerson: Identifiable, Equatable {
     /// 为什么这一页需要它: 分组头写的就是队长名，可队长那一行按状态排序后可能落在组中间 ——
     /// 不在第一行、也不和自己组的组头挨着，"谁是队长"就只剩"名字和组头一样"这条暗线索。
     let isLead: Bool
-    /// 「管理」/「执行」—— 单独一列（2026-12-03 表格版加的）。
+    /// 「管理」/「执行」—— 单独一列（2026-12-03 表格版的列，现在落在名单行上）。
     ///
     /// 为什么不复用 `isLead`: 竖条只画在队长那一行，而"这一队里有几个人是管事的"要横着扫
     /// 才看得出来；一列灰字写明白，比让人去数竖条快。`isLead` 仍然保留 —— 竖条是**位置**
@@ -222,6 +222,10 @@ struct TeamLaneBoard: View {
         _expanded = State(initialValue: initiallyExpanded)
     }
 
+    private func column(_ stage: TeamStage) -> [TeamLanePerson] {
+        people.filter { $0.stage == stage }
+    }
+
     var body: some View {
         Group {
             if scrollable {
@@ -241,9 +245,11 @@ struct TeamLaneBoard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerBar
-                .padding(.bottom, 6)
+                .padding(.bottom, 14)
+            lane
+                .padding(.bottom, 18)
             Divider().overlay(CodexTheme.divider)
-                .padding(.bottom, 2)
+                .padding(.bottom, 6)
             roster
         }
         .padding(.horizontal, Tune.teamBoardHPadding)
@@ -264,45 +270,116 @@ struct TeamLaneBoard: View {
 
     /// 顶栏 = 标题 + 右侧一句总量。
     ///
-    /// ⚠️ 2026-12-03 表格版（boss: 更喜欢一行一人的表格）: **泳道那排撤掉了**。
-    ///    它原来承担"全员状态分布"，撤掉之后队伍标题里只剩本队的。
-    ///    这里补回**两档** —— 在跑与等回执，也就是"需要人管"的那两档；
-    ///    空闲 / 停用 / 已排上不在页顶提醒（扫一眼行就够，而且它们随时在变）。
+    /// ⚠️ **不再列五档 chip**（2026-12-02）：泳道的五个列头已经把「在跑 8 / 已排上 1 /
+    ///    等回执 2 / 空闲 3 / 停用 2」一字不差地写了一遍，顶栏再来一遍是同一个数字说两次，
+    ///    而且两次分处屏幕上下两端，读的人还得对一遍是不是同一个数。
+    ///    这里只回答"这一页有多少人、多少队" —— 那两件列头不说的。
     private var headerBar: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(L("团队"))
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(CodexTheme.textPrimary)
             Spacer(minLength: 0)
-            Text(headerSummary)
+            Text(String(format: L("%lld 个助理 · %lld 支队伍"), totalPeople, teamCount))
                 .font(.system(size: 11))
                 .foregroundStyle(CodexTheme.textTertiary)
         }
     }
 
-    private var runningCount: Int { people.filter { $0.stage == .running }.count }
-    private var awaitingCount: Int { people.filter { $0.stage == .awaiting }.count }
+    // MARK: 泳道（一行五列）
 
-    /// 「16 个助理 · 3 支队伍 · 8 在跑 · 2 等回执」。
-    private var headerSummary: String {
-        var parts = [String(format: L("%lld 个助理 · %lld 支队伍"), totalPeople, teamCount)]
-        if runningCount > 0 { parts.append(String(format: L("%lld 在跑"), runningCount)) }
-        if awaitingCount > 0 { parts.append(String(format: L("%lld 等回执"), awaitingCount)) }
-        return parts.joined(separator: " · ")
+    private var lane: some View {
+        HStack(alignment: .top, spacing: Tune.teamLaneColumnGap) {
+            ForEach(TeamStage.allCases) { stage in
+                laneColumn(stage)
+            }
+        }
+    }
+
+    private func laneColumn(_ stage: TeamStage) -> some View {
+        let list = column(stage)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text(TeamBoardText.stageTitle(stage))
+                    .font(.system(size: 11))
+                    .foregroundStyle(stage == .awaiting && !list.isEmpty
+                                     ? TeamLaneStyle.stageTint(stage) : CodexTheme.textSecondary)
+                Text("\(list.count)")
+                    .font(CodexFonts.monoFont(10))
+                    .foregroundStyle(CodexTheme.textMuted)
+                Spacer(minLength: 0)
+            }
+            well(list, stage: stage)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 8 个固定的坑 —— **高度只跟 `Tune.teamLaneRows` 有关，跟这一列有几个人无关**。
+    ///
+    /// 前 `teamLaneAvatarCap` 个坑放人；第 `cap+1` 个坑（= `slots`）在**真的溢出**时放 `+N`。
+    /// 7 人 ⇒ 七个坑有人、第八个空着（`+N` 不出现，因为它只回答"还有几个没画出来"）。
+    private func well(_ list: [TeamLanePerson], stage: TeamStage) -> some View {
+        let cap = Tune.teamLaneAvatarCap
+        let overflow = max(0, list.count - cap)
+        func person(_ i: Int) -> TeamLanePerson? { i < min(list.count, cap) ? list[i] : nil }
+        return VStack(spacing: Tune.teamLaneGap) {
+            ForEach(0..<Tune.teamLaneRows, id: \.self) { row in
+                // ⚠️ 每个坑**等分列宽**、头像在坑里居中 —— 不是左对齐挤在一起。
+                //    列宽随窗口变（1024 时每列 198），左对齐会让四个头像挤在左边 119pt 里、
+                //    右边空着 60pt，整列读成"没排满"。等分之后空隙均匀落在头像之间。
+                HStack(spacing: 0) {
+                    ForEach(0..<Tune.teamLaneColumns, id: \.self) { col in
+                        let i = row * Tune.teamLaneColumns + col
+                        slot(person(i), overflow: overflow, index: i, cap: cap)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Tune.teamLanePadH)
+        .padding(.vertical, Tune.teamLanePadV)
+        .frame(maxWidth: .infinity, minHeight: Tune.teamLaneWellHeight, alignment: .topLeading)
+        .background {
+            // ⚠️ **空列不画底框**（2026-12-02 第三轮）。列头已经写着「在跑 0」，
+            //    再铺一块 72pt 高的灰框是同一个事实说两遍 —— 而代价是四个空列并排时
+            //    一屏 1/6 的面积是空灰（boss 截图）。
+            //    `minHeight` 保留 ⇒ 五列的列头与基线照旧对齐，只是没有内容的地方不画底。
+            if !list.isEmpty {
+                RoundedRectangle(cornerRadius: CodexTheme.radius)
+                    .fill(stage == .awaiting ? CodexTheme.teamLaneAwaitBg : CodexTheme.bgElevated)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func slot(_ p: TeamLanePerson?, overflow: Int, index: Int, cap: Int) -> some View {
+        if let p {
+            avatar(p)
+        } else if index == cap && overflow > 0 {
+            // `+N` 占第八个坑 —— 坑位固定，所以它的出现**不会**把这一列撑高一行。
+            Text("+\(overflow)")
+                .font(CodexFonts.monoFont(10))
+                .foregroundStyle(CodexTheme.textSecondary)
+                .frame(width: Tune.teamAvatarSize, height: Tune.teamAvatarSize)
+                .background { Circle().fill(CodexTheme.bgPill) }
+        } else {
+            Color.clear.frame(width: Tune.teamAvatarSize, height: Tune.teamAvatarSize)
+        }
     }
 
     /// 头像 —— **中性底 + emoji + 队伍色描边**（与卡片版同一个形状，2026-11-27 boss 定）。
     ///
     /// 底不用实心队伍色: emoji 自带颜色，再垫一层彩色圆就是两层色彩打架。
     /// 队伍色仍在那一圈描边上 —— 身份颜色这个通道没丢，只是从"面"挪到了"线"。
-    ///
-    /// 2026-12-03: 从泳道井里搬到**每一行的行首**（表格版）。26 → 22 —— 它现在只是行内的
-    /// 一个小锚点，不再是一格一人井里的主角；26 会把行撑到 40pt 以上，而这一页靠
-    /// "行与行一样高"才读得出是一张表。
-    private func avatar(_ p: TeamLanePerson) -> some View {
+    /// 2026-12-03: 同一个头像有**两种尺寸**了 —— 泳道井里 26（一格一人，它是主角），
+    /// 名单行首 22（表格行的小锚点）。不拆成两个函数的理由: 底、描边、卡住红环、
+    /// 停用降透明度这四层是完全一样的，拆开就是两处要同步改。
+    private func avatar(_ p: TeamLanePerson,
+                        size: CGFloat = Tune.teamAvatarSize,
+                        glyphSize: CGFloat = 13) -> some View {
         Text(p.glyph)
-            .font(.system(size: 12))
-            .frame(width: Tune.teamRowAvatarSize, height: Tune.teamRowAvatarSize)
+            .font(.system(size: glyphSize))
+            .frame(width: size, height: size)
             .background { Circle().fill(CodexTheme.bgPill) }
             .overlay {
                 Circle().strokeBorder(p.tint ?? CodexTheme.textMuted, lineWidth: 1.5)
@@ -393,8 +470,10 @@ struct TeamLaneBoard: View {
         let isOpen = expanded == p.id
         return HStack(spacing: Tune.teamLaneBlockGap) {
             // ① 头像 + 名称 + 胶囊 —— 块内三样撑满 `头像 + gap + 名字格 + gap + 胶囊定宽`
+            //    2026-12-03: 头像从泳道井里**也搬到行首**。井里那 22 个人只有 7 个画得出来，
+            //    名单是全员都在的地方 —— 想通过 emoji 认人，就在名单上认。
             HStack(spacing: Tune.teamLaneNameGap) {
-                avatar(p)
+                avatar(p, size: Tune.teamRowAvatarSize, glyphSize: 12)
                 Text(p.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(p.stage == .disabled ? CodexTheme.textTertiary : CodexTheme.textPrimary)
@@ -507,41 +586,45 @@ struct TeamLaneBoard: View {
             }
     }
 
-    /// 三个累计读数 —— **上下两行**（数字 / 单位），2026-12-03 表格版。
+    /// 三个累计读数 —— **紧凑挨着**（2026-12-02 boss: 「哪怕挨着也不要紧」）。
     ///
-    /// 原来是一行「41.2k token」: 单位跟着数字走，三个格子的宽度各不相同，右对齐之后
-    /// 数字那一行自己是锯齿的。拆成两行之后**数字对得齐**，单位在下面当注释 ——
-    /// 表格里的右对齐数字本来就该这么排。
+    /// 从"336 三等分"退回"240 内 spacing 14": 三等分时三格相距 110，读它们要横着扫三次；
+    /// 而这一页的注意力应该给第②列的"正在干什么"，读数只是佐证。整块右对齐收口，
+    /// 行尾仍然是齐的，只是三个数自己靠在一起。
     ///
-    /// 三格仍然各自定宽（不是自然宽 + 整块右对齐）: 自然宽时 `41.2k / 128` 与 `— / —`
-    /// 的格子左边缘每行都不一样 —— 那正是当初给胶囊定宽治的"锯齿列"。
+    /// ⚠️ 2026-12-03 试过"数字在上、单位在下"的两行排法（表格版），boss 否了:
+    ///    「token/回合/交活，那里可以维持原样，不需要上下排列」。别再加回来。
     private func readout(_ p: TeamLanePerson) -> some View {
         let quiet = p.stat.tokens == 0 && p.stat.turns == 0 && p.stat.doneDelegations == 0
         let num = quiet ? CodexTheme.textMuted : CodexTheme.textPrimary
         let label = CodexTheme.textTertiary
         return HStack(spacing: 14) {
+            // 三格**各自定宽**（不是自然宽 + 整块右对齐）。自然宽时
+            // `41.2k token / 128 回合` 与 `— token / — 回合` 的格子左边缘每行都不一样 ——
+            // 那正是当初给胶囊定宽 140 治的"锯齿列"，读数块没道理再犯一次。
             statCell(p.stat.tokenLabel, L("token"), num: num, label: label)
                 .frame(width: Tune.teamLaneStatTokenW, alignment: .trailing)
             statCell(p.stat.turnsLabel, L("回合"), num: num, label: label)
                 .frame(width: Tune.teamLaneStatTurnsW, alignment: .trailing)
-            statCell(p.stat.doneLabel, L("交活"), num: num, label: label)
+            statCell(p.stat.doneLabel, L("交活"), num: num, label: label, labelFirst: true)
                 .frame(width: Tune.teamLaneStatDoneW, alignment: .trailing)
         }
     }
 
-    /// 一格读数 = **数字在上、单位在下**，整格右对齐。
+    /// `labelFirst` —— 「交活 9」而不是「9 交活」。
     ///
-    /// 单位不跟着数字走（原来的「9 交活」那种写法）: 两行之后单位就是**列头**，
-    /// 三格共用一种排法，不再需要 `labelFirst` 那种"动词在前"的口子 ——
-    /// 「交活」现在落在第二行，读作"这一列交过几次活"，比"9 交活"完整。
-    private func statCell(_ value: String, _ unit: String, num: Color, label: Color) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text(value)
-                .font(CodexFonts.monoFont(12.5))
-                .foregroundStyle(num)
-            Text(unit)
-                .font(.system(size: 9.5))
-                .foregroundStyle(label)
+    /// 为什么单独开一个口子: 前两格的单位是**量词**（token / 回合），中文里跟在数字后面；
+    /// 第三格的「交活」是**动词**，只能在前。硬凑成"9 交活"会读成"9 次交活"的残缺版。
+    private func statCell(_ value: String, _ unit: String, num: Color, label: Color,
+                          labelFirst: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if labelFirst {
+                Text(unit).font(.system(size: 10)).foregroundStyle(label)
+                Text(value).font(CodexFonts.monoFont(10.5)).foregroundStyle(num)
+            } else {
+                Text(value).font(CodexFonts.monoFont(10.5)).foregroundStyle(num)
+                Text(unit).font(.system(size: 10)).foregroundStyle(label)
+            }
         }
         .lineLimit(1)
     }
