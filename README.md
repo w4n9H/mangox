@@ -4,7 +4,7 @@
 不是聊天框。你说「保证 CI 是绿的」，它每天自己去看，回来告诉你哪儿坏了、怎么修，<b>等你点头再动手</b>。</p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.4.7-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-0.4.8-orange">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14.8%2B-blue">
   <img alt="arch" src="https://img.shields.io/badge/arch-arm64-lightgrey">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-green">
@@ -187,6 +187,7 @@ open MangoX.app
 
 - 只有 Apple Silicon 版，下载后要本机签名
 - 不带 pi，也不带模型 —— 要自己装、自己配 key
+- **联网搜索也得自己配 key**：博查一把、DeepSeek 一把（`设置 → 集成`），两把各自独立。一把都不配就一个搜索工具都不挂 —— 挂上只会每次调用都回「未启用」，所以干脆不挂。想让它自己上网查就至少配一把，想要交叉比对就两把都配
 - 登录项默认关，开了以后可能还得去系统设置批准一次
 
 **用着会撞到的：**

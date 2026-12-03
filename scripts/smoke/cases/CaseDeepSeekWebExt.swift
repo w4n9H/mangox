@@ -27,6 +27,15 @@ extension SmokeMain {
               "T-DSWEB ② 契约: 源码 `const KEY_ENV` 与 `deepSeekWebKeyEnvKey` 逐字一致"
               + "（实测 \(PiRpcTransport.deepSeekWebKeyEnvKey))")
 
+        // ②b 分工说明**反向**那一条（同 CaseWebSearchExt ①b，两边各一条: 只写一边等于没写 ——
+        //    模型是先看工具清单再选, 哪一边缺都是同一个后果）。切 description 而不是整份源码,
+        //    理由见 `descriptionBlock`。
+        let dsDesc = descriptionBlock(dsSrc, tool: PiRpcTransport.deepSeekSearchToolName)
+        check(!dsDesc.isEmpty && dsDesc.contains(PiRpcTransport.bochaSearchToolName),
+              "T-DSWEB ②b 分工: deepseek 的说明里点名 bocha_web_search"
+              + "（实测 description \(dsDesc.count) 字符, 含另一家 = "
+              + "\(dsDesc.contains(PiRpcTransport.bochaSearchToolName)))")
+
         // ③ **零依赖** —— 与博查扩展同一条路线判据（别把 82MB 的传递依赖拖回来）。
         let dsImports = dsSrc.split(separator: "\n").map(String.init)
             .filter { $0.hasPrefix("import ") }

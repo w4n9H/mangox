@@ -5,6 +5,28 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.4.8] - 2026-12-03
+
+本版主线 = **接入 DeepSeek 的联网能力，让搜索有两个独立信息源**。全量冒烟 **3143 项 ALL PASS** + `xcodebuild` BUILD SUCCEEDED 零 warning。
+
+### 新增
+
+- **接入 DeepSeek 的 search 与 fetch**（两个新工具 `deepseek_web_search` / `deepseek_web_fetch`）：`search` 与博查并列，用来交叉比对；`fetch` 能把一个网页读成 Markdown —— 这是原来没有的能力，博查只给摘要。搜索 Key **独立存放、不复用**模型的 DeepSeek Key（换模型不该顺手换掉搜索源）
+- **设置 → 集成里多一把「交叉比对搜索 (DeepSeek API Key)」**：与博查并排，两把 Key 各自独立。只配一家就只挂一家，另一家在插件面板里挂「未配置 Key」的胶囊，且说得出缺的是哪一把
+- **工具卡分三档**：`bocha_web_search` / `deepseek_web_search` / `deepseek_web_fetch` 各自一个徽章、显示真实工具名 —— 回看会话时分得出哪条结果来自哪个引擎
+
+### 变更
+
+- **两份搜索说明写清「什么时候用哪家」**：博查偏中文与大陆源（本地新闻、国内产品与价格、平台内内容），范围靠 `include`/`exclude` 站点与 `freshness` 窗口收窄；DeepSeek 偏英文与技术源（GitHub issue、release notes、API 文档、报错原文），且能在查询串里直接下操作符（`site:`、`"精确短语"`、`lang:`、`after:`/`before:` 日期区间），每条还带 `score` / `authority` 两个质量分。答案重要时两家都调、比对结果 —— 这句明写在两份说明里，且两边互相点名（缺一边就等于只有一套工具）
+- **DeepSeek 的 fetch 只取公网**：`localhost`、`.local`、私有网段、带账号密码的 URL 在本机就被拒，不让它们被发到 `api.deepseek.com`（URL 本身会离开这台机器，内网地址等于泄漏内部拓扑）
+
+### 工程
+
+- **两个搜索扩展各自落地、各自挂载**：两把 Key 是两个真源，合成一个文件就没法「只配了一家时只挂一家」—— 那会让没配的那家每次都回「未启用」，而面板上只有一颗说得出原因的胶囊
+- **Key 注入沿用「整体赋值」那条守卫**：`p.environment` 此刻可能是 nil，`p.environment?[k] = v` 是**静默空操作**（扩展挂上了、工具也注册了，但读不到 Key）；另外父进程残留同名变量时必须**删掉**，否则「面板说没配」与「扩展拿到了 Key」同时为真且零红灯
+- **node 语法门改成 SKIP 语义**：这台机器没有 node 时记 SKIP（当场一行 + 收尾汇总），不判红 —— 判红会让没装 node 的机器永远红，而红久了的门会被整个删掉；但「这次少跑了几道门」必须在结论旁边看得见
+- **pi 1.7 真机验收**（0.4.7 那次是照 `rpc.md` 推断）：五条 RPC 方法逐条 `success: true`；10 个扩展一套全挂、stderr 干净；空闲 SIGTERM **19ms / rc 143**（1.5 是同法 10ms / 143 —— 空闲路径没有差别，差别只在**真有在途活**时，那时 0.4.7 那道 `SIGKILL` 兜底才第一次真的用得上）
+
 ## [0.4.7] - 2026-12-03
 
 本版主线 = **把 0.4.6 撤掉的泳道修回来**，同时留下表格版里真正有用的两样（行首头像、角色列）。顺带为 pi 1.7 加一条引擎退出的强拆兜底。全量冒烟 **3107 项 ALL PASS** + `xcodebuild` BUILD SUCCEEDED 零 warning。

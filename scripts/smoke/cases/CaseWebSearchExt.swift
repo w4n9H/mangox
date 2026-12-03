@@ -20,6 +20,19 @@ extension SmokeMain {
               "P10.1b 同源: `webSearchToolNames` 每个名字都能在源码里找到 `name: \"…\"`"
               + "（实测 \(PiRpcTransport.webSearchToolNames))")
 
+        // ①b 分工说明必须在**模型看得到的那段 description 里**点名另一家（2026-12-03）。
+        //
+        //    为什么值得一条判据: 两个引擎都能搜网页, 说明里不写分工, 对模型来说就是两条一模一
+        //    一样的工具 —— 要么只用一家(白装), 要么两家都调(多花一次却没有理由)。而这段话被
+        //    顺手删掉时**编译零信号、行为看不出坏**, 只是模型从此不再交叉比对。
+        //    ⚠️ 断言切的是 description 数组本身, 不是整份源码: 那句"另一家的名字"出现在注释里
+        //    也算通过的话, 这条判据等于没有。
+        let wsDesc = descriptionBlock(wsSrc, tool: PiRpcTransport.bochaSearchToolName)
+        check(!wsDesc.isEmpty && wsDesc.contains(PiRpcTransport.deepSeekSearchToolName),
+              "P10.1b 分工: bocha 的说明里点名 deepseek_web_search"
+              + "（实测 description \(wsDesc.count) 字符, 含另一家 = "
+              + "\(wsDesc.contains(PiRpcTransport.deepSeekSearchToolName)))")
+
         // ② env 名是**契约 token**: 必须逐字出现在扩展源码里。两边分头改 ⇒ 扩展永远读不到 key,
         //    而它只会回一句 "not enabled"（看着像"没配置", 其实是常量漂了）—— **零红灯**。
         check(wsSrc.contains("const KEY_ENV = \"\(PiRpcTransport.webSearchKeyEnvKey)\""),
@@ -145,5 +158,26 @@ extension SmokeMain {
         } else {
             check(false, "P10.1b 守卫: 夹具里必须真的存在那一行（否则上面那条是空转的假绿）")
         }
+    }
+
+    /// 从扩展源码里切出**某个工具 description 数组的原文** —— 只切 `name: "…"` 到
+    /// `].join("\n")` 之间那一段, 不碰参数 schema, 并且**去掉 `//` 注释行**。
+    ///
+    /// 为什么要这一层: 断言"整份源码里出现过另一个工具名"是**假绿** —— 名字写在注释里照样通过,
+    /// 而模型恰恰看不到注释。要断言的是"模型真能看到这句话"。
+    ///
+    /// ⚠️ 注释必须滤掉, 这条是**当场被自己骗过一次**才加的（2026-12-03）: 两边数组里都留了
+    ///    "// …原来这里有一句 … second source next to bocha_web_search…" 这种变更注释, 于是
+    ///    我把说明里那句真正点名的话删掉之后, 这条判据**照样绿**。注释不是说明的一部分。
+    /// 切不出来返回空串 ⇒ 调用方那条断言会红（宁可红在"切不到", 也别红在"没这句话"上猜）。
+    @MainActor
+    static func descriptionBlock(_ src: String, tool: String) -> String {
+        guard let nameAt = src.range(of: "name: \"\(tool)\"") else { return "" }
+        let tail = src[nameAt.upperBound...]
+        guard let end = tail.range(of: "].join(\"\\n\")") else { return String(tail) }
+        return String(tail[..<end.lowerBound])
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
     }
 }

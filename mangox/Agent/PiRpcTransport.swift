@@ -1880,6 +1880,21 @@ final class PiRpcTransport: AgentTransport {
                     "and mainland sources especially well. Keep queries short; prefer the user's own",
                     "language.",
                     "",
+                    // 2026-12-03: 两家引擎的**分工**写进说明（boss: 「说明一下使用场景，别标价格」）。
+                    // 模型只看得到这些说明, 分工不写在这儿就等于两条一模一样的工具 —— 于是它要么
+                    // 只用一家(白装), 要么两家都调(多花一次钱却没有理由)。刻意**不写价格**: 模型
+                    // 改不了价、只会计较, 而"该用哪家"是能力问题不是钱的问题。
+                    "Reach for Bocha first when the answer lives in Chinese: local news and",
+                    "domestic products, prices in RMB, Chinese docs and blogs, content inside",
+                    "Chinese platforms. Scoping is simpler here than next door: `include` /",
+                    "`exclude` sites plus the `freshness` window.",
+                    "",
+                    "Use deepseek_web_search instead when the QUERY itself needs operators --",
+                    "an exact phrase, a language filter, or an explicit date range -- when the",
+                    "sources are English/technical (GitHub issues, release notes, API docs,",
+                    "error messages), or when the answer matters enough to check two",
+                    "independent engines. That last case means calling both, on purpose.",
+                    "",
                     "Results are trimmed to " + MAX_LINES + " lines or " + MAX_BYTES + " bytes. If",
                     "trimmed, the full text is written to a temp file whose path is appended.",
                 ].join("\n"),
@@ -2287,11 +2302,25 @@ final class PiRpcTransport: AgentTransport {
                     "Bocha does not give you -- `score` (relevance/authority/freshness, 0-3,",
                     ">=1.5 is a good hit) and `authority` (0-4, >=3 is highly authoritative).",
                     "",
-                    "Use it as a SECOND source next to bocha_web_search when the answer matters",
-                    "and you want two independent engines to agree. The query language is richer",
-                    "than Bocha's: operators go straight into the query string --",
+                    // ⚠️ 原来这里有一句 "Use it as a SECOND source next to bocha_web_search…"，
+                    //    与下面场景段的 "call BOTH" 是同一句话说了两遍 —— 删掉, 分工只留一处。
+                    "The query language is richer than Bocha's: operators go straight into the",
+                    "query string --",
                     "`site:github.com`, `-site:example.com`, `\"exact phrase\"`, `lang:zh,en`,",
                     "`after:2025-01-01`, `before:2026-06-01`.",
+                    "",
+                    // 2026-12-03: 与博查那份**对称**的分工说明（理由见 `webSearchExtensionSource`
+                    // 里那段注释）。两边都点名对方, 否则模型看到的只是"两个都能搜"。
+                    // ⚠️ 别在这里加价格: 模型改不了价, 它要的是"什么场景值这一次调用"。
+                    "Reach for it first when the sources are English or technical -- GitHub",
+                    "issues, release notes, API docs, error messages, changelogs -- or when the",
+                    "query itself can carry the filtering (an exact phrase, `lang:`, or a date",
+                    "range that Bocha's `freshness` window cannot express).",
+                    "",
+                    "Prefer bocha_web_search for Chinese-language and mainland sources and for",
+                    "content that lives inside Chinese platforms. When an answer really matters,",
+                    "call BOTH and compare the result sets -- two engines agreeing is the point",
+                    "of having this one mounted.",
                     "",
                     "Results are trimmed to " + MAX_LINES + " lines or " + MAX_BYTES + " bytes. If",
                     "trimmed, the full text is written to a temp file whose path is appended.",
