@@ -68,5 +68,26 @@ extension SmokeMain {
         // ⑦ 组的身份不被过滤改掉 —— 视图靠它查 expandedProjects, 换 id 会让展开态失联
         check(byItemName.first?.id == p16Groups[1].id,
               "P14 过滤: 过滤后组 id 不变 (否则展开态查不到, 搜索期强制展开也会错位)")
+
+        // ⑧（2026-12-04 P20 P6）任务会话 / 普通会话的分拣 —— 判据 = **所有权**
+        // boss 定：「普通会话就是普通会话，助理启动的就是助理启动的，不能因为我在里面
+        // 回了一句就升回【普通对话】」。所以这里只认 `logSessionId`，与更新时间、
+        // 有没有人发言都无关 —— 这也正是这一格守的东西: 别把判据偷偷改成"最近谁开的"。
+        let taskA = UUID()
+        let aTask = ConversationItem(id: taskA, title: "助理 · 对账", updatedAt: .now)
+        let bPlain = ConversationItem(title: "我自己开的", updatedAt: .now)
+        let cTask = ConversationItem(title: "dream", updatedAt: .now)
+        let mixedChats = [aTask, bPlain, cTask]
+        let split = SidebarFilter.splitTaskSessions(mixedChats, taskSessionIds: [taskA, cTask.id])
+        let noTask = SidebarFilter.splitTaskSessions(mixedChats, taskSessionIds: [])
+        check(noTask.tasks.isEmpty && noTask.plain.map(\.id) == mixedChats.map(\.id)
+              // 顺序原样保留（两段各自还要按 updatedAt 排，分拣不抢那个活）
+              && split.tasks.map(\.id) == [taskA, cTask.id]
+              && split.plain.map(\.id) == [bPlain.id]
+              // 并集恒等于输入: 一条都不许丢，也不许两边都出现
+              && split.tasks.count + split.plain.count == mixedChats.count,
+              "P20 P6 任务会话分拣: 没有任务时全归「对话」\(noTask.plain.count)/\(noTask.tasks.count)、"
+              + "有任务时按 `logSessionId` 分开 任务 \(split.tasks.count) + 对话 \(split.plain.count)"
+              + " —— 判据是所有权，不随「最近谁开的」漂")
     }
 }

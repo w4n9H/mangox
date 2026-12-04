@@ -46,6 +46,7 @@ struct SidebarView: View {
                     if noMatches { noMatchNote }
                     projectsSection
                     chatsSection
+                    taskSessionsSection
                 }
                 .padding(.horizontal, Tune.sidebarContentInset)
                 .padding(.top, 10)
@@ -117,6 +118,20 @@ struct SidebarView: View {
     private var filtering: Bool { SidebarFilter.isFiltering(query) }
     private var filteredProjects: [ProjectGroup] { SidebarFilter.projects(model.projects, query: query) }
     private var filteredChats: [ConversationItem] { SidebarFilter.chats(model.chats, query: query) }
+
+    /// 任务会话的 id 集 —— **唯一真源 = `scheduledTasks[*].logSessionId`**（一场任务一行会话）。
+    ///
+    /// 为什么不在 `ConversationItem` 上加一个 `isTaskSession`: 那个投影是 `ChatStore.$chats`
+    /// 直接 assign 来的，加字段就要在**每一条更新路径**上重算，漏一处就静默回到"混在对话里"；
+    /// 而任务表本来就是这件事的真源，现算一次是 O(任务数)（几十条），比维护两份便宜。
+    private var taskSessionIds: Set<UUID> {
+        Set(model.scheduledTasks.compactMap(\.logSessionId))
+    }
+
+    /// 过滤 → 分拣。**顺序不能反**（反了会让搜到的任务会话两段都不出现）。
+    private var chatSplit: (tasks: [ConversationItem], plain: [ConversationItem]) {
+        SidebarFilter.splitTaskSessions(filteredChats, taskSessionIds: taskSessionIds)
+    }
 
     /// 过滤态下 Projects + Chats **同时**为空 —— 用来决定要不要落那句"没匹配"的提示。
     /// 没有它, 侧栏会静默变空 (用户分不清"没搜到"和"数据没了")。
@@ -370,16 +385,44 @@ struct SidebarView: View {
     // MARK: - Chats (P8.0: 非项目会话按 今天/昨天/本周/更早 分桶)
 
     private var chatsSection: some View {
-        let sessions = filteredChats.sorted { $0.updatedAt > $1.updatedAt }
+        let sessions = chatSplit.plain.sorted { $0.updatedAt > $1.updatedAt }
         let grouped = Dictionary(grouping: sessions) { DayBucket.bucket(for: $0.updatedAt, now: .now) }
         return VStack(alignment: .leading, spacing: 1) {
-            if !filtering || !sessions.isEmpty { sectionHeader(L("对话")) }
+            // P20 P6: 段头只在**真有普通会话**时画。任务会话搬走之后，"对话"底下空着
+            // 一段再跟一段「任务」，会被读成"我的对话不见了"—— 空段头比不画更糟
+            // （同 `TeamPrompt.rosterBlock` 那条理由）。
+            if !sessions.isEmpty { sectionHeader(L("对话")) }
             ForEach(DayBucket.allCases, id: \.rawValue) { bucket in
                 if let items = grouped[bucket], !items.isEmpty {
                     dayHeader(bucket, count: items.count)
                     ForEach(items) { item in
                         sessionRow(item, indent: false)
                     }
+                }
+            }
+        }
+    }
+
+    // MARK: - 助理会话（P20 P6, 2026-12-04 boss 定）
+
+    /// 段名 = **「助理」**（boss 2026-12-04：「不应该是【任务】应该是【助理】」）。
+    ///
+    /// 装的是**由任务启动的会话**: 助理（`sparkles`）/ 定时 / dream / 群（`clock.badge`）。
+    /// ⚠️ 名字与判据不同源，是**有意的**：这一段的判据是"归不归某个任务"
+    /// （`SidebarFilter.splitTaskSessions`），而 boss 的口径把这整族都叫助手那边的事 ——
+    /// 定时与 dream 同样是"替你跑出来的记录"，不是人开的对话。
+    /// **判据 = 所有权，不是"谁开的最后一轮"**：你在里面回一句，它也不会回到「对话」。
+    ///
+    /// 为什么不按 今天/昨天 分桶: 这一段是"我有哪些助理、最近谁跑过"的台账，条目数有上界
+    /// （一场任务一行）；行尾已经写着相对时间，再套一层日期头只是在同一个答案上盖两张封面。
+    /// 排在「对话」**之后**也是这个道理 —— 机器的记录不该压在人说的话上面。
+    private var taskSessionsSection: some View {
+        let items = chatSplit.tasks.sorted { $0.updatedAt > $1.updatedAt }
+        return VStack(alignment: .leading, spacing: 1) {
+            if !items.isEmpty {
+                sectionHeader(L("助理"))
+                ForEach(items) { item in
+                    sessionRow(item, indent: false)
                 }
             }
         }

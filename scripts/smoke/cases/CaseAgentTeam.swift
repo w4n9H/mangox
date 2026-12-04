@@ -1310,5 +1310,59 @@ extension SmokeMain {
               "T-TEAM ㊼(2026-12-04)事件轴附注: 失败「\(subFail)」/ 作废「\(subCancel)」"
               + " / 已交活「\(subDone)」/ 空「\(subNothing.isEmpty ? "空" : subNothing)」"
               + " —— 只用 note/summary, 不碰验收快照（boss: 这批不做）, 也不补判决")
+
+        // ══ ㊽（2026-12-04）【你的长期口径】= 职责说明，投给**助理自己那一轮** ═══════════
+        // boss 2026-12-04: 「职责和职责说明有相当多的重复部分，助理自己那一轮其实只需要
+        // 带职责说明就好」。所以这一格守三件事:
+        //   · 240 字说明真的进了自己那一轮（巡检 / 派活共用 `watchSystemPrompt`，
+        //     对话轮是另一条路 `dialoguePrompt`，两条都要到 —— 只到一条就是半个功能）；
+        //   · 空说明**整段不出现**（写「（没写说明）」是噪音，还会被读成一份可读的约束）；
+        //   · 那 40 字职责**不重复注入**（两段人写的文字本来就重叠，同时给等于让它猜哪份算数）。
+        let dutyText = "对账口径"
+        let detailText = "差异要列单号与金额；回填先 dim_* 再 fact_*。"
+        let dotBlock = SchedulerService.dutyDetailBlock(detailText) ?? ""
+        let emptyBlocks = [SchedulerService.dutyDetailBlock(nil),
+                           SchedulerService.dutyDetailBlock(""),
+                           SchedulerService.dutyDetailBlock("  \n ")].compactMap { $0 }
+        let snap3 = WatchSnapshot(outcomes: [])
+        let sysWith = SchedulerService.watchSystemPrompt(
+            project: nil, goal: "盯着 CI", dutyDetail: detailText, handoff: nil,
+            snapshot: snap3, ledgerPath: "/tmp/ledger-p5.md")
+        let sysBare = SchedulerService.watchSystemPrompt(
+            project: nil, goal: "盯着 CI", handoff: nil,
+            snapshot: snap3, ledgerPath: "/tmp/ledger-p5.md")
+        // 位置: 排在「上一轮的记忆」之前 —— 它与"我是谁"同层，属于这一轮的判断输入。
+        let opsAt = sysWith.range(of: "【你的长期口径】")?.lowerBound
+        let handoffAt = sysWith.range(of: "【上一轮留下的工作日志】")?.lowerBound
+        // 对话轮（另一条路，同一个身份 ⇒ 同一份措辞）。
+        let svc = SchedulerService()
+        let chatSid = UUID()
+        var probeW = ScheduledTask(id: UUID(), name: "兵", prompt: "", cron: "",
+                                   projectId: nil, continuous: false)
+        probeW.kind = .assistant
+        probeW.role = .worker
+        probeW.parentId = UUID()
+        probeW.logSessionId = chatSid
+        probeW.description = dutyText
+        probeW.descriptionDetail = detailText
+        svc.scheduledTasks = [probeW]
+        let chatPrompt = svc.assistantChatTurn(for: chatSid)?.prompt ?? ""
+        check(emptyBlocks.isEmpty
+              && dotBlock.contains("【你的长期口径】") && dotBlock.contains(detailText)
+              // 冲突规则必须在段内 —— 没有它，模型拿到验收与口径两份约束只能猜
+              && dotBlock.contains("以这一轮的具体要求为准")
+              && sysWith.contains(detailText)
+              && opsAt != nil && handoffAt != nil && opsAt! < handoffAt!
+              // 反向: 不传就没有（守"别改成无条件出现"）
+              && !sysBare.contains("【你的长期口径】")
+              // 反向: 40 字职责不重复注入
+              && !sysWith.contains(dutyText)
+              // 对话轮同一条接线
+              && chatPrompt.contains("【你的长期口径】") && chatPrompt.contains(detailText),
+              "T-TEAM ㊽(2026-12-04)长期口径: 说明进自己那一轮（巡检 \(sysWith.contains(detailText))"
+              + " / 对话 \(chatPrompt.contains(detailText))）、空说明不出段 "
+              + "\(emptyBlocks.count) 条残留、位置在记忆之前 "
+              + "\(opsAt != nil && handoffAt != nil && opsAt! < handoffAt!)、"
+              + "40 字职责不重复 \(!sysWith.contains(dutyText))")
     }
 }

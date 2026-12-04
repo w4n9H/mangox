@@ -1603,6 +1603,17 @@ if ! has_code mangox/Agent/ComputerHost.swift 'let dying = socketPath'; then
     echo "FAIL - unlink 又拿 socketPath 直接用了 (先清字段后读 = 那句 unlink 永不执行)" >&2
     exit 1
 fi
+# ③m P20 P5（2026-12-04）**职责说明必须真的传到工人那一轮**。
+#    boss 的原话是「助理自己那一轮其实只需要带职责说明」—— 而这个功能的全部意义就在
+#    "那一轮看得见它"。风险点不在 `dutyDetailBlock`（纯函数，㊽ 直接断言），而在**调用点**:
+#    起跑那条路（`fireScheduled`）要 spawn 才能跑，冒烟到不了；把 `dutyDetail:` 这个实参
+#    删掉，编译得过、㊽ 照样绿，而每一个 worker 从此收不到口径 —— 零信号。
+#    所以只能扫源码事实（同 ③l / ③k 的理由）。
+if ! has_code mangox/State/SchedulerService.swift 'dutyDetail: task\.descriptionDetail'; then
+    echo "FAIL - 起跑时没把 descriptionDetail 交给 watchSystemPrompt (工人那一轮收不到长期口径)" >&2
+    echo "       这是 240 字唯一的投递口: 纯函数断言只管'函数按参数行事', 管不了'调用点传没传'。" >&2
+    exit 1
+fi
 
 
 # ④ 冒烟主文件的**体量棘轮** (2026-10-19) —— 判据 = 行数**只减不增**。

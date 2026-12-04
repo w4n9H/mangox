@@ -101,6 +101,30 @@ enum SidebarFilter {
         return chats.filter { matches($0.displayTitle, query: query) }
     }
 
+    /// 任务会话 / 普通会话的**唯一分法**（2026-12-04 boss 定）。
+    ///
+    /// 判据只有一条: **这场会话归不归某个任务**（`ScheduledTask.logSessionId` 指向它）。
+    ///
+    /// ⚠️ **不看"人在里面说过话没有"** —— boss 明确否掉那个口径:
+    ///    「普通会话就是普通会话，助理启动的就是助理启动的，不能因为我在里面回了一句，
+    ///     就升回【普通对话】」。所以这里判的是**所有权**，不是"最近谁开的"。
+    ///    代价（明写）: 你在助理会话里聊过的那些句子，从此只在那一段里找得到。
+    /// ⚠️ 与 `SidebarFilter.chats` 的分工: 那个管**搜索命中**，这个管**归哪一段**。
+    ///    两者必须叠着用（先过滤、再分拣）—— 分开写会让"搜到的任务会话"从两段里都消失。
+    /// 空 `taskSessionIds` ⇒ 全部普通（没有任何任务的老库，侧栏逐行与从前一致）。
+    static func splitTaskSessions(_ chats: [ConversationItem],
+                                  taskSessionIds: Set<UUID>)
+        -> (tasks: [ConversationItem], plain: [ConversationItem]) {
+        guard !taskSessionIds.isEmpty else { return ([], chats) }
+        var tasks: [ConversationItem] = []
+        var plain: [ConversationItem] = []
+        for c in chats {
+            // 顺序原样保留（两段各自还要按 updatedAt 排，这里不抢那个活）。
+            if taskSessionIds.contains(c.id) { tasks.append(c) } else { plain.append(c) }
+        }
+        return (tasks, plain)
+    }
+
     /// 项目过滤 —— 两种命中, 语义不同 (这是本函数唯一的判断, 也是它值得被断言的原因):
     ///   · **项目名命中** → 保留整个项目 (含全部会话): 命中容器时该看到容器全貌。
     ///   · 仅**某个会话**命中 → 保留该项目但**只留命中的会话**: 不该顺带展开无关会话。

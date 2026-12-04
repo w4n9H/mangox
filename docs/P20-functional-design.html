@@ -442,6 +442,7 @@ details.fold[open]>summary{margin-bottom:4px}
 <h3>界面上四块</h3>
 <p><b>定时任务页只负责建与改</b>（含 worker 的创建，以及"归属哪个 main"那一行下拉）；<b>新的助理团队页纯展示</b>。这是分工，不是两个入口做同一件事。</p>
 <p>编辑器顶上多一块两行：<b>职责</b>（一行输入，40 字，worker 必填）与 <b>职责说明</b>（多行，240 字，选填），位置在名字下面、来源与台账上面 —— 它回答"这个助理是谁"，比后面那些都靠前。<b>职责没填，worker 存不下去</b>：这个字段是 <code>list_workers</code> 与注入段的唯一来源，允许空等于允许一个选不出来的 worker。</p>
+<p><b>两段的读者不同（2026-12-04 boss 定）</b>：<b>职责</b>（40 字）进<b>队长</b>每一轮的【你的队伍】，那是选人依据；<b>职责说明</b>（240 字）进<b>该助理自己那一轮</b>的 system 段 —— 段名【你的长期口径】，紧跟【项目】，排在"上一轮的记忆"与观察之前，<b>巡检 / 派活 / 对话三条路都带</b>（派活与巡检共用 <code>watchSystemPrompt</code>，对话走 <code>dialoguePrompt</code>，措辞只有一个函数 <code>dutyDetailBlock</code>）。段尾写死一句"<b>这一轮的具体要求与它冲突时，以这一轮为准</b>"—— 没有这句，模型拿到验收与口径两份约束只能猜。<code>list_workers</code> 两段都给（队长判断该派给谁时按需读）。<b>240 字仍然不进队长常驻段</b>：12 × 240 = 每轮 2880 字，那才是 context rot；进了自己那一轮，一轮只付一次 240 字。</p>
 
 <div class="mocks">
   <div class="mock">
@@ -719,7 +720,7 @@ details.fold[open]>summary{margin-bottom:4px}
   <tr><td class="mono">role</td><td class="mono">TEXT</td><td class="mono">'main'</td><td><code>main</code> / <code>worker</code>。<b>缺省必须是 main</b>：老行（以及以后的 Cron 行）没有这个概念，读出来要还是"队长"。<b>不由"有没有绑飞书"派生</b> —— 绑定是通道不是身份，一解绑角色就漂，而有一大批助理是"有 cron、没飞书"的</td></tr>
   <tr><td class="mono">parent_id</td><td class="mono">TEXT NULL</td><td class="mono">NULL</td><td>worker 归属的 main。<b>main 恒 NULL</b>（单值列保证"一个 worker 只归一个 main"，不靠保存时扫全表去摘别人的）</td></tr>
   <tr><td class="mono">description</td><td class="mono">TEXT</td><td class="mono">''</td><td><b>职责 · 40 字上限</b>。一句话说清"它是谁"。<b>被注入段每轮原文读取</b>（不截断、不切句），所以它必须是一句能独立成立的话。<b>worker 必填</b>（域层与保存都拦），main 选填 —— 只有需要"被选择"的那个才需要这一行</td></tr>
-  <tr><td class="mono">description_detail</td><td class="mono">TEXT</td><td class="mono">''</td><td><b>职责说明 · 240 字上限</b>，选填。判据、边界、交付形态（"差异要列单号与金额，别只给总数"）写这里。<b>只被 <code>list_workers</code> 按需读</b>，从不进常驻注入段</td></tr>
+  <tr><td class="mono">description_detail</td><td class="mono">TEXT</td><td class="mono">''</td><td><b>职责说明 · 240 字上限</b>，选填。判据、边界、交付形态（"差异要列单号与金额，别只给总数"）写这里。<b>只被 <code>list_workers</code> 按需读</b>，从不进常驻注入段。<b>2026-12-04 补</b>：它<b>会</b>进助理<b>自己那一轮</b>的 system 段（段名【你的长期口径】）—— 这段内容本来就是"怎么干"，读者本该是干活的那个人；<b>队长常驻段仍然只有那 40 字</b></td></tr>
   <tr><td class="mono">delegate_per_day</td><td class="mono">INTEGER NULL</td><td class="mono">NULL</td><td><b>三态</b>：<code>nil</code> 没配过（按出厂 5）/ <code>0</code> 明确关掉 / <code>n</code> 上限。⚠️ 与 <code>followUpsPerDay</code> 同一族的坑：合成两态就再也分不开"他没看过"与"他关掉了"</td></tr>
   <tr><td class="mono">disabled_by_parent</td><td class="mono">INTEGER</td><td class="mono">0</td><td>1 = 它是因为 main 停用才跟着停的。<b>这个标记存在的原因</b>：main 重新启用时只恢复这些，不碰"你自己手动停掉的那个 worker"（否则启一次 main 会把你单独关的也拉起来）</td></tr>
 </table></div>

@@ -1059,6 +1059,7 @@ final class SchedulerService: ObservableObject {
             let seg = teamSegments(for: task, sid: logId)
             watchExtra = Self.watchSystemPrompt(project: proj,
                                                 goal: task.prompt,
+                                                dutyDetail: task.descriptionDetail,
                                                 handoff: readHandoff(for: task)?.content,
                                                 snapshot: snapshot,
                                                 ledgerPath: handoffPath(for: task),
@@ -2123,6 +2124,29 @@ final class SchedulerService: ObservableObject {
         return f.string(from: at)
     }
 
+    /// 【你的长期口径】= 职责说明（240 字）。**助理自己那一轮唯一读它的地方**。
+    ///
+    /// 为什么只投说明、不投那 40 字职责（2026-12-04 boss 定）: 两段人写的文字本来就
+    /// 大幅重叠（"一句话说它是谁" vs "判据/边界/交付形态"），同时注入等于把同一件事说
+    /// 两遍，而模型没有任何依据判断哪一份算数。职责那 40 字留在队长那一侧当**选人依据**。
+    ///
+    /// 为什么不进队长常驻段: 12 个 worker × 240 字 = 每轮 2880 字，那才是 context rot。
+    /// 这里只在该助理**自己起跑**时付一次（派活 / 巡检 / 对话三条路都经这里），
+    /// 一轮 240 字 ≈ 200 tokens，与他这一轮要干的活是同一个量级。
+    ///
+    /// 空 ⇒ 整段不出现。写一句"（没写说明）"只是噪音，还会让模型以为那是一份可读的约束。
+    static func dutyDetailBlock(_ raw: String?) -> String? {
+        let d = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !d.isEmpty else { return nil }
+        return """
+        【你的长期口径】
+        \(d)
+
+        这是你一贯的判据与交付形态（跨轮长期有效）。这一轮的具体要求与它冲突时，
+        **以这一轮的具体要求为准** —— 长期口径是默认值，不是这一轮的硬约束。
+        """
+    }
+
     /// 巡检轮的 system 注入段（走 `--append-system-prompt`）。**纯函数**: 参数即全部输入。
     /// `ledgerPath` **不是可选的** —— 巡检轮按构造永远有一份账本（`handoffPath` 总能算出
     /// 一条路径）。留一个 nil 分支只会让人以为"某一轮可以没有账本"。
@@ -2130,6 +2154,7 @@ final class SchedulerService: ObservableObject {
     /// 这一轮的 user 消息，搬进 system 段只是把同一句话写两遍，还会让人分不清哪个算数。
     static func watchSystemPrompt(project: WatchProjectContext?,
                                   goal: String,
+                                  dutyDetail: String? = nil,
                                   handoff: String?,
                                   snapshot: WatchSnapshot,
                                   ledgerPath: String,
@@ -2160,6 +2185,9 @@ final class SchedulerService: ObservableObject {
         } else if let p = project {
             parts.append("【项目】\n\(p.name)\n（这个项目没有绑定目录，只能用注入的观察数据判断。）")
         }
+        // P20 P5:【你的长期口径】。位置紧跟【项目】—— 它和"我是谁 / 我在哪"同层，
+        // 属于这一轮的判断输入，排在"上一轮的记忆"与观察之前。
+        if let duty = dutyDetailBlock(dutyDetail) { parts.append(duty) }
         // P19.2 S13: **没有目标的助理**是合法配置（"待命"档），不是错误。
         // 它这一轮能做的是: 读账本、看观察、判断有没有值得接手的活。两处都空就回 NO_FINDING ——
         // 这句话必须在这里说清，否则模型收到的是一个"看守目标"的指令 + 一段空正文。
@@ -2306,6 +2334,10 @@ final class SchedulerService: ObservableObject {
         let goal = task.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !goal.isEmpty { head += "\n你的长期目标：\(goal)" }
         parts.append(head)
+        // P20 P5: 对话轮也要带【你的长期口径】—— 人在会话里交代的活，同样要按它一贯的判据干。
+        // 与巡检轮**同一份措辞**（`dutyDetailBlock`），不是两套：同一场会话里两轮说法不一致，
+        // 模型会把它读成"规则变了"。
+        if let duty = Self.dutyDetailBlock(task.descriptionDetail) { parts.append(duty) }
         // P20 P3: 队伍与回执在**对话轮也要有** —— 人在这儿说"让财务对账再跑一次"，
         // 而它上一轮派的活刚交活；只在巡检轮注入的话，人在会话里问起来它一问三不知。
         let seg = teamSegments(for: task, sid: sid)
