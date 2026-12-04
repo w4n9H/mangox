@@ -59,11 +59,22 @@ let now = Date(timeIntervalSince1970: 1_766_500_000)
 
 func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
 
+/// 活动流要引用的那几个人 —— **id 必须与名册里是同一个**，否则活动流的头像会是空圆点。
+let XIAOMAN = UUID(), LAOK = UUID(), LINYI = UUID(), AZHE = UUID()
+let HANGZHANG = UUID(), AYA = UUID(), LAOCHEN = UUID(), TANGSHAN = UUID(), XIAOPANG = UUID()
+let PERSON_IDS: [String: UUID] = [
+    "小满": XIAOMAN, "老 K": LAOK, "林一": LINYI, "阿哲": AZHE, "行长": HANGZHANG,
+    "阿雅": AYA, "老陈": LAOCHEN, "唐山": TANGSHAN, "小胖": XIAOPANG,
+]
+
 /// 一个人的速写。`stat` 用真实的三格（token / 回合 / 交活），文案走真函数。
 func person(_ name: String, _ glyph: String, _ tintIdx: Int?, _ stage: TeamStage,
             _ state: TeamState, _ doing: String, _ duty: String, _ lead: Bool, _ tokens: Int, _ turns: Int, _ done: Int,
-            _ detail: TeamLaneDetail? = nil, id: UUID = UUID()) -> TeamLanePerson {
-    TeamLanePerson(id: id,
+            _ detail: TeamLaneDetail? = nil, id: UUID? = nil) -> TeamLanePerson {
+    // id 缺省时按名字查 `PERSON_IDS` —— 活动流要**引用同一批人**（头像/队伍色从名册借），
+    // 所以那几个人必须有稳定 id；其余人随手一个新 UUID 就够（图上只看版式）。
+    let stable = id ?? PERSON_IDS[name] ?? UUID()
+    return TeamLanePerson(id: stable,
                    name: name,
                    glyph: glyph,
                    tint: tintIdx.map { CodexTheme.teamTints[$0 % CodexTheme.teamTints.count] },
@@ -82,7 +93,8 @@ func person(_ name: String, _ glyph: String, _ tintIdx: Int?, _ stage: TeamStage
 }
 
 /// 预置成展开态的那一行 —— 展开面板只在点开时才画, 静态图里得靠它才看得见。
-let YAYA = UUID()
+// 展开着的那一行 = 活动流里那位阿雅（同一个 id: 头像/队伍色从名册借）。
+let YAYA = AYA
 
 /// 阿雅的展开内容 —— **照旧版检查器的四段口径**（职责说明 / 模型 / 最近五次 / 台账）。
 /// 职责说明**故意写得长**: 旧版那条 200pt 定高横栏就是被这种长度顶穿的（最后一行被底边切一半）。
@@ -138,8 +150,47 @@ let sections: [TeamLaneSection] = [
 /// 内容宽 = 窗口 − 侧栏 256，所以三档分别约 797 / 1024 / 1424。
 let WINDOWS: [CGFloat] = [1053, 1280, 1680]
 
+/// 活动流 —— 10 条**已收尾**的派活（`TeamActivity.limit`），倒序。
+///
+/// 名字与头像**故意复用小节里的人名**（`whoId` 指向 `sections` 里的那个 id）:
+/// 活动流的头像/队伍色是从名册借的（`TeamLaneBoard.personMap`），换一批不认识的人
+/// 就验不出"同一个人在事件轴和名册里长得一样"。
+///
+/// 覆盖四种态（已交活 / 等回执 / 没干成 / 作废）。副标题只有一段 —— 验收进度那套
+/// （「验收 N 项 · 达成 M」）boss 明确说不做，别再加回夹具里。
+func activity(_ whoId: UUID, _ who: String, _ at: String, _ goal: String,
+              _ kind: TeamActivity.Kind, note: String? = nil,
+              summary: String? = nil) -> TeamActivity {
+    TeamActivity(id: UUID(), at: at, whoId: whoId, who: who, goal: goal, kind: kind,
+                 note: note, summary: summary)
+}
+
+let activities: [TeamActivity] = [
+    activity(XIAOMAN, "小满", "10:30", "跑 0.4.2 全量冒烟", .delivered,
+             summary: "全量冒烟跑完，3149 条断言全绿。细节见台账"),
+    activity(LAOK, "老 K", "09:20", "重跑 11-28 的日活", .delivered,
+             summary: "渠道口径对齐后重跑，日活比昨天多 3.1%"),
+    activity(LINYI, "林一", "09:00", "设置页的音频档位", .awaiting,
+             summary: "音频档位改成可回落，暗色下不再发灰"),
+    activity(AZHE, "阿哲", "09:00", "改登录页的空态文案", .delivered,
+             summary: "空态与错误态各改了三句，中英都过了"),
+    activity(HANGZHANG, "行长", "02:40", "整理渠道对比表", .failed,
+             note: "模型超时，未重派"),
+    activity(AYA, "阿雅", "12-03", "回填 dim_org / dim_channel 两张维表", .delivered,
+             summary: "两张维表回填完，行数与源表逐一对齐"),
+    activity(LINYI, "林一", "12-03", "修设置页音频档位的回落", .failed,
+             note: "宿主缺 node，语法门跳过"),
+    activity(LAOCHEN, "老陈", "12-03", "补齐分享卡片的单测", .delivered,
+             summary: "补了 12 条单测，覆盖折叠与多图两路"),
+    activity(TANGSHAN, "唐山", "12-02", "团队页泳道接上真实数据", .delivered,
+             summary: "泳道接到真库，溢出的人只留列头数字"),
+    activity(XIAOPANG, "小胖", "12-02", "出渠道对比表第一版", .cancelled,
+             note: "口径没定，先作废"),
+]
+
 @MainActor
-func render(_ dark: Bool, _ windowWidth: CGFloat, _ path: String) {
+func render(_ dark: Bool, _ windowWidth: CGFloat, _ path: String, openAll: Bool = false,
+            noActivities: Bool = false) {
     let name: NSAppearance.Name = dark ? .darkAqua : .aqua
     guard let appearance = NSAppearance(named: name) else { print("FAIL - 造不出 appearance"); return }
     // ⚠️ 两条都要（2026-12-02 实测）：`performAsCurrentDrawingAppearance` 对 ImageRenderer
@@ -149,11 +200,16 @@ func render(_ dark: Bool, _ windowWidth: CGFloat, _ path: String) {
     let content = windowWidth - Tune.sidebarWidth
     appearance.performAsCurrentDrawingAppearance {
         let board = TeamLaneBoard(sections: sections,
+                                  activities: noActivities ? [] : activities,
                                   totalPeople: sections.reduce(0) { $0 + $1.people.count },
                                   teamCount: sections.filter { $0.id != "t4" }.count,
                                   now: now,
                                   scrollable: false,
                                   initiallyExpanded: YAYA,
+                                  // ⚠️ 必须显式给（`nil` = 读本机 UserDefaults）:
+                                  //    不给就会把调试时的残留折叠态画进图里，换台机器结果还不一样。
+                                  //    默认空集 = "什么都没手动展开" —— 也就是用户第一次打开这一页的样子。
+                                  overrideOpenSections: openAll ? Set(sections.map(\.id)) : [],
                                   // ⚠️ 必须显式给: `ImageRenderer` 是**单帧**渲染 ——
                                   //    `onPreferenceChange` 触发的重新布局不会来第二帧，
                                   //    真机那条量宽的路径在离屏渲染里走不通。给的是**内容区实宽**，
@@ -187,12 +243,9 @@ func numbers(_ windowWidth: CGFloat) -> String {
     // 第②列**直接调真函数**。这里曾经手抄过一套账（漏了行内左右各 8 的 padding），
     // 报出来 295 而实际 279 —— 16pt 就够让最长那行多吞一个半字，而图上看不出来。
     let doing = TeamBoardText.columnTwoWidth(contentWidth: content, nameColumnWidth: nameW)
-    let inner = content - Tune.teamBoardHPadding * 2
-    let col = (inner - Tune.teamLaneColumnGap * CGFloat(TeamStage.allCases.count - 1))
-        / CGFloat(TeamStage.allCases.count)
     return "窗 \(Int(windowWidth)) → 内容 \(Int(content)) · 名字格 \(Int(nameW))pt"
         + " · 第②列 \(Int(doing))pt"
-        + " · 泳道每列 \(Int(col))pt"
+        + " · 泳道可用 \(Int(content - Tune.teamBoardHPadding * 2))pt"
 }
 
 /// 这一档下，第②列每一行**实际会被怎么切** —— 直接调真函数（`doingDutyLine`）。
@@ -225,9 +278,40 @@ func dutyReport(_ windowWidth: CGFloat) -> String {
     return bits.isEmpty ? "第②列全长放得下（0 行被切）" : bits.joined(separator: "\n   ")
 }
 
+/// 折叠态下每一组**画几行** —— 直接调 `TeamAttention.visible`（与视图同一个函数）。
+///
+/// 为什么要报这个: 折叠是这一版最大的行为变化，而"组头写 6 人、下面只看到 1 行"在图上
+/// 和"数据丢了"长得一模一样。把每组的账报出来，图才读得对。
+@MainActor
+func foldReport() -> String {
+    var lines: [String] = []
+    for s in sections {
+        let shown = TeamAttention.visible(s.people, open: false)
+        let names = shown.isEmpty ? "（整组收起）" : shown.map(\.name).joined(separator: " / ")
+        lines.append("   \(s.name)(\(s.id)) \(s.people.count) 人 → 露 \(shown.count) 行: \(names)")
+    }
+    return lines.joined(separator: "\n")
+}
+
+/// 泳道五列各画几个头像 —— 与视图同源（`TeamLaneStyle.drawsAvatars` + `Tune.teamLaneAvatarCap`）。
+@MainActor
+func laneReport() -> String {
+    var bits: [String] = []
+    for stage in TeamStage.allCases {
+        let n = sections.flatMap(\.people).filter { $0.stage == stage }.count
+        let drawn = TeamLaneStyle.drawsAvatars(stage) ? min(n, Tune.teamLaneAvatarCap) : 0
+        bits.append("\(TeamBoardText.stageTitle(stage)) \(n) 人/画 \(drawn)")
+    }
+    return bits.joined(separator: " · ")
+}
+
 MainActor.assumeIsolated {
-    print("泳道 \(Tune.teamLaneColumns)×\(Tune.teamLaneRows) = \(Tune.teamLaneSlots) 个坑，"
-          + "最多画 \(Tune.teamLaneAvatarCap) 个人 + 1 个 +N，坑高 \(Int(Tune.teamLaneWellHeight))pt")
+    print("泳道 一行自然流 —— 每组最多画 \(Tune.teamLaneAvatarCap) 个头像（不做 +N），"
+          + "画不下的补 +N，只有停用只留数字")
+    print("   " + laneReport())
+    print("活动流 \(activities.count) 条（上限 \(TeamActivity.limit)）")
+    print("名册默认折叠态:")
+    print(foldReport())
     for w in WINDOWS { print(numbers(w) + "\n   " + dutyReport(w)) }
     print("")
     for w in WINDOWS {
@@ -235,6 +319,13 @@ MainActor.assumeIsolated {
         render(false, w, "\(OUT)/team-lane-light-\(tag).png")
         render(true,  w, "\(OUT)/team-lane-dark-\(tag).png")
     }
+    // 第 7 张: 1280 档**全部展开** —— 只为了看"展开后每一行长什么样"。
+    // 默认那张才是用户看到的样子；这张是参照（折叠一开，行数与高都变，光看默认那张
+    // 验不出名单行自己的版式有没有被活动流挤坏）。
+    render(false, 1280, "\(OUT)/team-lane-light-1280-open.png", openAll: true)
+    // 事件轴**一条都没有**的样子 —— 空态只在没有数据时才画得出来，日常图里永远看不见。
+    render(false, 1280, "\(OUT)/team-lane-light-1280-empty.png", noActivities: true)
+    render(true,  1280, "\(OUT)/team-lane-dark-1280-empty.png",  noActivities: true)
 }
 '''
 

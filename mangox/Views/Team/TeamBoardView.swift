@@ -49,6 +49,7 @@ struct TeamBoardView: View {
                 emptyBoard
             } else {
                 TeamLaneBoard(sections: sections,
+                              activities: store.scheduler.teamActivities,
                               totalPeople: allPeople.count,
                               teamCount: mains.count,
                               now: Date(),

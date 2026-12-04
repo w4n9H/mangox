@@ -1409,6 +1409,7 @@ final class SchedulerService: ObservableObject {
         teamStates = out
         teamDoing = doing
         refreshTeamCardStats()
+        refreshTeamActivities()
     }
 
     /// 卡片底部那三格数字（token / 回合 / 交活）的**快照** —— 2026-11-27 团队页改成分组卡片时加的。
@@ -1433,6 +1434,8 @@ final class SchedulerService: ObservableObject {
         // 一次取全员: 一人一条 SQL 在七个人时也还行，但没理由那么干。
         let totals = (try? p.turnTotals(sessionIds: people.compactMap(\.logSessionId))) ?? [:]
         let done = (try? p.doneDelegationCounts()) ?? [:]
+        // 2026-12-04: 名册折叠后"上次没干成"要自己露出来 —— 真源与交活同一张表, 只多一条聚合。
+        let lastStatus = (try? p.lastDelegationStatuses()) ?? [:]
         var out: [UUID: TeamCardStat] = [:]
         out.reserveCapacity(people.count)
         for t in people {
@@ -1442,9 +1445,75 @@ final class SchedulerService: ObservableObject {
                 s.turns = tt.turns
             }
             s.doneDelegations = done[t.id] ?? 0
+            s.lastFailed = (lastStatus[t.id] == .failed)
             out[t.id] = s
         }
         teamCardStats = out
+    }
+
+    /// 团队页活动流 —— 最近 `TeamActivity.limit` 条**已收尾**的派活，按收尾时刻倒序。
+    ///
+    /// 位置与理由同 `teamCardStats`: 视图的 `body` 里不许查库（`teamStates` 每分钟都在变，
+    /// 在 body 里查就是每分钟 N 次 SQL）。这里随状态一起刷，视图只负责画。
+    @Published private(set) var teamActivities: [TeamActivity] = []
+
+    /// 活动流那一列的时刻 —— **静态一份**，不是每行建一个。
+    ///
+    /// `DateFormatter` 初始化要几百微秒；十行逐行建就是每帧几毫秒，而这份数据一分钟才变一次。
+    /// 与 `digestDayFormatter` 同一个理由（那里是逐日跑，这里是逐条画）。
+    private static let activityClockFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let activityDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd"
+        return f
+    }()
+
+    /// 事件轴的时刻 —— **今天给时刻、更早给日期**，两种形态都是 5 个字符（列宽不跳）。
+    ///
+    /// 全用 `HH:mm`: 昨天 22:40 和今天 22:40 长得一样（这一页上一版被这条坑过）。
+    /// 全用 `MM-dd HH:mm`: 比参考图宽一截，而且 "11-30 07:12" 里有一半信息（年份）根本用不着。
+    private static func activityStamp(_ d: Date, now: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: now)
+            ? activityClockFormatter.string(from: d)
+            : activityDayFormatter.string(from: d)
+    }
+
+    private func refreshTeamActivities() {
+        guard let p = store?.persistence else { teamActivities = []; return }
+        let rows = (try? p.recentFinishedDelegations(limit: TeamActivity.limit)) ?? []
+        guard !rows.isEmpty else { teamActivities = []; return }
+        // 名字在**这一刻**解析成快照: 事件是历史, 助理后来改名不该改历史。
+        // 用一张表查一次, 不逐行 `first(where:)`（10 行 × N 人）。
+        var names: [UUID: String] = [:]
+        for t in scheduledTasks { names[t.id] = t.name }
+        let now = Date()
+        teamActivities = rows.map { d in
+            TeamActivity(id: d.id,
+                         // `cancelled` 可能是扫尾时直接标的、没有 `finished_at` ⇒ 拿创建时刻兜底
+                         // （SQL 的 `COALESCE` 排序用的也是这一对，两边同源才不会"排第七却写着更早的时刻"）。
+                         at: Self.activityStamp(d.finishedAt ?? d.createdAt, now: now),
+                         whoId: d.toTask,
+                         who: names[d.toTask] ?? L("已删除的助理"),
+                         goal: TeamBoardText.firstSentence(d.goal),
+                         // `done` 按**回执消费了没有**劈两档: 没消费 = 等回执（这一页唯一
+                         // "轮到你了"的行）。与应用自己的「等回执」判据同源
+                         // （`refreshTeamStates` 读的是 `latestUnreportedByWorker`）。
+                         kind: {
+                             switch d.status {
+                             case .done:      return d.reportedAt == nil ? .awaiting : .delivered
+                             case .failed:    return .failed
+                             case .cancelled: return .cancelled
+                             case .queued, .running: return .failed   // 不会出现（SQL 只取终态）
+                             }
+                         }(),
+                         note: (d.note?.isEmpty == false) ? d.note : nil,
+                         summary: d.summary)
+        }
     }
 
     /// 一个人现在的状态（没算过 = 空闲，界面不会因此画错一行）。

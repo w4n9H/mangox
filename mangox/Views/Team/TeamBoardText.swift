@@ -9,8 +9,9 @@
 //     于是冒烟可以直接喂一组人和一组状态，把组内排序、字数上限、时长口径逐条钉死。
 //     与 P4 的 `TeamRowText` 同一款式（视图层无门 ⇒ 把能断言的抽出来）。
 //
-//  ⚠️ 2026-12-02 起，"摆得下几张"这件事**不再属于这一层**: 泳道是固定 4×2 个坑
-//     （`Tune.teamLaneColumns` / `teamLaneRows`），名单是一行一个人。
+//  ⚠️ 2026-12-02 起，"摆得下几张"这件事**不再属于这一层**: 泳道是**一行自然流**
+//     （2026-12-04 从五列等分改成自然流，每组最多 `Tune.teamLaneAvatarCap` 个头像），
+//     名单是一行一个人。
 //     原来那套 `cardColumns(available:)` 连同卡片墙一起删了 —— 见下面 `度量` 那一段的说明。
 //
 
@@ -167,6 +168,31 @@ enum TeamBoardText {
         return String(s.prefix(max - 1)) + "…"
     }
 
+    /// 活动流里那一句「跑 XXX」—— 取 `delegation.goal` 的**第一句**。
+    ///
+    /// 为什么取第一句而不是截若干字: `goal` 是派活时写的一段话（"跑一遍全量冒烟，重点看
+    /// 团队页与 CLI 两段；跑完把失败项列出来"）。第一句通常是这件事的名字，后面的都是要求。
+    /// 流里一行只放得下一件事的名字 —— 截字数会在半个要求上断开，看着像话说了一半。
+    ///
+    /// 分隔符认 `。` `；` 与句点后的空白（`goal` 可能是中英混写）。**不认 ASCII 句点**:
+    /// `0.4.2` / `v1.0` / 文件名里的点会把一句话切碎。
+    static func firstSentence(_ s: String) -> String {
+        let flat = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        guard !flat.isEmpty else { return flat }
+        for mark in ["。", "；"] {
+            if let r = flat.range(of: mark) {
+                let head = String(flat[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !head.isEmpty { return head }
+            }
+        }
+        // 英文句点只在**后面跟空白**时算句末（`v1.0 ` 那种），`0.4.2` 不算。
+        if let r = flat.range(of: ". ") {
+            let head = String(flat[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if !head.isEmpty { return head }
+        }
+        return flat
+    }
+
     /// 一段文字排出来有多宽 —— `NSFont` **实测**，不是"字数 × 单位宽"。
     ///
     /// 为什么不用字数估: 第②列是中英混排（`跑 0.4.2 全量冒烟`、`Kev 在等槽位`），
@@ -251,20 +277,22 @@ enum TeamBoardText {
     /// 注释里的估算），于是探针报 295 而实际是 279 —— 漏了行内左右各 8 的 padding，
     /// 差这 16pt 就够让最长那行多吞一个半字。视图与探针都调这里，别再手抄。
     ///
-    /// 八项：内容区左右内边距 · 名单行左右内边距 · ① 块（行首头像 + 间隔 + 名字 + 间隔 +
-    /// 胶囊）· 三处块间距 · 角色列 · 读数。
+    /// 六项：内容区左右内边距 · 名单行左右内边距 · ① 块（行首头像 + 间隔 + **角色** + 间隔 +
+    /// 名字 + 间隔 + 胶囊）· **两处**块间距 · 读数。
     ///
     /// ⚠️ **加一列就要来这里减一次**。2026-12-03 名单行加了行首头像与角色列，这里同步减掉；
     ///    只改 `rowLine` 不改这里的话，第②列会以为自己还有原来那么宽 —— 职责那一段
     ///    就会在放不下的宽度上被画出去（省略号的判断全错）。
+    /// 2026-12-04: 角色列从"独立一块"**挪进 ① 块、名字前面**（boss: 「把【管理/执行】
+    ///    移动到前面来」）⇒ 少一处块间距（3 → 2）、多一个名字间隔（10）。净 +40pt 给第②列。
     static func columnTwoWidth(contentWidth: CGFloat, nameColumnWidth: CGFloat) -> CGFloat {
         contentWidth
             - Tune.teamBoardHPadding * 2
             - Tune.teamLaneRowPadH * 2
             - (Tune.teamRowAvatarSize + Tune.teamLaneNameGap
+               + Tune.teamRowRoleWidth + Tune.teamLaneNameGap
                + nameColumnWidth + Tune.teamLaneNameGap + Tune.teamLanePillWidth)
-            - Tune.teamLaneBlockGap * 3
-            - Tune.teamRowRoleWidth
+            - Tune.teamLaneBlockGap * 2
             - Tune.teamLaneReadoutWidth
     }
 
@@ -381,8 +409,8 @@ enum TeamBoardText {
     // MARK: 度量
     //
     // ⚠️ `cardColumns(available:)`（"一行摆几张 200pt 的卡"）2026-12-02 **删了** ——
-    //    卡片墙退役，这一页不再有"摆几张"这回事: 泳道是固定的 4×2 个坑（`Tune.teamLaneColumns`
-    //    / `teamLaneRows`），名单是一行一个人。留着它同样是"只有冒烟在守的死代码"。
+    //    卡片墙退役，这一页不再有"摆几张"这回事: 泳道是一行自然流（每个组按人头占宽，
+    //    没有"列"也没有"坑"），名单是一行一个人。留着它同样是"只有冒烟在守的死代码"。
 
     /// 名字那一格多宽 —— **按这一页最长的名字算一次**，不是每人一格、也不是写死一个数。
     ///
@@ -466,6 +494,13 @@ struct TeamCardStat: Equatable {
     var turns: Int = 0
     /// 交过几次活 —— `agent_delegations.status = 'done'` 的条数。
     var doneDelegations: Int = 0
+    /// 最后一张派活单是不是**没干成**（`failed`）—— 名册折叠后"要不要自动露出来"的第三判据。
+    ///
+    /// 2026-12-04: 名册默认折叠，"没干成"的人必须自己露出来（否则失败比空闲还难被看到）。
+    /// 真源与「交活」同一张表（`agent_delegations`），只读、不加表。
+    /// ⚠️ 已知缺口: **单人助理**（没人派活给它）不会有任何 delegation 行 ⇒ 这一格恒 false。
+    ///    要根治得等"每轮运行记录"落库（活动流那一批的后续），别用别的东西凑一个近似值。
+    var lastFailed: Bool = false
 
     static let empty = TeamCardStat()
 
@@ -483,4 +518,195 @@ struct TeamCardStat: Equatable {
     //    boss 的判据是**版式不许随状态变形** —— 同一张卡今天一句话、明天三格，
     //    读的人每次都得重新认一次版式，比「— 0 —」那点噪声难受得多。
     //    所以三格**恒在**，别再为"空"加特判。
+}
+
+// MARK: - 折叠 / 活动流（2026-12-04）
+
+/// 折叠组的**记住** —— 键是分组 id（队伍 UUID 或 `orphans`），值是一个字符串集合。
+///
+/// 为什么放 `UserDefaults` 而不是 settings 表: 这是**这台机器上这个人怎么看这一页**的偏好，
+/// 不是产品配置 —— 换台机器不该带过去，也不该进备份/跨设备同步。
+/// ⚠️ 默认**空集 = 全折叠**（boss 定）。空集与"全部展开"必须能区分开，所以存的是
+///    **展开的那几组**，不是折叠的那几组 —— 存折叠集的话，"新加了一支队伍"会被默认展开，
+///    而这片页子的默认是收起。
+enum TeamFoldStore {
+    static let key = "teamOpenSections"
+
+    static func load(_ defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: key) ?? [])
+    }
+
+    static func save(_ ids: Set<String>, _ defaults: UserDefaults = .standard) {
+        // 排序后再存: `Set` 的顺序随哈希种子变，不排序的话每次写盘内容都不同 ——
+        // 调试时 `defaults read` 出来的东西一直在跳，会让人以为状态没记住。
+        defaults.set(ids.sorted(), forKey: key)
+    }
+}
+
+/// 这个人**要不要在折叠态下也露出来**（boss 2026-12-04: 「等回执 / 卡住 / 没干成的组必须自动展开」）。
+///
+/// 三条判据各回答一件事:
+///   · `awaiting` —— 它交了活，等我看；
+///   · `stuck`    —— 它等回执等过头了（等得比阈值久），光"在等"不会亮；
+///   · `lastFailed` —— 上一单没干成，得有人管。
+///
+/// ⚠️ 这是**展示层**的一条判据，不参与排序: 露出来的人仍然按组内原序排（`TeamBoardText.order`），
+///    不因为"需要人管"被提到组内最前面 —— 那样一有人状态一变，那一行就会跳位置。
+///
+/// ⚠️ 两个函数都放在这里、而不是留在 `TeamLaneBoard` 里当私有方法: 视图层没有门，
+///    而"哪几行露出来"是这一版最大的行为变化 —— 它必须能被冒烟断言（与
+///    `TeamBoardText.doingDutyLine` 同一条纪律: 能断言的从视图里抽出来）。
+enum TeamAttention {
+    static func needed(stage: TeamStage, stuck: Bool, lastFailed: Bool) -> Bool {
+        stage == .awaiting || stuck || lastFailed
+    }
+
+    /// 折叠态下这一组**画哪几行**。
+    ///
+    /// `open` = 用户手动展开过这一组 ⇒ 全画（他明确说了要看）。
+    /// 否则**只画需要人管的那些**（boss:「只露需要人管的那几行」）。
+    ///
+    /// ⚠️ 输出恒是输入的**子序列**（按原序过滤，不重排、不去重）——
+    ///    排序是 `TeamBoardText.order` 的事，这里只负责"藏谁"。
+    ///    顺手排一次的话，一有人状态变化，剩下那几行的相对位置就会跳。
+    static func visible(_ people: [TeamLanePerson], open: Bool) -> [TeamLanePerson] {
+        guard !open else { return people }
+        return people.filter { needed(stage: $0.stage, stuck: $0.stuck, lastFailed: $0.stat.lastFailed) }
+    }
+
+    /// 组头右侧那半句 —— 折叠态与展开态**说不同的话**，因为要做的事不同:
+    ///   · 展开着 ⇒ 「收起」（点了会收起来）；
+    ///   · 折叠着但有藏起来的 ⇒ 「另 4 人」（点了会露出来，而且**必须**写清楚还藏了几个 ——
+    ///     "3 人"的组下面只看到 1 行，不解释就成了"数据丢了"）；
+    ///   · 折叠着且一个也没藏（全员都需要人管）⇒ **空串**：没有可展开的东西，
+    ///     写一个「展开」等于请人去点一个空动作。
+    static func foldHint(open: Bool, hidden: Int) -> String {
+        if open { return L("收起") }
+        return hidden > 0 ? String(format: L("另 %lld 人"), hidden) : ""
+    }
+}
+
+/// 活动流一条 = **一次已经收尾的派活**。
+///
+/// 为什么只要终态: 见 `PersistenceStore.recentFinishedDelegations` 的注释 —— "发生了什么"
+/// 是历史，"正在发生"不在流里。
+///
+/// ## 2026-12-04 第二版: 按 boss 的参考图重排
+///
+/// 第一版做成了**表格**（时刻/名字/目标/结果四列 + 分隔线）。boss: 「和我给的完全不是一个事」
+/// —— 他的图是**事件卡片流**: 头像 → 名字 → 一根彩色小竖条 → 标题 → 下一行副标题 → 右侧描边胶囊。
+/// 结构差别不在配色，而在"一行里有几个锚点":
+///   · 头像让"谁"变成**可认的**（扫视时不用读名字）；
+///   · 那根小竖条是**行的起笔**（title 从它右边开始，读的时候眼睛有个落点）；
+///   · 胶囊把结果**框起来**（纯文字右对齐时它读作"又一个词"，框起来才读作"结论"）；
+///   · 副标题承载**那一单的细节**（验收进度 / 为什么没干成 / 等你决定什么）。
+/// 表格版这四样都没有，所以哪怕信息一样，读起来也只是"一张日志表"。
+struct TeamActivity: Identifiable, Equatable {
+    let id: UUID
+    /// 「10:30」/「12-03」—— **已格式化好的字符串**，不是 `Date`。
+    ///
+    /// 为什么在这里就定型: 它一天要画几十遍（每次 `teamStates` 变一次就重排一次 body），
+    /// 而 `DateFormatter` 建一个要几百微秒 —— 逐行建十次就是每帧几毫秒。组装方
+    /// （`SchedulerService.refreshTeamActivities`）一次性格式化，视图只负责贴上去。
+    ///
+    /// ⚠️ 两种形态**等宽**（都是 5 个字符）: 今天的写 `HH:mm`，更早的写 `MM-dd`。
+    ///    全用 `HH:mm` 会让昨天 22:40 和今天 22:40 长得一样（这一页上一版就被这条坑过:
+    ///    「07:12 分不清是今天还是上周」）；全用 `MM-dd HH:mm` 又比参考图宽一截。
+    let at: String
+    /// 这个人是谁 —— 头像与描边色**从名册里借**（`TeamLanePerson`），不在这里另存一份
+    /// （另存就要自己算 emoji 与队伍色，两处各算一遍必然有一天不一样）。
+    let whoId: UUID
+    /// 名字的兜底（助理已被删时用得上；有 `whoId` 时以名册为准）。
+    let who: String
+    /// 这一单要干什么（`delegation.goal` 的首句）。
+    let goal: String
+    let kind: Kind
+    /// 失败/作废的原因 —— `delegation.note`。
+    ///
+    /// boss 2026-12-04: 「"没干成"要带上原因」。没有这一行，"没干成"三个字就只是个判决，
+    /// 读的人还得自己去翻会话才知道为什么 —— 而这一页的用处正是"不用翻"。
+    let note: String?
+    /// 交活时 worker 写的一句话结论 —— 已交活/等回执那一行的副标题就是它。
+    ///
+    /// ⚠️ 曾经还想显示「验收 N 项 · 达成 M」。那要**落库快照**（台账文件是当前态，
+    ///    现读会让历史数字跟着后来变），而 boss 2026-12-04 明确说这批不做 ⇒ 已撤回，
+    ///    `agent_delegations` 一列都没加。副标题只用**已经存着的东西**（note / summary）。
+    let summary: String?
+
+    /// 四态 —— 与 `DelegationStatus` **不是**一一对应: `done` 要按"回执消费了没有"劈成两档
+    /// （`awaiting` = 交了活但我还没看，那是这一页唯一"轮到你了"的行）。
+    ///
+    /// ⚠️ 这个劈法与应用自己的判据同源（`SchedulerService.refreshTeamStates` 里
+    ///    「等回执」那一档读的就是 `latestUnreportedByWorker`），不是这里另发明一个。
+    enum Kind: Equatable {
+        case delivered      // 已交活（回执也消化了）
+        case awaiting       // 等回执（交了活，我还没看）
+        case failed         // 没干成
+        case cancelled      // 作废
+    }
+
+    /// 上限 —— 10 条（boss 定，且留了"以后看 10 / 15 的区别"的口子）。
+    ///
+    /// 依据（出图量出来的，不是拍的）: 一行 **55pt**（标题 19 + 上 8 下 8 + 副标题 16 + 间距 4），
+    /// 十行 550pt。整页在 13 寸（可用高约 700pt）里的账:
+    ///   顶栏 30 + 泳道（列头 16 + 井 40）56 + 间距 14 + 活动流 572（含段头）
+    ///   + 分隔 10 + 四组**折叠**的组头 4×34 = 136 + 自动露出的 2 行 2×32 = 64 + 上下留白 40
+    ///   ⇒ 约 **920pt**。
+    ///
+    /// ⚠️ **这一页要滚**（第一版做成表格时不用，那时一行 25pt；改成参考图那种两行卡片之后就超了）。
+    ///    这是**有意的取舍**: 副标题（交活时那句结论 / 为什么没干成）是这一版存在的理由，
+    ///    为了"不滚"把它删掉等于把这一版退回表格。想让它一屏放下只有一个旋钮 —— 把这个数调到 6，
+    ///    但先算清楚: 6 条 = 330pt，整页约 680pt，刚好卡进 700。
+    /// ⚠️ 调大（15）时: +275pt ⇒ 整页 1195pt，滚得更长。
+    static let limit = 10
+
+    /// 结果词 —— 与名册的**状态**词是两套: 那是"现在是哪一档"，这是"这一单怎么了"。
+    static func word(_ k: Kind) -> String {
+        switch k {
+        case .delivered: return L("已交活")
+        case .awaiting:  return L("等回执")
+        case .failed:    return L("没干成")
+        case .cancelled: return L("作废")
+        }
+    }
+
+    /// 胶囊里那个小图标 —— 与词一起回答"这一单怎么了"，不单独承载信息
+    /// （颜色 + 图标 + 词三样说同一件事，是为了在任何一种通道失效时都还读得出来）。
+    static func icon(_ k: Kind) -> String {
+        switch k {
+        case .delivered: return "checkmark"
+        case .awaiting:  return "hourglass"
+        case .failed:    return "xmark"
+        case .cancelled: return "minus"
+        }
+    }
+
+    /// 副标题 —— **一行字，说清那一单的细节**。两种来源:
+    ///   ① 没干成 / 作废 ⇒ 原因（`note`）原文照搬；
+    ///   ② 已交活 / 等回执 ⇒ 交活时那句结论（`summary`）的首句。
+    ///
+    /// 空串 = 这一行没有副标题（不画 `·`、不画空行、也不画占位破折号）。
+    ///
+    /// ## 为什么不再带「—— 这一件没干成」这句判决（2026-12-04 boss: 「把那个冗余去掉」）
+    ///
+    /// 活动流收成**一行**之后，右边那个胶囊就挨在同一行的尾巴上、写着「✕ 没干成」——
+    /// 附注里再说一遍「—— 这一件没干成」是同一句话说两遍。作废原来也是这个道理（`note`
+    /// 里常已经写着"先作废"），现在两者合并成一条。
+    /// 没有 `note` 时**也不硬造一句话**: 胶囊已经说明结局，"没有留下原因"这种话是替系统
+    /// 自证清白，读的人只想知道发生了什么。
+    ///
+    /// ⚠️ 只用 `agent_delegations` **已经存着的**两个字段（`note` / `summary`）。
+    ///    「验收 N 项 · 达成 M」需要落库快照 —— boss 2026-12-04 明确这批不做，已撤回。
+    /// ⚠️ 纯函数，所以冒烟能断言（`CaseAgentTeam` ㊼）。
+    static func subtitle(_ a: TeamActivity) -> String {
+        switch a.kind {
+        case .failed, .cancelled:
+            guard let note = a.note, !note.isEmpty else { return "" }
+            return note
+        case .delivered, .awaiting:
+            guard let s = a.summary, !s.isEmpty else { return "" }
+            return TeamBoardText.firstSentence(s)
+        }
+    }
+
 }

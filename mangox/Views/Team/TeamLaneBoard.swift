@@ -21,9 +21,23 @@
 //    · **描边色** → 队伍（`CodexTheme.teamTints`）。**不给每个人一个颜色** ——
 //      色板只有 6 个，15 个人必然重复，重复了就是"两个人长得一样"，比没颜色更糟。
 //
+//  ## 2026-12-04：整页改三段式（boss 定的）
+//
+//    · **泳道**（最上，一行）—— 五档各几个人；前三个档还画得出是谁（最多 4 个，不画 +N）。
+//    · **事件轴**（中间）—— 已收尾的 10 单：谁、干了什么、成没成、没成为什么。
+//    · **名册**（最下）—— 按队伍折叠，**默认收起**；需要人管的组自己露出来（只露那几行）。
+//
+//  三段的顺序不是排版偏好，是**一个问题从粗到细**的顺序:
+//  "现在有没有事"（泳道）→ "最近发生了什么"（事件轴）→ "具体是谁、在干什么"（名册）。
+//  三者共用同一批数据，任何一段单独看都不完整 —— 删掉任何一段都会让另外两段失去上下文
+//  （2026-12-04 前那一版删过泳道，boss 连问两次"泳道呢"）。
+//
+//  ⚠️ 三段的高度是**一笔总账**，改任何一段都要重算（账在 `TeamActivity.limit` 的注释里）:
+//     泳道压成一行省下的 31pt，正是活动流能站下的那 31pt。
+//
 //  ## 为什么这层能独立编译
 //
-//  它只吃 `TeamLanePerson`（一个纯值），不碰 `ScheduledTask`、不碰 `ChatStore`、
+//  它只吃 `TeamLanePerson` / `TeamActivity`（两个纯值），不碰 `ScheduledTask`、不碰 `ChatStore`、
 //  不查库、不读时钟（`now` 由调用方给）。于是 `scripts/diag/team_lane_probe.py` 能把
 //  **这一份真源码**连同真主题渲成图，而不是照着它手画一张 HTML 冒充效果图。
 //  与 `TeamBoardText` 那条「视图层没有门 ⇒ 把能断言的抽出来」同一族的纪律。
@@ -115,6 +129,16 @@ struct TeamLaneSection: Identifiable, Equatable {
 
     /// 「6 人 · 5 在跑」—— **只列非零的档**，与顶栏 chip 同一口径。
     /// 队伍归属是这一层的标题，所以这里不再重复队名。
+    ///
+    /// `卡住` 不是第六档，是 `等回执` 里**等过头**的那几个（`stuck`）。单独追加它的理由:
+    /// 2026-12-04 删掉了顶栏那行「… 卡住 0」的汇总（它把四个不同的数挤成一句，读的人
+    /// 还得逐个对回哪一档），而"卡住"这个概念**不能跟着一起消失** —— 它是这一页里
+    /// 唯一"已经在等人、而且等太久了"的信号。所以它落在这里: 紧跟「2 等回执」之后，
+    /// 变成「2 等回执 · 卡住 1」，读作**子集**而不是第六档。
+    ///
+    /// ⚠️ 措辞是「卡住 N」不是「N 卡住」: 前五档是"N 个哪一档"，卡住是**等回执的子集**，
+    ///    语序跟着 `AssistantLedger` / 展开面板的台账走（两处都是「卡住 N」）。
+    ///    写成「1 卡住」会被读成第六档 —— 那正好是这里要躲的误读。
     var summary: String {
         var counts: [TeamStage: Int] = [:]
         for p in people { counts[p.stage, default: 0] += 1 }
@@ -123,6 +147,8 @@ struct TeamLaneSection: Identifiable, Equatable {
             guard let n = counts[stage], n > 0 else { continue }
             parts.append(String(format: L("%lld %@"), n, TeamBoardText.stageTitle(stage)))
         }
+        let stuck = people.filter(\.stuck).count
+        if stuck > 0 { parts.append(String(format: L("卡住 %lld"), stuck)) }
         return parts.joined(separator: " · ")
     }
 }
@@ -139,6 +165,27 @@ enum TeamLaneStyle {
         case .awaiting: return CodexTheme.accent
         case .idle:     return CodexTheme.textTertiary
         case .disabled: return CodexTheme.textMuted
+        }
+    }
+
+    /// 这一档在泳道里**画不画头像**（2026-12-04 boss 定: 只有**停用**不画）。
+    ///
+    /// ## 空闲为什么画（10:01 → 10:23 两次改口，最后的结论在这里）
+    ///
+    /// 我先按「空闲与停用只留数字」写过一版，boss 当天改主意:
+    /// 「如果空闲状态，一个头像都没有会很奇怪，泳道那里，空闲也显示头像吧，就停用显示数字」。
+    /// 他说的"奇怪"是对的，而原因不在这一格、在**整行**:
+    ///   · 空闲是**一个真实的人的常态**（干完一件、等下一件），它前面两组的头像在，
+    ///     到这里突然空一块，眼睛读成"这一组没加载出来"；
+    ///   · 停用不同 —— 那些人是**刻意不派活**的，一串灰头像只能读出"还有几个灰的"，
+    ///     而"有几个"数字已经说了。这是唯一"头像是噪音"的一档。
+    ///
+    /// ⚠️ 这是**产品判断**，但不住在视图里 —— 探针要照它报"每组画几个"，
+    ///    留在 `TeamLaneBoard` 私有方法里的话探针只能自己再写一遍（那就是两份）。
+    static func drawsAvatars(_ stage: TeamStage) -> Bool {
+        switch stage {
+        case .running, .queued, .awaiting, .idle: return true
+        case .disabled:                          return false
         }
     }
 }
@@ -158,6 +205,11 @@ private struct TeamLaneWidthKey: PreferenceKey {
 
 struct TeamLaneBoard: View {
     let sections: [TeamLaneSection]
+    /// 中间那一段（事件轴）的全部内容 —— **已收尾**的派活，倒序。空数组 = 一条都没有。
+    ///
+    /// 为什么是传进来而不是这里查: 与 `sections` 同一条纪律 —— 视图不读库。它由
+    /// `SchedulerService.refreshTeamActivities()` 攒好，随 `teamStates` 一起刷。
+    let activities: [TeamActivity]
     let totalPeople: Int
     let teamCount: Int
     let now: Date
@@ -178,6 +230,12 @@ struct TeamLaneBoard: View {
     var scrollable: Bool = true
     /// 初始展开的那一行（探针出图用；真机上永远是 nil，靠点击）。
     var initiallyExpanded: UUID? = nil
+    /// 初始**手动展开**的组 id 集合。`nil` = 从 `UserDefaults` 读（真机）；
+    /// 探针给一个空集 ⇒ 出的是"默认折叠 + 需要人管的自己露出来"那一版，即用户真正看到的样子。
+    ///
+    /// ⚠️ 探针**必须**显式给: 不给就会读到这台机器上调试时的残留值，两张图对照起来
+    ///    会莫名其妙地不一样（而且换台机器跑同一份探针得到不同图）。
+    var overrideOpenSections: Set<String>? = nil
     /// 内容区宽度的**外部给定值**（探针出图用，真机传 nil）。
     ///
     /// 为什么需要这个口子: `ImageRenderer` 是**单帧**渲染 —— 量宽走的是
@@ -186,16 +244,34 @@ struct TeamLaneBoard: View {
     /// 与同一个 `doingDutyLine` 切法，所以这条近路不会让图与真机分家。
     var overrideContentWidth: CGFloat? = nil
 
+    /// 系统的"减弱动态效果"。事件轴的新行动效据此关掉 —— 与 `RailParticles` 同一个口径。
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var expanded: UUID?
+    /// **手动展开**的那几组（`TeamFoldStore` 持久化）。不在这里 = 折叠 —— 但折叠不等于不露:
+    /// 组里有人需要管时，那几行照样露出来（`visiblePeople(_:)`）。
+    @State private var openSections: Set<String>
     /// 真机上量到的内容区宽度（含内容区自己的左右内边距）。
     @State private var measuredWidth: CGFloat?
 
     private var people: [TeamLanePerson] { sections.flatMap(\.people) }
 
+    /// id → 人。**活动流的头像与颜色从这里借** —— 同一个人的 emoji / 队伍色只允许有一个来源。
+    ///
+    /// 为什么不在 `SchedulerService` 里另算一份: `TeamAvatar.assign` 是**分组内**分配的
+    /// （两支队各有一只猫并不冲突），服务层手上只有一张平表 ⇒ 算出来的 emoji 与名册对不上，
+    /// 同一个人在事件轴上和名册里会长得不一样。而那正是这一页最不能出的错。
+    private var personMap: [UUID: TeamLanePerson] {
+        Dictionary(people.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// 名字那一格有多宽 —— **全页算一次**，不是每人一格。
     /// 三个选项的取舍（定值 / 每行自适应 / 按最长名字）见 `TeamBoardText.nameColumnWidth`。
+    ///
+    /// 2026-12-04: 活动流的助理名列**共用这一格**。两处同一个数才没有"上面名字对齐、
+    /// 下面名字跳一格"的分家 —— 它们本来就是同一批人的名字，没有理由是两套宽度。
     private var nameColumnWidth: CGFloat {
-        TeamBoardText.nameColumnWidth(people.map(\.name))
+        TeamBoardText.nameColumnWidth(people.map(\.name) + activities.map(\.who))
     }
 
     /// 第②列能用多宽。`nil` = 还没量到（首帧）⇒ 判据一律按"放得下"处理。
@@ -204,13 +280,17 @@ struct TeamLaneBoard: View {
         return TeamBoardText.columnTwoWidth(contentWidth: w, nameColumnWidth: nameColumnWidth)
     }
 
-    init(sections: [TeamLaneSection], totalPeople: Int, teamCount: Int, now: Date,
+    init(sections: [TeamLaneSection],
+         activities: [TeamActivity] = [],
+         totalPeople: Int, teamCount: Int, now: Date,
          onExpand: ((UUID?) -> Void)? = nil,
          onAction: ((UUID, TeamLaneAction) -> Void)? = nil,
          scrollable: Bool = true,
          initiallyExpanded: UUID? = nil,
+         overrideOpenSections: Set<String>? = nil,
          overrideContentWidth: CGFloat? = nil) {
         self.sections = sections
+        self.activities = activities
         self.totalPeople = totalPeople
         self.teamCount = teamCount
         self.now = now
@@ -218,8 +298,10 @@ struct TeamLaneBoard: View {
         self.onAction = onAction
         self.scrollable = scrollable
         self.initiallyExpanded = initiallyExpanded
+        self.overrideOpenSections = overrideOpenSections
         self.overrideContentWidth = overrideContentWidth
         _expanded = State(initialValue: initiallyExpanded)
+        _openSections = State(initialValue: overrideOpenSections ?? TeamFoldStore.load())
     }
 
     private func column(_ stage: TeamStage) -> [TeamLanePerson] {
@@ -247,7 +329,9 @@ struct TeamLaneBoard: View {
             headerBar
                 .padding(.bottom, 14)
             lane
-                .padding(.bottom, 18)
+                .padding(.bottom, 14)
+            eventAxis
+                .padding(.bottom, 14)
             Divider().overlay(CodexTheme.divider)
                 .padding(.bottom, 6)
             roster
@@ -286,85 +370,76 @@ struct TeamLaneBoard: View {
         }
     }
 
-    // MARK: 泳道（一行五列）
+    // MARK: 泳道（一行自然流）
 
+    /// 一行自然流：`在跑 8 (头像×4)　已排上 1 (头像)　等回执 2 (头像×2)　空闲 3　停用 2`。
+    ///
+    /// 2026-12-04 boss 的参考图 + 「泳道效果，和我发的图完全不一样」⇒ 从**五列等分**改成
+    /// **一组挨一组往右排**。等分的病在：每组被拉到一样宽（各 1/5），组里只有一两个人时
+    /// 右边那一大片是硬凑出来的空，还各配一块圆角底板 —— 图上就是"五个框，两个框里有东西"。
+    ///
+    /// ⚠️ 不换行。上限由 `Tune.teamLaneAvatarCap`（4）+ 只有前三档画头像一起保证:
+    ///    最坏情况 = 4+1+2 = 7 个头像 + 5 个标签 ≈ 450pt，最窄窗口（内容 797 − 左右各 16）
+    ///    也放得下。所以这里**不需要** flow layout，一个 HStack 就够 —— 别为了"以后人多了"
+    ///    先写一套换行逻辑（那套逻辑没人会去验，出问题时也最难看出来）。
+    ///
+    /// ⚠️ **紧凑左排，不要把组摊开到整行**。我先试过 `Spacer(minLength:)` 做 space-between
+    /// （理由是"参考图上五组摊满整行"），boss 当场否掉: 「要紧凑排列，你看你的在跑头像后面
+    /// 和已排上之间的空隙，太大了」。差距确实离谱 —— 1024 的内容宽下每个缝被拉到 ~170pt，
+    /// 而组内标签与头像之间只有 12pt ⇒ 眼睛读到的不是"五个组"，是"五颗漂浮的星"。
+    /// 现在就是固定 `teamLaneGroupGap`，右边该空就空着。
     private var lane: some View {
-        HStack(alignment: .top, spacing: Tune.teamLaneColumnGap) {
+        HStack(spacing: Tune.teamLaneGroupGap) {
             ForEach(TeamStage.allCases) { stage in
-                laneColumn(stage)
+                laneGroup(stage)
             }
         }
     }
 
-    private func laneColumn(_ stage: TeamStage) -> some View {
+    /// 一个状态组：`标签 计数` + 头像串，**同一行**。
+    private func laneGroup(_ stage: TeamStage) -> some View {
         let list = column(stage)
-        return VStack(alignment: .leading, spacing: 6) {
+        // 判据在 `TeamLaneStyle.drawsAvatars`（探针要照它报数，不能只住在这里）。
+        let shown = TeamLaneStyle.drawsAvatars(stage) ? Array(list.prefix(Tune.teamLaneAvatarCap)) : []
+        // 画不下的**补一个 `+N`**（2026-12-04 boss 看到「空闲 6」只画 4 个之后要的:
+        // 「空闲6个，只显示了4个头像，没有一个+2的显示」）。
+        // ⚠️ 这条**推翻了当天早些时候**的「不做 +N」—— 那次我的理由是"标签后面那个数字
+        //    已经说了总数"。boss 的反例说明那说不通: 数字说的是**这一档有几个人**，
+        //    而 `+2` 说的是"这里还藏了两个" —— 一个是口径，一个是**排版事实**，
+        //    少了它就变成"显示了 4 个，却写着 6"。
+        let hidden = max(0, list.count - shown.count)
+        return HStack(spacing: Tune.teamLaneLabelGap) {
             HStack(spacing: 4) {
                 Text(TeamBoardText.stageTitle(stage))
                     .font(.system(size: 11))
+                    // 「等回执」是唯一会变色的那一个 —— 它代表"有人在等我"，这一页要
+                    // 一眼撞见的就是它。数字仍然中性，染色的只有词。
                     .foregroundStyle(stage == .awaiting && !list.isEmpty
                                      ? TeamLaneStyle.stageTint(stage) : CodexTheme.textSecondary)
                 Text("\(list.count)")
                     .font(CodexFonts.monoFont(10))
                     .foregroundStyle(CodexTheme.textMuted)
-                Spacer(minLength: 0)
             }
-            well(list, stage: stage)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// 8 个固定的坑 —— **高度只跟 `Tune.teamLaneRows` 有关，跟这一列有几个人无关**。
-    ///
-    /// 前 `teamLaneAvatarCap` 个坑放人；第 `cap+1` 个坑（= `slots`）在**真的溢出**时放 `+N`。
-    /// 7 人 ⇒ 七个坑有人、第八个空着（`+N` 不出现，因为它只回答"还有几个没画出来"）。
-    private func well(_ list: [TeamLanePerson], stage: TeamStage) -> some View {
-        let cap = Tune.teamLaneAvatarCap
-        let overflow = max(0, list.count - cap)
-        func person(_ i: Int) -> TeamLanePerson? { i < min(list.count, cap) ? list[i] : nil }
-        return VStack(spacing: Tune.teamLaneGap) {
-            ForEach(0..<Tune.teamLaneRows, id: \.self) { row in
-                // ⚠️ 每个坑**等分列宽**、头像在坑里居中 —— 不是左对齐挤在一起。
-                //    列宽随窗口变（1024 时每列 198），左对齐会让四个头像挤在左边 119pt 里、
-                //    右边空着 60pt，整列读成"没排满"。等分之后空隙均匀落在头像之间。
-                HStack(spacing: 0) {
-                    ForEach(0..<Tune.teamLaneColumns, id: \.self) { col in
-                        let i = row * Tune.teamLaneColumns + col
-                        slot(person(i), overflow: overflow, index: i, cap: cap)
-                            .frame(maxWidth: .infinity)
-                    }
+            if !shown.isEmpty {
+                HStack(spacing: Tune.teamLaneAvatarGap) {
+                    ForEach(shown) { p in avatar(p) }
+                    if hidden > 0 { overflowChip(hidden) }
                 }
             }
         }
-        .padding(.horizontal, Tune.teamLanePadH)
-        .padding(.vertical, Tune.teamLanePadV)
-        .frame(maxWidth: .infinity, minHeight: Tune.teamLaneWellHeight, alignment: .topLeading)
-        .background {
-            // ⚠️ **空列不画底框**（2026-12-02 第三轮）。列头已经写着「在跑 0」，
-            //    再铺一块 72pt 高的灰框是同一个事实说两遍 —— 而代价是四个空列并排时
-            //    一屏 1/6 的面积是空灰（boss 截图）。
-            //    `minHeight` 保留 ⇒ 五列的列头与基线照旧对齐，只是没有内容的地方不画底。
-            if !list.isEmpty {
-                RoundedRectangle(cornerRadius: CodexTheme.radius)
-                    .fill(stage == .awaiting ? CodexTheme.teamLaneAwaitBg : CodexTheme.bgElevated)
-            }
-        }
+        .fixedSize()
     }
 
-    @ViewBuilder
-    private func slot(_ p: TeamLanePerson?, overflow: Int, index: Int, cap: Int) -> some View {
-        if let p {
-            avatar(p)
-        } else if index == cap && overflow > 0 {
-            // `+N` 占第八个坑 —— 坑位固定，所以它的出现**不会**把这一列撑高一行。
-            Text("+\(overflow)")
-                .font(CodexFonts.monoFont(10))
-                .foregroundStyle(CodexTheme.textSecondary)
-                .frame(width: Tune.teamAvatarSize, height: Tune.teamAvatarSize)
-                .background { Circle().fill(CodexTheme.bgPill) }
-        } else {
-            Color.clear.frame(width: Tune.teamAvatarSize, height: Tune.teamAvatarSize)
-        }
+    /// 「+2」—— 画不下的那几个人。**尺寸与头像一样、位置就是头像位**，
+    /// 所以它是"第 5 个头像"而不是另一样东西。
+    ///
+    /// 用描边圈而不是实心: 实心圆会被读成"又一个人的脸"，描边圈一眼是"占位"。
+    private func overflowChip(_ n: Int) -> some View {
+        Text("+\(n)")
+            .font(CodexFonts.monoFont(9.5))
+            .foregroundStyle(CodexTheme.textMuted)
+            .frame(width: Tune.teamAvatarSize, height: Tune.teamAvatarSize)
+            .overlay { Circle().strokeBorder(CodexTheme.guide, lineWidth: 1) }
     }
 
     /// 头像 —— **中性底 + emoji + 队伍色描边**（与卡片版同一个形状，2026-11-27 boss 定）。
@@ -395,31 +470,314 @@ struct TeamLaneBoard: View {
             .opacity(p.stage == .disabled ? 0.55 : 1)
     }
 
+    // MARK: 事件轴（活动流 · 2026-12-04）
+
+    /// 中间那一段 —— **已收尾**的最近 N 单，倒序。
+    ///
+    /// ## 为什么是"已收尾"而不是"全部"
+    ///
+    /// 这一段回答的是"**发生过**什么"。一张还在 `queued` / `running` 的单子**还没有结果**，
+    /// 放进流里只会让同一条反复刷新、把最近 10 条挤满还不知道结局的事；而"正在跑"另有
+    /// 地方回答（泳道的「在跑」、名册的胶囊、以及每一行的"此刻在干什么"）。
+    ///
+    /// ## 为什么每行**不可点**
+    ///
+    /// boss 定：「活动流的每一行不做可点的功能，纯展示」。理由站得住:
+    /// 点开要回答"然后呢" —— 而这一段里能点的东西（会话、那一单的详情）都已经有入口了
+    /// （名册里那一行展开、`打开会话`）。多一个半成品入口只会让人多点两下才到。
+    ///
+    /// ## 一行的骨架（2026-12-04 第二版，按 boss 的参考图）
+    ///
+    /// ```
+    /// 10:30  (头像) 小满  ▎ 跑 0.4.2 全量冒烟                    (✓ 已交活)
+    ///        验收 2 项 · 达成 2
+    /// ```
+    /// 时刻 → 头像 → 名字 → **彩色小竖条** → 标题 → 右侧描边胶囊，标题下面一行副标题。
+    /// 第一版做成表格（四列 + 分隔线）被 boss 当场否了 —— 差别不在配色，在于
+    /// 表格版**一个可认的锚点都没有**（头像能认人、竖条是行的起笔、胶囊把结果框起来）。
+    ///
+    /// ## 一条都没有的时候（2026-12-04 boss: 「事件轴如果没有事件的情况下，如何展示」）
+    ///
+    /// **整段照画，只把行换成一句空态**。两个理由:
+    ///   · 这一段在页面上是**固定的一格**。没有事件时整段消失，下面那半页会往上跳 ——
+    ///     而"这一段消失了"和"这一段是空的"是两件事，图上分不出来。
+    ///   · "空"本身就是信息: 有人却在跑、却一条已收尾的都没有 ⇒ 刚起来、或刚派出去。
+    ///     空态那句话把这件事说清，比让版面塌掉有用。
+    ///
+    /// 空态**不画轴、不画「最近 N 条」** —— 轴上没有节点时那根线是根无主的棍，
+    /// 而"最近 0 条"是把"没有"再说一遍。
+    private var eventAxis: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(L("事件轴"))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(CodexTheme.textSecondary)
+                Spacer(minLength: 0)
+                // 「最近 10 条」—— 说清这一段是**有截断**的。不写的话，
+                // 一屏 10 条会被读成"最近就发生了这 10 件"。
+                if !activities.isEmpty {
+                    Text(String(format: L("最近 %lld 条"), activities.count))
+                        .font(.system(size: 10))
+                        .foregroundStyle(CodexTheme.textMuted)
+                }
+            }
+            .padding(.bottom, 4)
+            if activities.isEmpty {
+                Text(L("还没有收尾的活 —— 派出去的活干完之后会出现在这里"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(CodexTheme.textMuted)
+                    .padding(.vertical, Tune.teamActivityPadV)
+                    // 与段头**左对齐**（不缩进）: 空态是这一段的说明文字，属于「事件轴」
+                    // 这三个字；缩进到行内容的位置会被读成"这是一条事件"。
+            } else {
+                ForEach(activities) { a in
+                    activityRow(a)
+                        // 新事件从上面 8pt 落下 + 淡入，老事件被推下去。
+                        // ⚠️ 用 `.offset` 而不是 `.move(edge: .top)`: 后者会让新行在落位前
+                        //    **盖住上面的段头**，而那半秒正好是人在读「事件轴」三个字的时候。
+                        //    移除只淡出 —— 一条因为超出上限被挤掉时，滑出去会抢走注意力。
+                        .transition(.asymmetric(insertion: .offset(y: -8).combined(with: .opacity),
+                                                removal: .opacity))
+                }
+            }
+        }
+        // 只在**列表本身变了**的时候动画（`value` 是 id 序列，不是刷新次数）:
+        // 这一页是轮询刷新的，绑在"刷新"上会让十条事件每几秒集体抖一次。
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86),
+                   value: activities.map(\.id))
+    }
+
+    private func activityRow(_ a: TeamActivity) -> some View {
+        // 头像与描边色**从名册借**（同一个人的 emoji 与队伍色只有一份来源）——
+        // 助理已被删时 person 为 nil，画一个中性圆点。
+        let p = personMap[a.whoId]
+        let subtitle = TeamActivity.subtitle(a)
+        // **一条只有一行**（2026-12-04 boss: 「我的意思就是弄成一行」「因为中间大块的空白，不太好看」）。
+        //
+        // 曾经是两行: 标题一行、副标题缩进到头像左缘另起一行。问题是副标题通常只有十来字，
+        // 第二行右边就空出**半行宽的空白**，而每一条都多占 20pt 高度 —— 空得没有道理。
+        // 现在副标题作为**附注**跟在标题后面（`·` 分隔、更小更淡），读作"干了什么，结果如何"。
+        return HStack(spacing: 0) {
+            activityRail(tint: p?.tint, dimmed: a.kind == .cancelled)
+                .padding(.trailing, Tune.teamActivityRailGap)
+            HStack(spacing: Tune.teamActivityGap) {
+                Text(a.at)
+                    .font(CodexFonts.monoFont(9.5))
+                    .foregroundStyle(CodexTheme.textMuted)
+                    .lineLimit(1)
+                    .frame(width: Tune.teamActivityTimeWidth, alignment: .leading)
+                activityAvatar(p)
+                Text(p?.name ?? a.who)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CodexTheme.textSecondary)
+                    .lineLimit(1)
+                    .frame(width: nameColumnWidth, alignment: .leading)
+                // 那根小竖条 —— 这一行的**起笔**（颜色 = 队伍色，与头像描边同源）。
+                RoundedRectangle(cornerRadius: Tune.teamActivityTickWidth / 2)
+                    .fill(p?.tint ?? CodexTheme.textMuted)
+                    .frame(width: Tune.teamActivityTickWidth, height: Tune.teamActivityTickHeight)
+                    .opacity(a.kind == .cancelled ? 0.45 : 1)
+                // 标题 + 附注 **同一行**。里面单独一个 HStack 是为了让这两段之间只用 5pt
+                // （外层的 12pt 是"五样东西"之间的间隔，拿来当逗号太散）。
+                // `.firstTextBaseline` 对齐 —— 12 与 10.5 两档字号同一行时，按基线对齐才是
+                // 印刷意义上的同一行；按中心对齐会让小字"浮"起来约 0.7pt。
+                HStack(alignment: .firstTextBaseline, spacing: Tune.teamActivityInlineGap) {
+                    // 干了什么 —— 这一行的**主角**，所以给正文色、字号大一档。
+                    Text(a.goal)
+                        .font(.system(size: 12))
+                        .foregroundStyle(CodexTheme.textPrimary)
+                        .lineLimit(1)
+                        .layoutPriority(2)
+                    if !subtitle.isEmpty {
+                        Text("·")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(CodexTheme.textMuted)
+                        // 结果 / 原因 —— **让位的一方**（优先级 1 < 标题的 2）:
+                        // 窄窗口下先截它，标题保全文。截断在尾，因为它的头部信息量最大。
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(CodexTheme.textTertiary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                }
+                // ⚠️ 这个 `.layoutPriority(1)` **不能省**（2026-12-04 出图当场看出来的）:
+                //    标题/附注这一块与 `Spacer` 都是弹性子视图，不给优先级时 SwiftUI 把可用宽度
+                //    在两者之间**按比例分** —— 于是"试跑 fact_install 一天分区"被截成
+                //    「试跑 fact_inst…」，而它右边到胶囊之间空着 500pt。
+                .layoutPriority(1)
+                Spacer(minLength: 8)
+                statusPill(a)
+            }
+            // 留白加在**内容**这一块上，不加在外层 —— 竖线要的是整行高度（含留白），
+            // 加了留白它就在两节之间断开 16pt（见 `activityRail` 的注释）。
+            .padding(.vertical, Tune.teamActivityPadV)
+            .padding(.horizontal, Tune.teamLaneRowPadH)
+        }
+    }
+
+    /// 时间轴那根**竖线**（2026-12-04 boss: 「时间轴的左侧时间那条，能不能加上一个类似时间轴
+    /// 那种一条竖线的效果」）。
+    ///
+    /// ## 为什么每行画一节，还能连成一条
+    ///
+    /// 行与行之间 `spacing: 0`，所以只要每一节的高度是**整行**（含上下各 8 的留白），
+    /// 一节挨一节就是一条连续的线。所以留白加在**内容**上、竖线留在外面 ——
+    /// 反过来的话两节之间会断 16pt，图上就是十根小棍。
+    ///
+    /// 节点画在整行的垂直中点上，恰好等于标题行里那个 22pt 头像的中心
+    /// （`teamActivityPadV` 8 + 22/2 = 19 = 38/2）。不是凑出来的: 头像比文字高，
+    /// 一行的视觉中心就是头像中心。
+    ///
+    /// 颜色用 `CodexTheme.guide`（"引导线"，比 divider 实、比 border 软）:
+    /// 这是一条把十条事件串起来的轴，不是边框；画得比边框重就会抢掉标题。
+    private func activityRail(tint: Color?, dimmed: Bool) -> some View {
+        Rectangle()
+            .fill(CodexTheme.guide)
+            .frame(width: Tune.teamActivityRailWidth)
+            .overlay {
+                // 节点 = **这个人的颜色**（与头像描边、标题前那根小竖条同源）。轴上十个点
+                // 按队伍色交替下去，这条轴才看得出"谁在什么时候干了什么"，而不是一根灰线。
+                Circle()
+                    .fill(tint ?? CodexTheme.textMuted)
+                    .frame(width: Tune.teamActivityRailDot, height: Tune.teamActivityRailDot)
+                    .opacity(dimmed ? 0.45 : 1)
+            }
+            .frame(maxHeight: .infinity)
+    }
+
+    /// 活动流里的头像 —— 与名册行首**同一个形状、同一个尺寸**（22）。
+    ///
+    /// 复用 `avatar(_:size:glyphSize:)`: 底、队伍色描边、**卡住红环**、停用降透明度
+    /// 这四层完全一样，拆开写就是两处要同步改。助理已被删时画中性圆点
+    /// （不画空位 —— 空位会被读成"这一行坏了"）。
+    ///
+    /// ## 红环为什么**留着**（2026-12-04 boss 定的，我原本删了，被驳回）
+    ///
+    /// 我删的理由是："`stuck` 是**此刻**的状态，而这一行画的是**过去某一单** ——
+    /// 三天前交活的行因为今天卡住了而套红环，会被读成这一单卡住了"。
+    /// boss: 「为什么不带【当前卡住】，这也是一种活动啊，反正下面会弹窗」。
+    ///
+    /// 关键在**这个头像代表的主体是"这个人"，不是"这一单"**:
+    ///   · 胶囊（右侧）= 这一单怎么了；红环（头像）= 这个人此刻在等你。
+    /// 两个通道说的是两个主体，不冲突。而"他卡住了"本身就是要我管的事 ——
+    /// 事件轴是我唯一会逐行扫过去的列表，把这个人此刻的状态挂在他的头像上，
+    /// 比"只有名册里那一条会亮"更容易被撞见。
+    /// ⚠️ 别再按"历史必须干净"的理由把它删掉: 那是**我**的洁癖，不是 boss 要的。
+    @ViewBuilder
+    private func activityAvatar(_ p: TeamLanePerson?) -> some View {
+        if let p {
+            avatar(p, size: Tune.teamRowAvatarSize, glyphSize: 12)
+        } else {
+            Circle()
+                .fill(CodexTheme.bgPill)
+                .frame(width: Tune.teamRowAvatarSize, height: Tune.teamRowAvatarSize)
+                .overlay { Circle().strokeBorder(CodexTheme.textMuted, lineWidth: 1) }
+        }
+    }
+
+    /// 结果胶囊 —— **描边 + 极淡同色底 + 图标 + 词**（boss 参考图的那个形状）。
+    ///
+    /// 为什么不做成纯文字右对齐（第一版那样）: 纯文字夹在一行字里读作"又一个词"，
+    /// 框起来才读作"结论"。图标与词说的是同一件事 —— 颜色/图标/词三个通道重复，
+    /// 是为了在任何一个通道失效（色弱、截图转灰）时还读得出来。
+    private func statusPill(_ a: TeamActivity) -> some View {
+        let tint = activityTint(a.kind)
+        return HStack(spacing: 3) {
+            Image(systemName: TeamActivity.icon(a.kind))
+                .font(.system(size: 8, weight: .bold))
+            Text(TeamActivity.word(a.kind))
+                .font(.system(size: 10.5))
+        }
+        .foregroundStyle(tint)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, Tune.teamActivityPillPadH)
+        .frame(height: Tune.teamActivityPillHeight)
+        .background { Capsule().fill(tint.opacity(0.07)) }
+        .overlay { Capsule().strokeBorder(tint.opacity(0.5), lineWidth: 1) }
+    }
+
+    /// 四态 → 色。**与 `DelegationStatus` 的色不共用一份映射**:
+    /// 那里 `done` 只有一种绿，这里 `done` 要按"回执消费了没有"分绿/琥珀两档 ——
+    /// 而"等回执"是这一页唯一"轮到你了"的行，它必须自己有一个颜色。
+    private func activityTint(_ k: TeamActivity.Kind) -> Color {
+        switch k {
+        case .delivered: return CodexTheme.toolDone
+        case .awaiting:  return CodexTheme.thinking
+        case .failed:    return CodexTheme.toolError
+        case .cancelled: return CodexTheme.toolQueued
+        }
+    }
+
     // MARK: 名单
 
     private var roster: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(sections) { section in
                 sectionHeader(section)
-                ForEach(section.people) { p in
+                ForEach(visiblePeople(section)) { p in
                     row(p)
                 }
             }
         }
     }
 
+    /// 这一组现在**画哪几行** —— 判据在 `TeamAttention.visible`（视图层没有门，所以抽出去断言）。
+    ///
+    /// 三种状态，优先级从高到低:
+    ///   ① 用户**手动展开**过 ⇒ 全组都画（他明确说了要看这一组）；
+    ///   ② 组里有人需要管（等回执 / 卡住 / 上次没干成）⇒ **只画那些人**，其余藏起来；
+    ///   ③ 其余 ⇒ 一行不画，只剩组头。
+    ///
+    /// ⚠️ ②「只画那些人」是字面执行 boss「"需要人管就自动展开"，只露需要人管的那几行」。
+    ///    曾经想过"自动展开就展全组" —— 那会让一屏里冒出十几个不需要看的人，
+    ///    把"需要人管"这个信号稀释掉。
+    private func visiblePeople(_ s: TeamLaneSection) -> [TeamLanePerson] {
+        TeamAttention.visible(s.people, open: openSections.contains(s.id))
+    }
+
+    private func toggleSection(_ id: String) {
+        if openSections.contains(id) { openSections.remove(id) } else { openSections.insert(id) }
+        // 每次点都落盘。写的是"展开过的那几组"（`TeamFoldStore` 里解释了为什么不存折叠集）。
+        TeamFoldStore.save(openSections)
+    }
+
+    /// 组头 —— **整行可点**（折叠开关）。右侧那半句是这一组"下面还有什么"的唯一说明
+    /// （三种提示词的取舍见 `TeamAttention.foldHint`）。
     private func sectionHeader(_ s: TeamLaneSection) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(s.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(CodexTheme.textPrimary)
-            Text(s.summary)
-                .font(.system(size: 11))
-                .foregroundStyle(CodexTheme.textTertiary)
-            Spacer(minLength: 0)
+        let open = openSections.contains(s.id)
+        let hidden = s.people.count - visiblePeople(s).count
+        let hint = TeamAttention.foldHint(open: open, hidden: hidden)
+        return Button {
+            toggleSection(s.id)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                // 用文字三角而不是 SF Symbol: `HStack` 是 `firstTextBaseline` 对齐，
+                // 而 `Image` 没有文本基线（`alignmentGuide` 那套要手量，一处没对上整行就歪）。
+                Text(open ? "▾" : "▸")
+                    .font(.system(size: 9))
+                    .foregroundStyle(CodexTheme.textMuted)
+                    .frame(width: 10, alignment: .leading)
+                Text(s.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CodexTheme.textPrimary)
+                Text(s.summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(CodexTheme.textTertiary)
+                Spacer(minLength: 0)
+                if !hint.isEmpty {
+                    Text(hint)
+                        .font(.system(size: 10))
+                        .foregroundStyle(CodexTheme.textMuted)
+                }
+            }
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            // 整行（含右侧空白）都要能点 —— 只让文字可点的话，右边一大片空白看着像能点却点不动。
+            .contentShape(Rectangle())
         }
-        .padding(.top, 14)
-        .padding(.bottom, 4)
+        .buttonStyle(.plain)
     }
 
     /// 一行 = **三块**：名称+胶囊 / 职责 / 读数（2026-12-02 boss 定）。
@@ -469,9 +827,13 @@ struct TeamLaneBoard: View {
         let tint = TeamLaneStyle.stageTint(p.stage)
         let isOpen = expanded == p.id
         return HStack(spacing: Tune.teamLaneBlockGap) {
-            // ① 头像 + 名称 + 胶囊 —— 块内三样撑满 `头像 + gap + 名字格 + gap + 胶囊定宽`
+            // ① 头像 + **角色** + 名称 + 胶囊。
             //    2026-12-03: 头像从泳道井里**也搬到行首**。井里那 22 个人只有 7 个画得出来，
             //    名单是全员都在的地方 —— 想通过 emoji 认人，就在名单上认。
+            //    2026-12-04 boss: 角色从第④块（职责与读数之间）**挪到名字前面** ——
+            //    「把【管理/执行】移动到前面来」。它本来就是"这个人是什么身份"，
+            //    跟名字一起读才对（"管理 研究团队"），飘在职责右边只是占一格。
+            //    顺带把 34 + 16 让给了职责那一列（它一直是被截断的那个）。
             HStack(spacing: Tune.teamLaneNameGap) {
                 avatar(p, size: Tune.teamRowAvatarSize, glyphSize: 12)
                 Text(p.name)
@@ -479,9 +841,20 @@ struct TeamLaneBoard: View {
                     .foregroundStyle(p.stage == .disabled ? CodexTheme.textTertiary : CodexTheme.textPrimary)
                     .lineLimit(1)
                     .frame(width: nameColumnWidth, alignment: .leading)
+                // 角色紧跟在**名字后面、胶囊前面**（2026-12-04 boss 两次说清:
+                // 「把【管理/执行】移动到前面来」→ 第一次我放到了名字**左边**，错了；
+                // 「是在名字和胶囊之间」）。读起来是「研究团队 · 管理 · 空闲」——
+                // 名字是谁、角色是什么身份、状态怎么了，三句连着一口气读完。
+                // 定宽 34: 逐行参差的列边界会让整页看起来像手写的。
+                Text(p.roleText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(p.isLead ? CodexTheme.textSecondary : CodexTheme.textTertiary)
+                    .lineLimit(1)
+                    .frame(width: Tune.teamRowRoleWidth, alignment: .leading)
                 stagePill(p, tint: tint)
             }
             .frame(width: Tune.teamRowAvatarSize + Tune.teamLaneNameGap
+                        + Tune.teamRowRoleWidth + Tune.teamLaneNameGap
                         + nameColumnWidth + Tune.teamLaneNameGap + Tune.teamLanePillWidth,
                    alignment: .leading)
 
@@ -490,19 +863,11 @@ struct TeamLaneBoard: View {
             doingLine(p)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // ③ 角色 —— 定宽一列。宽度取「管理」「执行」两个汉字 + 余量；
-            //    定宽的理由与胶囊、读数同一套: 逐行参差的列边界会让整页看起来像手写的。
-            Text(p.roleText)
-                .font(.system(size: 11.5))
-                .foregroundStyle(p.isLead ? CodexTheme.textSecondary : CodexTheme.textTertiary)
-                .lineLimit(1)
-                .frame(width: Tune.teamRowRoleWidth, alignment: .leading)
-
             // ④ 读数 —— 压到 240 并靠右，三格之间只留 14
             readout(p)
                 .frame(width: Tune.teamLaneReadoutWidth, alignment: .trailing)
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, Tune.teamLaneRowPadV)
         .padding(.horizontal, Tune.teamLaneRowPadH)
         .overlay(alignment: .leading) {
             // 队长竖条 —— 与定时任务列表页同一个语言（`Tune.teamIdentityBarWidth`）。
@@ -576,6 +941,10 @@ struct TeamLaneBoard: View {
             .font(.system(size: 10.5))
             .foregroundStyle(tint)
             .lineLimit(1)
+            // 底色**铺满整列宽**（140）。2026-12-04 我一度改成"贴合文字"（底色跟着字走），
+            // boss 当场要还原 —— 那版每行胶囊长短不一，一列看下来边缘是锯齿；而铺满之后
+            // 每行的状态占的是**同一块地**，扫视时眼睛只认位置不认字宽。
+            // ⚠️ 别再用"灰条里字太少"当理由去改它 —— 那一列本来就是"状态灯位"，不是文字框。
             .frame(width: Tune.teamLanePillWidth, height: 18)
             .background {
                 // 中性底 + 彩字（与顶栏 chip 同一款）。半透明的状态色叠在深色底上会变成

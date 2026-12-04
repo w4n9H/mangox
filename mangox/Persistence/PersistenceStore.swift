@@ -1577,6 +1577,47 @@ final class PersistenceStore {
         return out
     }
 
+    /// 每个 worker **最后一张**派活单的状态 —— 名册「上次没干成」那条判据的真源。
+    ///
+    /// 一次取全员（同 `doneDelegationCounts` 的理由: 一人一条 SQL 在七个人时也还行, 但没理由
+    /// 那么干）。同刻多张时用 `rowid` 兜底定序 —— 只按 `created_at` 排的话, 同一秒派出的两张
+    /// 会**随查询计划**换先后, 于是"上次是成功还是失败"在两次刷新之间翻面（零红灯的抖）。
+    func lastDelegationStatuses() throws -> [UUID: DelegationStatus] {
+        let rows = try db.query("""
+            SELECT a.to_task AS to_task, a.status AS status
+            FROM agent_delegations a
+            WHERE a.rowid = (SELECT b.rowid FROM agent_delegations b
+                             WHERE b.to_task = a.to_task
+                             ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1)
+            """)
+        var out: [UUID: DelegationStatus] = [:]
+        for r in rows {
+            guard let id = UUID(uuidString: text(r, "to_task")),
+                  let s = DelegationStatus.decode(text(r, "status")) else { continue }
+            out[id] = s
+        }
+        return out
+    }
+
+    /// 最近**已收尾**的派活单（`done` / `failed` / `cancelled`）—— 团队页活动流的唯一真源。
+    ///
+    /// 为什么只要终态: 活动流回答"发生过什么"。一张单子在 `queued` / `running` 时**还没有结果**,
+    /// 放进流里只会让同一条反复刷新、把"最近 10 条"挤满还不知道结局的事；"正在跑"另有地方回答
+    /// （泳道的「在跑」与名单的胶囊）。
+    ///
+    /// 排序用 `COALESCE(finished_at, created_at)`: `cancelled` 可能是扫尾时直接标上去的、没有
+    /// `finished_at`, 拿创建时刻兜底比让它掉到列表末尾诚实。
+    func recentFinishedDelegations(limit: Int) throws -> [Delegation] {
+        let rows = try db.query("""
+            SELECT id, from_task, to_task, goal, acceptance, context, due_at, due_by, status,
+                   attempts, note, summary, reported_at, created_at, started_at, finished_at
+            FROM agent_delegations
+            WHERE status IN ('done', 'failed', 'cancelled')
+            ORDER BY COALESCE(finished_at, created_at) DESC LIMIT ?
+            """, [.int(Int64(limit))])
+        return rows.compactMap(decodeDelegation)
+    }
+
     /// 一批会话的 **token 累计 + 回合数**（团队页卡片底部那两格，2026-11-27）。
     ///
     /// 一条 `GROUP BY` 取全员 —— 不用 `sumTurnTokens(sessionId:since:)` 循环: 那个是"今天"口径，

@@ -1124,5 +1124,191 @@ extension SmokeMain {
               "T-TEAM ㊵(2026-11-25)列表行序: 队长在前、它的人紧跟其后、孤儿原地不动;"
               + " 分组: 组首是队长、组尾到此为止（实测 \(ord40.map(\.name).joined(separator: " / "))"
               + " · \(groups40.map { $0.count }.map(String.init).joined(separator: "+")) 行/组）")
+
+        // ══ ㊶（2026-12-04）名册折叠: **谁该在折叠态下也露出来** ══════════════════════════
+        // boss 定: 名册默认收起，但「等回执 / 卡住 / 没干成」的组必须自己露出来，
+        // 而且**只露那几行**。这三条判据以前只活在视图的私有方法里 ⇒ 一条都断言不到，
+        // 而"折叠"是这一版最大的行为变化（藏错了 = 该看见的人看不见）。
+        //
+        // 反例最要紧的是 `.idle` 三否 —— 少这一条，"只要不是空闲就露"也能让上面全绿，
+        // 而那等于折叠压根没生效（全组都露 = 没折）。
+        func lanePerson(_ name: String, _ stage: TeamStage, _ state: TeamState,
+                        stuck: Bool = false, lastFailed: Bool = false) -> TeamLanePerson {
+            TeamLanePerson(id: UUID(), name: name, glyph: "🐱", tint: nil, isLead: false,
+                           roleText: L("执行"), stage: stage,
+                           ageText: TeamBoardText.ageWord(state, now: now35),
+                           doing: "", duty: "",
+                           stat: TeamCardStat(lastFailed: lastFailed), stuck: stuck)
+        }
+        let attAwait = TeamAttention.needed(stage: .awaiting, stuck: false, lastFailed: false)
+        let attRun = TeamAttention.needed(stage: .running, stuck: false, lastFailed: false)
+        let attRunFailed = TeamAttention.needed(stage: .running, stuck: false, lastFailed: true)
+        let attIdleStuck = TeamAttention.needed(stage: .idle, stuck: true, lastFailed: false)
+        let attIdle = TeamAttention.needed(stage: .idle, stuck: false, lastFailed: false)
+        let attOff = TeamAttention.needed(stage: .disabled, stuck: false, lastFailed: false)
+        check(attAwait && !attRun && attRunFailed && attIdleStuck && !attIdle && !attOff,
+              "T-TEAM ㊶(2026-12-04)折叠判据: 等回执恒露(不必卡住)、在跑不露、"
+              + " 上次没干成的在跑要露、卡住的空闲要露、**没在等也没失败的空闲/停用不露**"
+              + "（实测 \(attAwait)/\(attRun)/\(attRunFailed)/\(attIdleStuck)/\(attIdle)/\(attOff)"
+              + " —— 最后那个 false 是「折叠真的折了」的唯一证据）")
+
+        // ══ ㊷（同学）`visible` / `foldHint`: 挑谁 + 组头说哪句 ══════════════════════════
+        let foldGroup = [lanePerson("在跑甲", .running, .running(since: nil)),
+                         lanePerson("等我乙", .awaiting, .awaiting(since: now35)),
+                         lanePerson("空闲丙", .idle, .idle(lastActive: nil)),
+                         lanePerson("失败丁", .running, .running(since: nil), lastFailed: true),
+                         lanePerson("停用戊", .disabled, .disabled)]
+        let foldClosed = TeamAttention.visible(foldGroup, open: false)
+        let foldOpen = TeamAttention.visible(foldGroup, open: true)
+        let foldQuiet = TeamAttention.visible([foldGroup[0], foldGroup[2], foldGroup[4]], open: false)
+        let hintOpen = TeamAttention.foldHint(open: true, hidden: 3)
+        let hintHidden = TeamAttention.foldHint(open: false, hidden: 3)
+        let hintNone = TeamAttention.foldHint(open: false, hidden: 0)
+        check(foldOpen.map(\.id) == foldGroup.map(\.id)          // 手动展开 ⇒ 原样全给
+              // 折叠 ⇒ **原序**只留那两个（顺序不许跟着挑，否则一有状态变化行就跳）
+              && foldClosed.map(\.name) == ["等我乙", "失败丁"]
+              // 一个都不需要管 ⇒ 空（组头一句「另 N 人」就是它唯一的痕迹）
+              && foldQuiet.isEmpty
+              && hintOpen == L("收起")
+              && hintHidden == String(format: L("另 %lld 人"), 3)
+              // 没藏着东西 ⇒ **不画**（写了就是请人去点一个空动作）
+              && hintNone.isEmpty,
+              "T-TEAM ㊷(2026-12-04)折叠挑行: 展开给全组 \(foldOpen.count) 行、"
+              + " 折叠只留 \(foldClosed.map(\.name).joined(separator: "/"))、"
+              + " 全都不需要管时 \(foldQuiet.count) 行; 组头三种话「\(hintOpen)」「\(hintHidden)」"
+              + " 与空串（\(hintNone.isEmpty ? "空" : hintNone)）")
+
+        // ══ ㊸（2026-12-04）活动流首句: **ASCII 句点不是句末** ═══════════════════════════
+        // boss 那张图上的派活单长这样: "跑一遍全量冒烟，重点看团队页与 CLI 两段；跑完把失败项列出来"。
+        // 一段话里同时有中文句读与版本号，切法一旦按"任意点号/任意标点"就会把 `0.4.2` 劈成
+        // "跑 0" 那种 —— 而流里一行只有这句话，切错了就是那一行的全部内容没了。
+        let fsVersion = TeamBoardText.firstSentence("跑 0.4.2 全量冒烟")
+        let fsFull = TeamBoardText.firstSentence("跑一遍全量冒烟，重点看团队页；跑完把失败项列出来")
+        let fsCn = TeamBoardText.firstSentence("v1.0 发版。然后跑冒烟")
+        let fsEn = TeamBoardText.firstSentence("check the build. then ship it")
+        let fsComma = TeamBoardText.firstSentence("跑冒烟，重点看团队页")
+        let fsLead = TeamBoardText.firstSentence("；以分号开头的一句话")
+        let fsLines = TeamBoardText.firstSentence("第一行\n第二行")
+        let fsBlank = TeamBoardText.firstSentence("   ")
+        check(fsVersion == "跑 0.4.2 全量冒烟"            // ⭐ 版本号里的点不许切
+              && fsFull == "跑一遍全量冒烟，重点看团队页"    // 切在「；」，中文逗号不切
+              && fsCn == "v1.0 发版"                     // 「。」切、`v1.0` 不切
+              && fsEn == "check the build"               // 英文句点 + 空格才切
+              && fsComma == "跑冒烟，重点看团队页"          // 只有中文逗号 ⇒ 整句留下
+              && fsLead == "；以分号开头的一句话"           // 开头就是分隔符 ⇒ **不许返回空**
+              && fsLines == "第一行 第二行"                // 换行压成空格（不留空行）
+              && fsBlank.isEmpty,
+              "T-TEAM ㊸(2026-12-04)活动流首句: 认 「。」「；」与「. 」, 不认 ASCII 句点/中文逗号"
+              + " —— 实测「\(fsVersion)」「\(fsFull)」「\(fsCn)」「\(fsEn)」「\(fsComma)」"
+              + "「\(fsLead)」「\(fsLines)」")
+
+        // ══ ㊹（2026-12-04）组头汇总里的「卡住」: 删了顶栏那行之后它必须还在 ══════════════
+        // boss: 「删掉…这行后，"卡住"的概念肯定要保留的」。它现在住在组头的 summary 里，
+        // 紧跟"等回执 N"（读作子集）。这条守两件事: 有卡住时要写出来、没卡住时**不许**写。
+        let secStuck = TeamLaneSection(id: "s1", name: L("组"), people: [
+            lanePerson("甲", .awaiting, .awaiting(since: now35), stuck: true),
+            lanePerson("乙", .awaiting, .awaiting(since: now35)),
+            lanePerson("丙", .idle, .idle(lastActive: nil)),
+        ])
+        let secCalm = TeamLaneSection(id: "s2", name: L("组"), people: [
+            lanePerson("丁", .running, .running(since: nil)),
+        ])
+        check(secStuck.summary.contains("3 人")
+              && secStuck.summary.contains("2 等回执")
+              // ⚠️ 是「卡住 1」不是「1 卡住」: 前五档是"N 个哪一档"（计数的分母是五档），
+              // 而卡住是**等回执里等过头的那些**（子集），措辞跟着 `AssistantLedger` /
+              // 展开面板的台账那两处走（都是「卡住 N」）。写成「1 卡住」会被读成第六档。
+              && secStuck.summary.contains("卡住 1")
+              && secStuck.summary.contains("1 空闲")
+              // 顺序: 「等回执」在「卡住」前面（卡住是它的子集，不许被排到别处去）
+              && (secStuck.summary.range(of: "等回执")?.lowerBound ?? secStuck.summary.endIndex)
+                 < (secStuck.summary.range(of: "卡住")?.lowerBound ?? secStuck.summary.startIndex)
+              && !secCalm.summary.contains("卡住"),      // 没人卡住就一个字都不许出现
+              "T-TEAM ㊹(2026-12-04)组头汇总保留「卡住」: 「\(secStuck.summary)」;"
+              + " 没人卡住时「\(secCalm.summary)」")
+
+        // ══ ㊺（2026-12-04）折叠状态**要记住**（boss: 「手动展开过的组要记住」）════════════
+        // 存的是**展开集**不是折叠集: 存折叠集的话，新加一支队伍会被默认展开，
+        // 而这一页的默认是收起。这条守三件: 空集默认全折叠、往返不丢、写盘是排序过的。
+        let foldSuite = "mangox.smoke.teamFold"
+        if let foldDefaults = UserDefaults(suiteName: foldSuite) {
+            foldDefaults.removePersistentDomain(forName: foldSuite)
+            let loadEmpty = TeamFoldStore.load(foldDefaults)
+            TeamFoldStore.save(["t2", "t1"], foldDefaults)
+            let loadBack = TeamFoldStore.load(foldDefaults)
+            let written = foldDefaults.stringArray(forKey: TeamFoldStore.key) ?? []
+            TeamFoldStore.save(loadBack.subtracting(["t1"]), foldDefaults)
+            let loadAfterRemove = TeamFoldStore.load(foldDefaults)
+            foldDefaults.removePersistentDomain(forName: foldSuite)
+            check(loadEmpty.isEmpty                     // 没存过 ⇒ 全折叠（不是全展开）
+                  && loadBack == ["t1", "t2"]
+                  && written == ["t1", "t2"]            // 写盘排序过（否则 defaults read 一直在跳）
+                  && loadAfterRemove == ["t2"],          // 收起来的那一组真的掉出去了
+                  "T-TEAM ㊺(2026-12-04)折叠记住: 初始 \(loadEmpty.count) 组、"
+                  + " 存两个读回 \(loadBack.sorted().joined(separator: "+"))、"
+                  + " 落盘顺序 \(written.joined(separator: "+"))、收起一组后剩 \(loadAfterRemove.sorted().joined(separator: "+"))")
+        } else {
+            noteSkip("T-TEAM ㊺ 折叠记住", "这台机器上造不出 UserDefaults suite")
+        }
+
+        // ══ ㊻（2026-12-04）泳道画不画头像 —— 只有**停用**不画 ══════════════════════════
+        // boss: 「如果空闲状态，一个头像都没有会很奇怪…空闲也显示头像吧，就停用显示数字」。
+        // 判据落在 `TeamLaneStyle` 而不是视图私有方法里，就是为了这一格能断言 ——
+        // 探针报"每组画几个"用的也是它，两处同源。
+        let draws = TeamStage.allCases.map(TeamLaneStyle.drawsAvatars)
+        let drawsText = TeamStage.allCases
+            .map { "\(TeamBoardText.stageTitle($0))=\(TeamLaneStyle.drawsAvatars($0))" }
+            .joined(separator: " ")
+        check(draws == [true, true, true, true, false]
+              // `allCases` 的顺序就是泳道里从左到右的顺序（视图直接 ForEach 它，没有另一份
+              // 顺序表）—— 上面那句数组**按位置**断言，也就是"只有最后一档不画"这件事本身。
+              && TeamStage.allCases.count == 5
+              // 上限 6（画不下的补 `+N`）。⚠️ 别再断言"几行 / 坑高"—— 2026-12-04 改成
+              // 自然流之后没有"行"也没有"坑"了，那两个数已经删掉（留着会变成没人读的常量）。
+              && Tune.teamLaneAvatarCap == 6,
+              "T-TEAM ㊻(2026-12-04)泳道头像: \(drawsText),"
+              + " 每组最多 \(Tune.teamLaneAvatarCap) 个；只有停用只留数字")
+
+        // ══ ㊼（2026-12-04 第三版）事件轴附注: 两种来源各说各的 ═══════════════════════
+        // 一行 = 时刻/头像/名字/竖条/标题/**附注**/胶囊（附注与标题同一行，`·` 分隔）。
+        // 附注是这一版存在的理由（"为什么没干成 / 这一单干成了什么"）。
+        // ⚠️ 只用 `agent_delegations` **已经存着的**两个字段（note / summary）——
+        //    「验收 N 项 · 达成 M」要落库快照，boss 2026-12-04 明确这批不做。
+        //    这条判据同时守着"别再偷偷把它加回来": 附注里出现「验收」两个字就该红。
+        // ⚠️ 也守着"别把判决再补回来"（boss 2026-12-04:「把那个冗余去掉」）:
+        //    收成一行之后胶囊就在同一行写着「✕ 没干成」，附注里再补一句「—— 这一件没干成」
+        //    就是同一句话说两遍。**这一面由下面的等值断言守**（附注必须`恰好等于` note），
+        //    不再另加一条 —— 同一件事实并进一条（run.sh 头 ①）。
+        func act(_ kind: TeamActivity.Kind, note: String? = nil,
+                 summary: String? = nil) -> TeamActivity {
+            TeamActivity(id: UUID(), at: "10:30", whoId: UUID(), who: "甲", goal: "跑全量冒烟",
+                         kind: kind, note: note, summary: summary)
+        }
+        let subFail = TeamActivity.subtitle(act(.failed, note: "模型超时，未重派"))
+        let subFailBare = TeamActivity.subtitle(act(.failed))
+        let subCancel = TeamActivity.subtitle(act(.cancelled, note: "口径没定，先作废"))
+        let subCancelBare = TeamActivity.subtitle(act(.cancelled))
+        let subDone = TeamActivity.subtitle(act(.delivered, summary: "三处差异已列明。细节见台账"))
+        // 等回执与已交活走**同一条**来源（差别只在胶囊上），所以这里断言两者相等 ——
+        // 有人给它俩分叉出两套文案时，这一格会红。
+        let subWait = TeamActivity.subtitle(act(.awaiting, summary: "三处差异已列明。细节见台账"))
+        let subNothing = TeamActivity.subtitle(act(.delivered))
+        let subs = [subFail, subFailBare, subCancel, subCancelBare, subDone, subWait, subNothing]
+        check(subFail == "模型超时，未重派"
+              // 没留下 note ⇒ **空串**，不硬造"没有留下原因"（胶囊已经说明结局）
+              && subFailBare.isEmpty
+              // 作废同族: 原文照搬，也不补尾句
+              && subCancel == "口径没定，先作废"
+              && subCancelBare.isEmpty
+              // 已交活 ⇒ 交活时那句结论的**首句**（英文句点后跟空格才算句末，`0.4.2` 不算）
+              && subDone == "三处差异已列明"
+              && subWait == subDone
+              // 什么都没有 ⇒ 空串（不画 `·`、不画空行、也不画占位破折号）
+              && subNothing.isEmpty
+              // ⭐ 守"别再偷偷把快照加回来": 任何一条都不许出现「验收」
+              && !subs.contains { $0.contains(L("验收")) },
+              "T-TEAM ㊼(2026-12-04)事件轴附注: 失败「\(subFail)」/ 作废「\(subCancel)」"
+              + " / 已交活「\(subDone)」/ 空「\(subNothing.isEmpty ? "空" : subNothing)」"
+              + " —— 只用 note/summary, 不碰验收快照（boss: 这批不做）, 也不补判决")
     }
 }
