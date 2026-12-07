@@ -424,7 +424,9 @@ struct ToolCallCardView: View {
                 // (6533 → "6,533ms"); ≥1s 换算成 x.xs 更易读
                 Text(verbatim: ms >= 1000 ? String(format: "%.1fs", Double(ms) / 1000) : "\(ms)ms")
                     .font(CodexTheme.fontMonoXs)
-                    .foregroundStyle(CodexTheme.textTertiary)
+                    // 亮/暗 = `textTertiary`（安静）；EVA = **完成绿** —— 一屏十几行工具，右端那一列
+                    // 是"对话区有颜色"覆盖面最大的一处，语义也干净：绿 = 完成（同 `phaseBadge`）。
+                    .foregroundStyle(CodexTheme.phaseDoneText)
                     // 数字等宽: `16ms` / `999ms` / `1.2s` 逐字宽度一致 ⇒ 耗时出现与变化
                     // 都不会改变徽标的内容宽 (定宽只是兜底, 这条让数字本身不抖)
                     .monospacedDigit()

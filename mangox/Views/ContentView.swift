@@ -150,6 +150,10 @@ struct ContentView: View {
                 BootView(trace: store.boot) { showBoot = false }
             }
         }
+        // 换皮肤 = 换一整棵树（见 `ThemeRebuild`；`.dark` → `.eva` 两档 appearance 相同，
+        // AppKit 一次重画都不发，靠 `.id()` 才换得干净）。位置在 `@StateObject store` **之下**：
+        // 重建的只是视图，会话与流式状态不动。
+        .modifier(ThemeRebuild())
         // P14: 把当前窗口的 store 递给菜单命令 —— AppCommands 用 @FocusedValue(\.chatStore) 取它
         .focusedSceneValue(\.chatStore, store)
     }

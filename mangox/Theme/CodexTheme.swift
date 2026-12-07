@@ -35,6 +35,19 @@ enum CodexTheme {
         })
     }
 
+    /// 实色（不挂动态 provider）。**EVA 档专用** —— 理由见 `AppAppearance.isEVA` 那条。
+    private static func solid(_ hex: UInt32) -> Color { Color(nsColor: NSColor(hex: hex)) }
+
+    /// 一个 token 的**取值口**：EVA 档给实色，其余两档给原来的动态色。
+    ///
+    /// ⚠️ 为什么不用"动态 provider 里判 EVA"：`NSColor(name:)` 的 provider 只在
+    /// **appearance 变化**时重新求值，而深色 → EVA 两个都落在 `darkAqua` 上、appearance
+    /// 根本没变 ⇒ 整屏会停在旧色值上，零信号。返回**不同的 Color 对象**是唯一确定的做法
+    /// （代价：EVA 档下颜色不随系统外观变 —— 它本来就是深色专属，这正是想要的）。
+    private static func pick(_ eva: Color, _ stock: Color) -> Color {
+        AppAppearance.isEVA ? eva : stock
+    }
+
     // MARK: - Surfaces (light: white/gray · dark: 深灰地板 —— 见 Dark 节的"为什么不是纯黑")
 
     // ⚠️ P16（2026-10-14）：亮色面族整批退一档 —— **页面底离开纯白**。
@@ -47,16 +60,24 @@ enum CodexTheme {
     //    输入卡的层级也一起改了（那是另一件事，见 P16 §04）。
     //    ✔ 守卫：`scripts/diag/palette_probe.py` 的亮色算例（地板 4.5 / 3.0，**两条破线已收**）
     //      + 冒烟 T-COLOR 的暗色段（面链单调性 / 板块色图形地板）。
-    static let bgBase     = adaptive(light: 0xF8F8F8, dark: Dark.bgBase) // app background · 窗口底 (最外层)
-    static let bgSidebar  = adaptive(light: 0xF1F1F1, dark: Dark.bgSidebar) // nav/left column
-    static let bgRight    = adaptive(light: 0xF1F1F1, dark: Dark.bgSidebar) // workspace
+    private static let bgBaseStock = adaptive(light: 0xF8F8F8, dark: Dark.bgBase)
+    private static let bgBaseEva   = solid(Eva.bgBase)
+    static var bgBase: Color { pick(bgBaseEva, bgBaseStock) }       // app background · 窗口底 (最外层)
+    private static let bgSidebarStock = adaptive(light: 0xF1F1F1, dark: Dark.bgSidebar)
+    private static let bgSidebarEva   = solid(Eva.bgSidebar)
+    static var bgSidebar: Color { pick(bgSidebarEva, bgSidebarStock) }   // nav/left column
+    private static let bgRightStock = adaptive(light: 0xF1F1F1, dark: Dark.bgSidebar)
+    private static let bgRightEva   = solid(Eva.bgSidebar)
+    static var bgRight: Color { pick(bgRightEva, bgRightStock) }         // workspace
 
     /// **页面底** —— 主区面板的"纸边": 顶栏 / 各面板最外圈。
     /// ⚠️ 大段正文**不坐这一层** —— 那正是 2026-09-21 boss「黑色主题看着眼睛很累」的根因,
     /// 正文请用 `contentPanel`。
     /// ⚠️ P10.8c: **聊天页内部不再用它**（输入区/状态栏已收回 `contentPanel`）——
     /// 面板内部只允许一种底色, 否则相邻两个面之间会出现"无边界元素的硬边"。
-    static let bgChat     = adaptive(light: 0xF8F8F8, dark: Dark.bgChat)
+    private static let bgChatStock = adaptive(light: 0xF8F8F8, dark: Dark.bgChat)
+    private static let bgChatEva   = solid(Eva.bgChat)
+    static var bgChat: Color { pick(bgChatEva, bgChatStock) }
 
     /// **内容面** (P10.8b 新增) —— 主区里 **正文真正坐着的那一层**: 消息列 / 轨迹列表 / 引用块。
     ///
@@ -65,16 +86,28 @@ enum CodexTheme {
     /// ⚠️ P16: 亮色**不再是纯白**（0xFFFFFF→0xF8F8F8）。旧注的「与 bgChat 同为纯白 / 不需要第二层」
     /// 已作废 —— 「白纸 + 灰卡」里的**纸本来就是灰的**（参考图实测 #F8F8F8），纯白是我们自己的偏离。
     /// P10.8c: 底档 (输入区 + 状态栏) 也归这一层 —— **聊天页从顶到底只有一种底色**。
-    static let contentPanel = adaptive(light: 0xF8F8F8, dark: Dark.contentPanel)
+    private static let contentPanelStock = adaptive(light: 0xF8F8F8, dark: Dark.contentPanel)
+    private static let contentPanelEva   = solid(Eva.contentPanel)
+    static var contentPanel: Color { pick(contentPanelEva, contentPanelStock) }
 
     /// 输入井 (搜索框/字段面) / 卡面 / 卡内次级面 / 胶囊。
-    static let bgInput    = adaptive(light: 0xF1F1F3, dark: Dark.bgInput)
-    static let bgCard     = adaptive(light: 0xF1F1F1, dark: Dark.bgCard) // tool card / code block / table
-    static let bgElevated = adaptive(light: 0xE9E9E9, dark: Dark.bgElevated) // 卡内次级面 (表头·按钮·工具条) · 设置卡面
-    static let bgPill     = adaptive(light: 0xE4E4E4, dark: Dark.bgPill) // composer 上方的胶囊控件（明显浅灰）
+    private static let bgInputStock = adaptive(light: 0xF1F1F3, dark: Dark.bgInput)
+    private static let bgInputEva   = solid(Eva.bgInput)
+    static var bgInput: Color { pick(bgInputEva, bgInputStock) }
+    private static let bgCardStock = adaptive(light: 0xF1F1F1, dark: Dark.bgCard)
+    private static let bgCardEva   = solid(Eva.bgCard)
+    static var bgCard: Color { pick(bgCardEva, bgCardStock) }        // tool card / code block / table
+    private static let bgElevatedStock = adaptive(light: 0xE9E9E9, dark: Dark.bgElevated)
+    private static let bgElevatedEva   = solid(Eva.bgElevated)
+    static var bgElevated: Color { pick(bgElevatedEva, bgElevatedStock) }   // 卡内次级面 (表头·按钮·工具条) · 设置卡面
+    private static let bgPillStock = adaptive(light: 0xE4E4E4, dark: Dark.bgPill)
+    private static let bgPillEva   = solid(Eva.bgPill)
+    static var bgPill: Color { pick(bgPillEva, bgPillStock) }        // composer 上方的胶囊控件（明显浅灰）
     /// 输入卡面 —— 暗色下比**它所在的两种面都暗一档**(正文面 contentPanel / 页面底 bgChat),
     /// 所以既能在聊天页当"凹槽", 又能当其他页面上的字段底 (旧注释说的"必须比 bgChat 亮"已过时)。
-    static let bgComposer = adaptive(light: 0xFFFFFF, dark: Dark.bgInput)
+    private static let bgComposerStock = adaptive(light: 0xFFFFFF, dark: Dark.bgInput)
+    private static let bgComposerEva   = solid(Eva.bgInput)
+    static var bgComposer: Color { pick(bgComposerEva, bgComposerStock) }
 
     // MARK: - 团队页卡面的三档明暗 (2026-11-27)
     //
@@ -88,7 +121,9 @@ enum CodexTheme {
     //    这个值是从团队页稿实测出来的，改之前先量对比度，别凭眼感。
     /// 浮起 —— 在跑 / 等回执。浅色比纸**亮**（白），暗色比平贴**亮**（靠面本身，不靠投影:
     /// 暗色下投影几乎不可见）。
-    static let teamCardRaised   = adaptive(light: 0xFFFFFF, dark: 0x32323D)
+    private static let teamCardRaisedStock = adaptive(light: 0xFFFFFF, dark: 0x32323D)
+    private static let teamCardRaisedEva   = solid(Eva.teamCardRaised)
+    static var teamCardRaised: Color { pick(teamCardRaisedEva, teamCardRaisedStock) }
     // ⚠️ 原来的第三档「沉下」（暗 0x1C1C24）2026-11-27 出图后**删了**：它和页面底色几乎同值，
     //    一屏全停用的人时整页读成"这页没有卡"。停用的语义是"不被派活"，不是"这个人不存在" ⇒
     //    停用卡改用平贴那一档，深浅交给文字透明度与左条。删 token 而不是留着不用:
@@ -114,26 +149,134 @@ enum CodexTheme {
     static let selected = overlay(dark: Dark.selectedAlpha, light: 0.10)
 
     // MARK: - Borders
-    static let border     = adaptive(light: 0xE3E3E7, dark: Dark.border)
+    private static let borderStock = adaptive(light: 0xE3E3E7, dark: Dark.border)
+    private static let borderEva   = solid(Eva.border)
+    static var border: Color { pick(borderEva, borderStock) }
     /// ⚠️ P16: 旧值 #ECECEF 落在新的 #F8F8F8 纸上只剩 1.06:1（等于没有）。
     /// 这条是「**换纸必须连带换分隔线**」的实证：分隔线是靠**与纸的差**工作的，纸一动它就得动。
-    static let divider    = adaptive(light: 0xE4E4E7, dark: Dark.divider)
-    static let guide      = adaptive(light: 0xDCDCE2, dark: Dark.guide) // 侧栏层级引导线 (比 divider 实, 比 border 软)
+    private static let dividerStock = adaptive(light: 0xE4E4E7, dark: Dark.divider)
+    private static let dividerEva   = solid(Eva.divider)
+    static var divider: Color { pick(dividerEva, dividerStock) }
+    private static let guideStock = adaptive(light: 0xDCDCE2, dark: Dark.guide)
+    private static let guideEva   = solid(Eva.guide)
+    static var guide: Color { pick(guideEva, guideStock) } // 侧栏层级引导线 (比 divider 实, 比 border 软)
 
     // MARK: - Accent
-    static let accent       = adaptive(light: 0xDD5742, dark: 0xDD5742) // warm orange-red (brand primary)
-    static let accentSoft   = accent.opacity(0.18)
+    private static let accentStock = adaptive(light: 0xDD5742, dark: 0xDD5742) // warm orange-red (brand primary)
+    private static let accentEva   = solid(Eva.accent)                          // 初号机紫（EVA 档的品牌色）
+    static var accent: Color { pick(accentEva, accentStock) }
+    /// **压在 `accent` 填充上的文字/图标色**。
+    ///
+    /// ⚠️ 2026-12-04（EVA 档）新增：品牌色从暖橙红换成**荧光绿**之后，"白字压品牌色"这条
+    ///    旧假设直接崩了 —— 白字压在 `#9BFF3C` 上只有 **1.13:1**（等于没写）。绿是**浅色**，
+    ///    它上面的字只能是深色。亮/暗两档仍是白字（`#DD5742` 上 3.9:1，既有观感不变）。
+    /// ⚠️ 别拿 `bgBase` 顶替它：那是"窗口底"，语义不同 —— 将来地板的紫变了，按钮上的字不该跟着漂。
+    static var onAccent: Color { AppAppearance.isEVA ? Color(nsColor: NSColor(hex: Eva.onAccent)) : .white }
+    /// ⚠️ 必须跟着 `accent` 走 ⇒ 不能写成 `static let`（那会在首次访问时**冻结**当时的品牌色，
+    ///    切到 EVA 之后它还是暖橙红 —— 一个 token 分叉成两份就是这里最典型的坑）。
+    static var accentSoft: Color { accent.opacity(0.18) }
     /// ⚠️ 2026-10-21 起**不再是思考竖条的色**（竖条改用 `railNeutral`）—— 它现在只用于
     /// 「思考中…」状态字与图片工具：**都还是"状态/相态"，符合"颜色只给状态"**。
-    static let thinking     = adaptive(light: 0xB07A12, dark: Dark.thinking) // amber: 进行中 / 图片工具
-    static let toolRunning  = adaptive(light: 0xB07A12, dark: Dark.toolRunning) // amber when running
-    static let toolDone     = adaptive(light: 0x1A7F37, dark: Dark.toolDone) // green when done
-    static let toolError    = adaptive(light: 0xD1242F, dark: Dark.toolError) // red
+    ///
+    /// ⚠️ 2026-12-04（EVA）：这三支在 EVA 档换了**色相**（橙 / 橙 / 荧光绿），因为 boss 要求
+    ///    "四机配色要出现在对话区，不是只挂按钮上"。语义没动：**绿=完成、橙=在跑**，只是同一语义
+    ///    在 EVA 档取的是零号机橙/初号机绿。亮/暗两档一个字节都没变。
+    private static let thinkingStock = adaptive(light: 0xB07A12, dark: Dark.thinking) // amber: 进行中 / 图片工具
+    private static let thinkingEva   = solid(Eva.toolRunning)
+    static var thinking: Color { pick(thinkingEva, thinkingStock) }
+    private static let toolRunningStock = adaptive(light: 0xB07A12, dark: Dark.toolRunning) // amber when running
+    private static let toolRunningEva   = solid(Eva.toolRunning)
+    static var toolRunning: Color { pick(toolRunningEva, toolRunningStock) }
+    private static let toolDoneStock = adaptive(light: 0x1A7F37, dark: Dark.toolDone) // green when done
+    private static let toolDoneEva   = solid(Eva.toolDone)
+    static var toolDone: Color { pick(toolDoneEva, toolDoneStock) }
+    /// ⚠️ EVA 档另给一支更亮的红 —— **不是因为"红该随主题漂"，而是面变亮了**：
+    ///    同一支红在 EVA 的卡面（0x3E2D88）上只剩 2.77:1，跌破图形地板 3.0。理由写在 `enum Eva` 头注。
+    private static let toolErrorStock = adaptive(light: 0xD1242F, dark: Dark.toolError)
+    private static let toolErrorEva   = solid(Eva.toolError)
+    static var toolError: Color { pick(toolErrorEva, toolErrorStock) } // red
     static let toolQueued   = adaptive(light: 0x6B6B78, dark: Dark.toolQueued) // gray-blue for queued
     /// ⚠️ 2026-10-21 起**不再是工具行的类别色**（竖条 → `railNeutral`，`kind` 标签 → `textTertiary`）。
     /// 现在只剩代码高亮的关键字色。**别拿它去当"工具行"**：那会让代码块的关键字跟着变色。
-    static let info         = adaptive(light: 0x0969DA, dark: Dark.info)
-    static let blocked      = adaptive(light: 0xB07A12, dark: Dark.blocked) // amber awaiting-approval (P8-T26)
+    /// ⚠️ EVA 档换成**青**（卡面抬亮后，原来那支蓝在卡上只剩 4.32:1，关键字是文字，跌了 AA）。
+    private static let infoStock = adaptive(light: 0x0969DA, dark: Dark.info)
+    private static let infoEva   = solid(Eva.info)
+    static var info: Color { pick(infoEva, infoStock) }
+    private static let blockedStock = adaptive(light: 0xB07A12, dark: Dark.blocked) // amber awaiting-approval (P8-T26)
+    private static let blockedEva   = solid(Eva.toolRunning)
+    static var blocked: Color { pick(blockedEva, blockedStock) }
+
+    // MARK: - "角色色"（2026-12-04 · boss「加在对话区域，以及输入框」）
+    //
+    // 来由：第一版 EVA 把荧光绿只挂在按钮上，boss 打开后原话 ——「我打开界面后其实都没体现出来，
+    // 我看你都是加在按钮上了，感觉不够，你看看能不能加在对话区域，以及输入框」。
+    // 所以下面这几支的**判据是"落在哪块面上"，不是"什么颜色"**：每一支都必须指向对话区/输入区
+    // 里一个原来中性的位置，否则就还是在给按钮换色。全部 `pick(solid(Eva.X), 旧值)` ⇒
+    // 亮/暗两档**一个字节都不变**（守 P16 那条"动 EVA 不许改既有观感"）。
+
+    /// **输入卡描边**。亮/暗 = `border`（既有观感）；EVA = **荧光绿** —— 输入框被一道绿线框住，
+    /// 这是"配色进了输入区"最直接的一笔（1px，不占布局，不改形态）。
+    static var composerBorder: Color { pick(solid(Eva.accent), border) }
+    /// **输入卡的外发光**。亮/暗 = 原来的黑投影（`#000` @0.12）；EVA = 荧光绿晕。
+    ///
+    /// ⚠️ 1px 描边在深紫面上**读不出"能量"**，它只是一条线。绿晕是同一件事的"面"版本：
+    ///    不占布局、不改圆角、不动任何几何，只在卡外多一圈光。半径在 `ChatComposer` 里
+    ///    随档给（7 → 10），因为 7pt 的绿晕会被读成"粗一点的绿边"。
+    static var composerShadow: Color {
+        AppAppearance.isEVA ? accent.opacity(0.30) : .black.opacity(0.12)
+    }
+    /// **空会话第一眼那枚字标**（`WelcomeView` 的 `MangoX`）。亮/暗 = `textTertiary`（收敛）；
+    /// EVA = **荧光绿**。
+    ///
+    /// ⚠️ 为什么是它：空会话里对话区**只有两行字**，没有工具卡、没有代码块、没有消息块 ——
+    ///    用户第一次打开 EVA 看到的就是这两行。让其中一行是绿的，是"打开就有颜色"唯一的落点。
+    ///    别改成放大/加粗：那是形态，boss 明确说了不动。
+    static var welcomeMarkText: Color { pick(solid(Eva.accent), textTertiary) }
+    /// **用户消息块底**。亮/暗 = `bgCard`（与助手卡/代码块同材质）；EVA = `bgInput`（**凹**一档的深紫）。
+    ///
+    /// ⚠️ 目的不是"区分你我"（那件事作者小标已经在做），是让对话区**一眼有两种紫**：
+    ///    机器这边全是浮起的亮紫卡（0x3E2D88），你说的话嵌在同一个流里但是**沉下去的**
+    ///    （0x201743）。同一种材质、两种层高 —— 这是 EVA 那套紫唯一能"铺开"而不加元素的办法。
+    /// ⚠️ 只动底、不动圆角/内距/对齐（P16 §03 的三条改动全部保持）。
+    static var userBubbleFill: Color { pick(solid(Eva.bgInput), bgCard) }
+    /// **工具卡"完成"右端那串耗时/状态字**。亮/暗 = `textTertiary`（安静）；EVA = 完成绿。
+    ///
+    /// 为什么值得单开一个 token：它住在**每一张已完成的工具卡**上 —— 一屏十几行，是"对话区有颜色"
+    /// 覆盖面最大的那一处。语义也是干净的：**绿 = 完成**，与竖条/徽章同一支绿。
+    static var phaseDoneText: Color { pick(solid(Eva.toolDone), textTertiary) }
+    /// **侧栏选中行的底**。亮/暗 = `selected`（半透明叠加，既有观感）；EVA = **实色紫**
+    /// `Eva.sidebarSelected`（原因与代价写在那个常量头上）。
+    ///
+    /// ⚠️ **只在"底 = `bgSidebar`"的行上用**：`SidebarView` 的导航行 / 会话行、
+    ///    设置页左侧栏（`SettingsCategory`，它的容器底也是 `bgSidebar`）。
+    ///    别拿它替换 `CodexTheme.selected` 的其余消费点（卡面 / 分段控件）—— 那些底不是侧栏紫，
+    ///    实色会在上面**往暗的方向**变化，"选中"变成"减亮"。
+    /// ⚠️ `SidebarFooter` 那枚齿轮按钮**不用**它：它的底是 `bgPill`（比侧栏紫亮两档），
+    ///    叠 `selected` 仍然成立，换成实色会变成一块比按钮底还暗的补丁。
+    static var sidebarSelected: Color { pick(solid(Eva.sidebarSelected), selected) }
+
+    // MARK: - 信息层（2026-12-07 · boss「你就用紫色，是否过于偏好一号机了」）
+    //
+    // 这三支是"紫不再是唯一主角"的落点。**判据同前面几批**：每支都必须指向一个原来中性的
+    // 位置（标题 / 表头字 / 表头底），并且亮/暗两档回到原 token —— 一个字节都不变。
+    //
+    // ⚠️ 范围**只有** Markdown 的标题与表格表头。别顺手把它套到正文、列表、引用上：
+    //    那会让"信息层"变成"全文都是橙"，紫就真的退场了 —— 而紫是这套皮肤的识别度。
+
+    /// **Markdown 标题**（h1~h6）。亮/暗 = `textPrimary`；EVA = 压一档的橙。
+    ///
+    /// ⚠️ Markdown 原本**没有"标题色"这个概念**（标题和正文共用 `textPrimary`），所以这是
+    ///    新开的一支，而不是"改一个已有 token"。接线只有一处：`MarkdownView.headingView`。
+    static var headingText: Color { pick(solid(Eva.headingText), textPrimary) }
+    /// **表格表头文字**。亮/暗 = `textPrimary`；EVA = **深色**（压在亮琥珀底上）。
+    static var tableHeaderText: Color { pick(solid(Eva.tableHeaderText), textPrimary) }
+    /// **表格表头底**。亮/暗 = `bgElevated`（卡内次级面，既有观感）；EVA = **亮琥珀**。
+    ///
+    /// ⚠️ 没有直接改 `bgElevated`：它还兼着"设置卡面 / 工具条底"，把它染成琥珀会波及
+    ///    半个 App。表头是**一个位置**，就该有一个**只给它**的 token。
+    /// ⚠️ 方向必须朝**上**：EVA 的面链是"越高越亮"，表头是卡里浮起来的一条，所以它得比
+    ///    `bgCard` 亮。写成比卡暗（第一版 0x3F2710）就会读成"挖了个洞"，boss 当场否了。
+    static var tableHeaderFill: Color { pick(solid(Eva.tableHeaderFill), bgElevated) }
 
     // MARK: - 团队色（P20 P5 · 2026-11-25 boss：「不同的团队，应该有颜色区分」）
     //
@@ -170,7 +313,10 @@ enum CodexTheme {
     //   chevron 是**可点控件**（"这行能展开"）⇒ 归 WCAG 1.4.11 图形元素，必须 ≥3.0，
     //   所以它跟着 `textMuted`（亮 3.21）走，**不能**跟着竖条一起降到 1.5。
     //   ⚠️ 旧值：工具条 = `info`（亮 4.89）、思考条 = `thinking`@0.7（亮 2.31）—— 都太响。
-    static let railNeutral  = adaptive(light: 0xCFCFD6, dark: Dark.railNeutral)
+    /// ⚠️ EVA 档换一支紫：暗色那支 0x43434F 在亮紫面上只有 1.49:1（卡上 1.11，掉出装饰带下沿）。
+    private static let railNeutralStock = adaptive(light: 0xCFCFD6, dark: Dark.railNeutral)
+    private static let railNeutralEva   = solid(Eva.railNeutral)
+    static var railNeutral: Color { pick(railNeutralEva, railNeutralStock) }
 
     // MARK: - 思考强度轨 (2026-09-24 boss 拍板: 蓝→紫→洋红, **亮暗共用一套**)
     // 判据 = 这段色**从色相环的冷端跨到暖端** (227°→306°), 两种底色都托得住; 实测最紧 2.8:1
@@ -189,15 +335,23 @@ enum CodexTheme {
     static let railEnd   = adaptive(light: 0xE05CC0, dark: 0xE05CC0)
 
     // MARK: - Text
-    static let textPrimary   = adaptive(light: 0x24292F, dark: Dark.textPrimary) // 柔和近黑 (0x1F2328 太硬)
-    static let textSecondary = adaptive(light: 0x57606A, dark: Dark.textSecondary)
+    private static let textPrimaryStock = adaptive(light: 0x24292F, dark: Dark.textPrimary)
+    private static let textPrimaryEva   = solid(Eva.textPrimary)
+    static var textPrimary: Color { pick(textPrimaryEva, textPrimaryStock) } // 柔和近黑 (0x1F2328 太硬)
+    private static let textSecondaryStock = adaptive(light: 0x57606A, dark: Dark.textSecondary)
+    private static let textSecondaryEva   = solid(Eva.textSecondary)
+    static var textSecondary: Color { pick(textSecondaryEva, textSecondaryStock) }
     /// ⚠️ P16 配套：换纸之后 textTertiary 从页 4.55 / 卡 4.10 掉到 **4.28 / 4.03**（双破 AA 4.5）
     /// ⇒ 压到 #666E78 修回 4.86 / 4.57。与 textMuted 一起构成「换纸的代价」，不是可选项。
-    static let textTertiary  = adaptive(light: 0x666E78, dark: Dark.textTertiary)
+    private static let textTertiaryStock = adaptive(light: 0x666E78, dark: Dark.textTertiary)
+    private static let textTertiaryEva   = solid(Eva.textTertiary)
+    static var textTertiary: Color { pick(textTertiaryEva, textTertiaryStock) }
     /// ⚠️ P16 配套：它虽然排在「装饰」那一档，实际是**图标**（信息载体）用的色 ——
     /// 旧值在卡上只有 2.30:1，连「UI 组件 3:1」都不到（**今天就已经破线**）。
     /// 压到 #848C94 后：卡上 3.02 / 页上 3.21。
-    static let textMuted     = adaptive(light: 0x848C94, dark: Dark.textMuted)
+    private static let textMutedStock = adaptive(light: 0x848C94, dark: Dark.textMuted)
+    private static let textMutedEva   = solid(Eva.textMuted)
+    static var textMuted: Color { pick(textMutedEva, textMutedStock) }
     /// 团队页名单第②列**职责**那一段的色 —— 比 `textMuted` 再淡一档（2026-12-02）。
     ///
     /// 为什么不再复用 `textMuted`: 那一段的对面是"此刻在干什么"，两段挤在同一行、
@@ -207,13 +361,20 @@ enum CodexTheme {
     /// ⚠️ **只用在这一个地方**，不要拿去当通用的"更弱的次要色" —— 它的对比度是踩着
     ///    底线给的（浅 2.9:1 / 深 2.6:1），够"读到"，不够"读清"。职责是背景信息，
     ///    真要看清楚是点开检查器的事。
-    static let teamLaneDuty  = adaptive(light: 0x949AA0, dark: Dark.teamLaneDuty)
-    static let textMono      = adaptive(light: 0x24292F, dark: Dark.textMono)
+    private static let teamLaneDutyStock = adaptive(light: 0x949AA0, dark: Dark.teamLaneDuty)
+    private static let teamLaneDutyEva   = solid(Eva.teamLaneDuty)
+    static var teamLaneDuty: Color { pick(teamLaneDutyEva, teamLaneDutyStock) }
+    private static let textMonoStock = adaptive(light: 0x24292F, dark: Dark.textMono)
+    private static let textMonoEva   = solid(Eva.textMono)
+    static var textMono: Color { pick(textMonoEva, textMonoStock) }
 
     // MARK: - Status
-    static let statusRunning = toolRunning
-    static let statusDone    = toolDone
-    static let statusError   = toolError
+    /// ⚠️ 三个都必须是 `var`：自 EVA 档起 `toolDone` / `toolRunning` / `toolError` 都是**计算属性**，
+    ///    写成 `let` 会在首次访问时把当时那套皮肤的颜色**冻结**下来（切到 EVA 之后还是暗色那支
+    ///    —— 一个 token 分叉成两份，正是这个文件里最典型的那种坑）。
+    static var statusRunning = toolRunning
+    static var statusDone    = toolDone
+    static var statusError   = toolError
 
     // MARK: - Layout
     static let radius: CGFloat         = 8
@@ -338,6 +499,155 @@ enum CodexTheme {
         static let selectedAlpha: Double = 0.10
     }
 
+    /// ★ EVA 档（2026-12-04 boss 指定）—— **只覆盖暗色**，选中即锁深色（`AppAppearance.eva`）。
+    ///
+    /// **第二版（16:20）**：boss 看过第一版后「感觉不够 eva / 太普通了，对比度不够，视觉冲击也不够」。
+    /// 第一版的问题诊断得出来 —— 八级面全挤在 lum 0.0042~0.0276 里，且**色相几乎全同**，
+    /// 于是"面与面的台阶"只剩几个百分点的亮度差：数值上单调成立，眼睛上是一整块黑。修法不是
+    /// 抬文字（它已经在 12.2 的上限附近，再抬就是光晕），而是 **把面摊开 + 换色相**：
+    ///   · 正文面 0.0122 → 0.0224，卡片 0.0166 → 0.0468（卡/正文面 = 2.09×，第一版只有 1.36×）
+    ///   · 底色是**看得出的紫**，不是"黑的紫"；描边 3.12:1 像一道分模线
+    ///   · 品牌色从紫换成**荧光绿** `#9BFF3C`（初号机身上那道绿），橙 `#FF7A18` 走警示
+    /// 全部数值由 `python3 scripts/diag/palette_probe.py --eva` 复算（它和三块板一起进 `run.sh`）。
+    ///
+    /// ⚠️ 面链必须**亮度严格单调**（bgBase < bgSidebar < … < bgPill），且最紧的一级台阶会被算例
+    ///    打印出来（当前 bgChat 1.20×）—— EVA 靠色相拉层次，改任何一个面之前先跑算例，别凭眼感。
+    /// ⚠️ **色相不跟主题走，亮度必须跟**：`toolError` / `railNeutral` 在这里给了 EVA 专用值，
+    ///    原因是**面变亮了** —— 同一支红在 0x3E2D88 的卡上只剩 **2.77:1**（跌破图形地板 3.0），
+    ///    竖条 1.11:1（掉出装饰带 1.15 的下沿）。这不是"红随主题漂"，是**抬面必须配套抬色**。
+    ///    语义不变：红还是红、琥珀还是琥珀 ⇒ 其余语义色一律沿用暗色那份。
+    enum Eva {
+        // 面：亮度严格单调递增（同 `enum Dark` 的规矩）
+        //
+        // ★ 第三版（2026-12-07 boss：「左侧栏的颜色和对话区域颜色严重不一致」）——
+        //   这一版改的是**模型**，不是几个色值。
+        //
+        //   病：第二版把暗色那套"8 级递进"原样搬过来，`bgSidebar 0x161029` 到
+        //       `contentPanel 0x2C2056` 是 **3.19×** 的亮度差。在暗色档里这个差是 2.11×，
+        //       但那里**饱和度只有 20%（近中性灰）** ⇒ 读成"深灰 → 浅灰"，一套皮肤。
+        //       EVA 的紫饱和度 60%+ ⇒ 同样的倍率读成**两种紫**，侧栏和对话区各是各的。
+        //
+        //   **判据换了**：递进在低饱和下是"明暗关系"，在高饱和下是"颜色关系"。
+        //   所以 EVA 的"纸"（bgBase→contentPanel）必须压成**一整块紫**：
+        //       · 侧栏/对话区 3.19× → **1.26×**（同色相 255、同饱和 70%，只差明度 33%→37%）
+        //       · 层次不再由"纸的 8 级"表达，**全部交给卡面**（卡/面 2.07×）
+        //       · 代价明写：`bgInput` 与 `contentPanel` 只差 0.91× ⇒ 输入卡**不再靠底色"凹"**，
+        //         它的"凹"由荧光绿描边 + 绿晕承担（2026-12-04 已经加上了）。
+        //
+        // ⚠️ 面链仍然**亮度严格单调**（bgBase < bgSidebar < … < bgPill），但相邻台阶会很小
+        //    （bgChat→contentPanel 1.14×）—— 那是**有意**的：EVA 的纸就是一块。
+        //    算例里"最紧的一级台阶"会打印出来，别把它当警报。
+        // ⚠️ 色相定在 **255**、饱和 **70%**：和卡面 `0x3E2D88`（H251 / S67）同族，
+        //    只差明度。别单独拉某一档的色相 —— 那会立刻变成"两块颜色"。
+        /// ⚠️ 地板的来历：第一版 0x0E0B14 实测 L=0.00383，卡在「≥0.004 不碰纯黑」下面
+        ///    0.00017 ⇒ 抬到 0x0F0C16，第二版 0x110C1E。第三版跟着纸一起抬到 0x1A1137（0.0090）
+        ///    —— 它只在窗口圆角之外露出来，抬上来是为了和侧栏之间不出现"黑洞边框"。
+        static let bgBase: UInt32     = 0x1A1137   // 窗口底
+        static let bgSidebar: UInt32  = 0x281955   // 侧栏 —— 与正文面只差 1.26×
+        static let bgChat: UInt32     = 0x2A1B58   // 页面底
+        static let bgInput: UInt32    = 0x2B1B5C   // 输入井 / 输入卡（同 Dark 的别名关系）
+        static let contentPanel: UInt32 = 0x2D1D5F // 正文面（正文 12.16:1）
+        static let bgCard: UInt32     = 0x3E2D88   // 卡面 —— **层次全在这一档**（卡/面 2.07×）
+        static let bgElevated: UInt32 = 0x4A379E
+        static let bgPill: UInt32     = 0x4E3AA2
+        /// ⚠️ 0x5845B6 试过（更亮），但**胶囊上放的是 `textSecondary`**，那支紫在上面只有 4.11:1
+        ///    —— 第二版把 `bgPill` 抬到 0x5845B6 时漏了这一条，靠算例补的「胶囊次级」档抓出来的。
+        /// 团队页"浮起"那一档 —— 与 Dark 同一条判据：必须亮于 `bgCard`（靠面本身，不靠投影）。
+        static let teamCardRaised: UInt32 = 0x47359A
+
+        // ---- 交互态（**唯一一处"实色替叠加"**，2026-12-04 17:20 boss：「这是主题，要改的」）----
+        //
+        // 病：`selected` 是**半透明白**叠加（`CodexTheme.selected`），叠加色只跟 alpha 走、
+        //    不跟主题走 ⇒ 白压在高饱和紫上等于**把紫洗成灰**：`bgSidebar` 的饱和度
+        //    61% → 35%（色相还在 254°，但它不是 EVA 的紫了）。而侧栏是左侧三分之一块，
+        //    选中行又是侧栏里唯一成片的"当前项"，被洗灰之后整栏看着和深色主题没区别。
+        //
+        // 为什么不能直接改全局 `selected`：它同时用在**卡面**（Knowledge / Extensions /
+        //    Scheduled 的列表行）上，实色紫 `0x312463` 落在 `bgCard 0x3E2D88` 上是
+        //    1.24:1 **且方向朝暗** —— "选中"会变成"减亮"，语义反了。
+        //    ⇒ 只能给"底 = `bgSidebar`"的那几行开专用值。这是**显式**破一次
+        //    `selected` 头注里「同一个选中不该有两套强度」；防漂移靠两条判据
+        //    （`WCAG.saturation ≥55` + 与暗色那套的对比度差 ≤0.15）。
+        //
+        // 数值：对 `bgSidebar 0x161029` = 1.37:1（白叠加现状 1.30:1）—— 略实一点，
+        //      但真正修的不是强度，是**饱和度**（64% vs 35%）。
+        // 数值：对 `bgSidebar 0x281955` = 1.31:1 —— 与暗色那套（1.32:1）同带。
+        // ⚠️ 第三版重算过：侧栏从 0x161029 抬到 0x281955 之后，旧的 0x312463 只剩 1.13:1
+        //    （"选中"读不出来）⇒ 反解到 0x3D2680。它现在的亮度约等于一张 `bgCard`
+        //    （0.84×）—— **选中 = 那一行浮成一张卡**，这正是这套皮肤该有的语义。
+        static let sidebarSelected: UInt32 = 0x3D2680
+
+        // ---- "信息层"（2026-12-07 boss：「你就用紫色，是否过于偏好一号机了」）----
+        //
+        // 病：紫占了 92% 的面积，绿只够描一条边，橙红只在状态里出现 —— 整套皮肤全是初号机。
+        // 但**主色不能换**（紫 + 荧光绿就是这套皮肤的识别度）。所以换的是**分工**：
+        //   紫 = 机体（纸、卡、正文）
+        //   橙 = 信息层（标题、表格表头）← 新增
+        //   绿 = 数据 / 完成 / 在线
+        //   红 = 出错
+        //
+        // 这不是我发明的配色 —— **剧里 NERV 的界面本来就是橙的**（MAGI、监控屏、插入栓 HUD
+        // 全是橙红琥珀），紫色只长在机体上。"紫做机体 + 橙做 HUD"才是原作的分工。
+        //
+        // ⚠️ 标题**不用最亮的橙** `0xFF9E3D`：`h1/h2` 是粗体大字号，最亮的橙在那个体量下
+        //    会比输入卡的绿线还抢眼，而"最亮的橙"这个席位已经给了「运行中」。
+        //    `0xE8892E` 压一档（对正文面 5.54:1，AA 仍过），读起来是**分类色**不是**警报色**。
+        static let headingText: UInt32     = 0xE8892E
+        /// 表头文字 —— **深色**（`0x14101C`，与 `onAccent` 同值）。表头底已经比卡面亮 3.21×，
+        /// 上面只能放深字（亮橙字在亮橙底上等于没写）。
+        /// ⚠️ 与 `onAccent` 同值但**不合并**：那支是"压品牌绿上的字"，这支是"压表头琥珀上的字"，
+        ///    将来谁要单独调其中一个，不该先拆别名。
+        static let tableHeaderText: UInt32 = 0x14101C
+        /// 表头底 —— **亮琥珀**（比卡面亮 3.21×）。
+        ///
+        /// ⚠️ 第一版是深棕 `0x3F2710`，boss 当场：「好奇怪」。**奇怪的不是颜色，是方向** ——
+        ///    深棕压在亮紫卡上等于**挖了个洞**；亮橙压上去才是**贴上去的标签**。
+        ///    同一支橙，方向反了观感就完全两样。这是"面链只往上亮"这条规矩在**组件级**的复现。
+        /// ⚠️ 也试过"NERV 那种亮橙条 + 黑字"里更暗的 #B06A18：字只有 3.9:1，跌 AA ⇒ 定在 #C8791E。
+        static let tableHeaderFill: UInt32 = 0xC8791E
+
+        // 描边（3.12:1 —— 看得见的一道"分模线"，不是几度灰差）
+        static let border: UInt32     = 0x7E5EDC
+        static let divider: UInt32    = 0x40326F
+        static let guide: UInt32      = 0x6A4FC0
+        // 文字（对 contentPanel：primary 12.19 / secondary 8.34 / tertiary 6.11 / mono 9.80）
+        /// ⚠️ primary 停在这条 12.5 上限下面（第一版试过 13.31，越界）—— 亮字压暗底的 halation
+        ///    与色相无关，EVA 一样会"糊"。
+        /// ⚠️ `textMuted` 4.48:1、`teamLaneDuty` 4.03:1（**卡上** 3.01）—— 看着"跌破 4.5"，
+        ///    但它们是图标/背景信息档：暗色同一位是 3.00 / 2.28（同一层地板 3.0）。
+        static let textPrimary: UInt32   = 0xEFE8FF
+        static let textSecondary: UInt32 = 0xC9BFE6
+        static let textTertiary: UInt32  = 0xACA2D2
+        static let textMuted: UInt32     = 0x9389B6
+        static let teamLaneDuty: UInt32  = 0x8B81AC
+        static let textMono: UInt32      = 0xD9CFF5
+        /// **荧光绿**（初号机身上那道绿）—— 主界面唯一的"能量色"：按钮 / 选中 / 在跑 / 引导点。
+        /// 拿它当**填充**（深紫字压在它上面）或**细线**都成立；别拿它当正文色（12.4:1 会刺眼）。
+        static let accent: UInt32        = 0x9BFF3C
+        /// 压在荧光绿上的字/图标 —— 必须是**深色**（白字在 0x9BFF3C 上只有 1.13:1）。
+        /// 取近黑偏紫，与整屏同一族；对它算例守「对 accent ≥4.5」。
+        static let onAccent: UInt32      = 0x14101C
+        // ---- 四机配色：绿（一号机）/ 橙（零号机）/ 红（二号机）----
+        // ⚠️ boss 2026-12-04：「一号机标志性的紫色，荧光绿，以及二号机的红色，零号机的橙色」，
+        //    并且要它们出现在**对话区与输入框**，不是只挂在按钮上 —— 所以下面这几支不只是装饰色，
+        //    它们要落在**每一张工具卡的状态位**上（竖条/徽章）+ 代码关键字 + 输入卡描边 + 插入点。
+        /// 完成 = 荧光绿（与 `accent` 同一支：一块屏上只有这一支绿，"完成"与"EVA"是同一件事）。
+        static let toolDone: UInt32      = 0x9BFF3C
+        /// 进行中 / 思考中 / 待审批 = **零号机橙**。对正文面 7.05:1、卡上 5.27:1（当文字也够 4.5）。
+        static let toolRunning: UInt32   = 0xFF9E3D
+        // ---- 抬面必须配套的两支（见上）----
+        /// 出错红：二号机那支原色 0xFF3B30 在正文面上只有 **4.09:1**，当文字读会跌 AA 4.5
+        /// （`phaseBadge` 的出错原因就是**文字**）⇒ 用提亮一档的 0xFF5A5F（4.75:1）。
+        static let toolError: UInt32     = 0xFF5A5F
+        /// 工具行 / 思考行的竖条：暗色那支 0x43434F 在亮紫面上只有 1.49:1（卡上 1.11 掉出装饰带）
+        /// ⇒ 换成紫 0x59499F（1.99:1，仍在 1.15~2.2 的装饰带里）。
+        static let railNeutral: UInt32  = 0x59499F
+        /// 代码块关键字。⚠️ 卡面抬到 0x3E2D88 之后，暗色那支蓝（0x7DA3F0）在卡上只剩 **4.32:1**
+        /// —— 关键字是**文字**，跌了 AA。四色里绿/橙都能过线，但绿=完成、橙=在跑，会与状态撞色
+        /// ⇒ 关键字用**青**（卡上 6.83:1）：既不撞语义，又是终端该有的那支颜色。
+        static let info: UInt32          = 0x5FE0E0
+    }
+
     /// WCAG 相对亮度 / 对比度 —— 让"配色舒不舒服"成为**可断言的数值**，而不是只能靠眼睛。
     /// 放主题文件而不是冒烟里：冒烟里那份会成为漂移源（主题改了、守卫还验旧数）。
     enum WCAG {
@@ -354,6 +664,32 @@ enum CodexTheme {
         static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
             let la = luminance(a), lb = luminance(b)
             return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+        }
+
+        /// HSV 的 **S**（0~1）—— 只为一条判据存在：**"白叠加把高饱和底洗灰"**这个形态。
+        ///
+        /// 对比度看不见它：`bgSidebar 0x161029` 上叠白 10% 得 `0x2D283E`，对比度 1.30:1
+        /// 完全正常，亮度也正常 —— 只有饱和度从 **61% 掉到 35%**。所以"选中态在 EVA 下
+        /// 看着不像 EVA"这件事，**没有任何一条亮度判据抓得到**，必须单开这一条。
+        static func saturation(_ hex: UInt32) -> Double {
+            let r = Double((hex >> 16) & 0xFF) / 255.0
+            let g = Double((hex >> 8) & 0xFF) / 255.0
+            let b = Double(hex & 0xFF) / 255.0
+            let mx = max(r, g, b), mn = min(r, g, b)
+            return mx == 0 ? 0 : (mx - mn) / mx
+        }
+
+        /// 把 `white`（1 = 纯白）以 `alpha` 叠在 `base` 上 —— **复现 `overlay()` 那条路**。
+        ///
+        /// 只给判据用：要把"亮/暗档的叠加结果"算成一个 hex 才能和 EVA 的实色比。
+        /// ⚠️ 别拿它去生成真颜色（真颜色必须走 `overlay()`，那是动态色）。
+        static func composite(_ base: UInt32, white: Double, alpha: Double) -> UInt32 {
+            func ch(_ shift: UInt32) -> UInt32 {
+                let c = Double((base >> shift) & 0xFF)
+                let out = c + (white * 255.0 - c) * alpha
+                return UInt32(max(0, min(255, out.rounded())))
+            }
+            return (ch(16) << 16) | (ch(8) << 8) | ch(0)
         }
     }
 }
@@ -504,6 +840,15 @@ enum Tune {
     static let composerTopPadding: CGFloat      = 8    // pill 行上方
     static let composerBottomPadding: CGFloat   = 14   // 输入卡下方
     static let composerStackSpacing: CGFloat    = 6    // pill 行与输入卡间距
+    // 输入卡投影 —— 亮/暗 = 黑投影；EVA = **荧光绿晕**（`composerShadow`）。
+    /// ⚠️ 半径不同是**有意的**：7pt 的绿晕会被读成"粗一点的绿边"，看不到"发光"；
+    ///    EVA 给 10pt 才成晕。y=0 —— 绿光是四散的，带 2pt 下沉会显得光源在头顶。
+    /// ⚠️ 这四个值**必须住在这里**（2026-12-07 boss：「各类配置尽量要放在 CodexTheme.swift」）
+    ///    —— 上一轮我把 `isEVA ? 10 : 7` 直接写进了 `ChatComposer.swift` 的 `.shadow`，是错的。
+    static let composerShadowRadius: CGFloat     = 7
+    static let composerShadowRadiusEVA: CGFloat  = 10
+    static let composerShadowOffsetY: CGFloat    = 2
+    static let composerShadowOffsetYEVA: CGFloat = 0
     /// 输入框最小高 = **初始高**（空文本时 `CompactTextEditor` 报回来的就是它）。
     ///
     /// ⚠️ **88 → 44（2026-10-16 boss：`输入框太高了，严重积压了对话区域，我感觉至少可以减少一半`）**。

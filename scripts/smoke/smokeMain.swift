@@ -2825,15 +2825,21 @@ struct SmokeMain {
               && MailProviderPreset.label(forPresetId: nil) == "自定义",
               "T-MAIL-PRESET 来源徽章文案 (未知/nil 回落自定义)")
 
-        // ===== T-UI (P10.7): 外观三态 / 侧栏层级几何 =====
-        check(AppAppearance.allCases.count == 3, "T-UI 外观: 三态 (跟随系统 / 浅色 / 深色)")
+        // ===== T-UI (P10.7): 外观四态 / 侧栏层级几何 =====
+        // 2026-12-04 第四态 `eva`：它**同时是"第四档外观"和"一套主题"**（选中即锁深色）。
+        check(AppAppearance.allCases.count == 4, "T-UI 外观: 四态 (跟随系统 / 浅色 / 深色 / EVA)")
         check(AppAppearance.system.nsAppearanceName == nil,
               "T-UI 外观: 跟随系统 → 交回系统 (NSApp.appearance = nil)")
         check(AppAppearance.light.nsAppearanceName == .aqua && AppAppearance.dark.nsAppearanceName == .darkAqua,
               "T-UI 外观: 浅色 → aqua / 深色 → darkAqua")
+        // EVA **不许跟随系统浅色** —— 它只有深色一份语言，落到 aqua 会把整套近黑面配白字底。
+        check(AppAppearance.eva.nsAppearanceName == .darkAqua,
+              "T-UI 外观: EVA 自带深色 (→ darkAqua, 不跟随系统也不允许配浅色)")
         check(AppAppearance.resolve("light") == .light && AppAppearance.resolve("dark") == .dark
               && AppAppearance.resolve("system") == .system,
               "T-UI 外观: 老值 light/dark 直接可读 (UserDefaults 无需迁移)")
+        check(AppAppearance.resolve("eva") == .eva,
+              "T-UI 外观: eva 存值可读回 (rawValue 与显示名同字面)")
         check(AppAppearance.resolve(nil) == .light && AppAppearance.resolve("garbage") == .light,
               "T-UI 外观: 缺失/未知值回落 .light (与旧版缺省一致, 不把用户突然翻成深色)")
         check(Tune.sidebarGuideInset + 1 <= Tune.sidebarRowIndent,
@@ -2956,6 +2962,136 @@ struct SmokeMain {
         }
         check(monotonic,
               "T-COLOR 暗色面层级亮度严格单调递增 (bgBase < bgSidebar < bgChat < bgInput < contentPanel < bgCard < bgElevated < bgPill)")
+
+        // ---- EVA 档 (2026-12-04 boss 指定) ----
+        // 这套板**只覆盖暗色**：语义色（thinking / toolError / toolDone / …）与团队色**故意不跟主题走**
+        // （"橙色 = 危险"随皮肤漂，事故就是这么来的）⇒ 这里只守面/字，板块色沿用暗色那组，上面已守。
+        //
+        // ⚠️ 为什么这里与 `palette_probe.py --eva` **各写一份**：同暗色板的做法 —— 两份独立实现互为
+        //    证伪，只有一份的话"守卫绿了"就无法反驳。
+        // ⚠️ 与暗色**逐条同界**（9~12.5 / 7.5~10 / 6~8.5 / ≥4.5 / 地板 0.004）：EVA 是深色语言，
+        //    不是第四套模型；给它另立一套刻度只会让"该守哪条"变成各说各话。
+        //    上限那半边同理成立：亮字压暗底的 halation 与色相无关。
+        let evaPanel = CodexTheme.Eva.contentPanel
+        let evaBands: [(String, UInt32, UInt32, Double, Double?)] = [
+            ("正文    ", CodexTheme.Eva.textPrimary,   evaPanel, 9.0, 12.5),
+            ("mono    ", CodexTheme.Eva.textMono,      evaPanel, 7.5, 10.0),
+            ("次级    ", CodexTheme.Eva.textSecondary, evaPanel, 6.0, 8.5),
+            ("三级    ", CodexTheme.Eva.textTertiary,  evaPanel, 4.5, nil),
+            ("卡上正文", CodexTheme.Eva.textPrimary,   CodexTheme.Eva.bgCard, 8.5, nil),
+            ("卡上mono", CodexTheme.Eva.textMono,      CodexTheme.Eva.bgCard, 7.0, nil),
+        ]
+        // 六档**并成一条**：它们共享同一张刻度表（同一份 BANDS），分开写只是同一族事实的复述
+        // —— 按 `run.sh` 头那条规矩，合并优先。越界时消息里点名是哪一档、差多少。
+        var evaBreaks: [String] = []
+        var evaReadings: [String] = []
+        for (label, fg, bg, lo, hi) in evaBands {
+            let c = CodexTheme.WCAG.contrast(fg, bg)
+            let band = hi.map { "\(lo)~\($0)" } ?? "≥\(lo)"
+            evaReadings.append("\(label.trimmingCharacters(in: .whitespaces)) \(String(format: "%.2f", c))")
+            if c < lo || (hi.map { c > $0 } ?? false) {
+                evaBreaks.append("\(label.trimmingCharacters(in: .whitespaces)) \(String(format: "%.2f", c)):1 越界 [\(band)]")
+            }
+        }
+        check(evaBreaks.isEmpty,
+              "T-COLOR EVA 文字对比度全部落在暗色同一张刻度表上 (\(evaReadings.joined(separator: " / ")))"
+              + (evaBreaks.isEmpty ? "" : " —— " + evaBreaks.joined(separator: "; ")))
+        let evaChain: [(String, UInt32)] = [
+            ("bgBase", CodexTheme.Eva.bgBase), ("bgSidebar", CodexTheme.Eva.bgSidebar),
+            ("bgChat", CodexTheme.Eva.bgChat), ("bgInput", CodexTheme.Eva.bgInput),
+            ("contentPanel", CodexTheme.Eva.contentPanel), ("bgCard", CodexTheme.Eva.bgCard),
+            ("bgElevated", CodexTheme.Eva.bgElevated), ("bgPill", CodexTheme.Eva.bgPill),
+        ]
+        check(zip(evaChain, evaChain.dropFirst()).allSatisfy {
+                  CodexTheme.WCAG.luminance($0.0.1) < CodexTheme.WCAG.luminance($0.1.1)
+              },
+              "T-COLOR EVA 面层级亮度严格单调递增 (八级面全挤在 0.004~0.028 里, 靠色相偏紫区分, 更怕调错)")
+        check(CodexTheme.WCAG.luminance(CodexTheme.Eva.bgBase) >= 0.004,
+              "T-COLOR EVA 地板不碰纯黑 (bgBase 相对亮度 ≥0.004; 实测 \(String(format: "%.5f", CodexTheme.WCAG.luminance(CodexTheme.Eva.bgBase))))")
+        // **纸必须是一整块**（2026-12-07 boss：「左侧栏的颜色和对话区域颜色严重不一致」）。
+        //
+        // ⚠️ 这条**取代**了原来的「正文面抬离页面底 ≥1.5×」（暗色那条仍在，见上面 2948）。
+        //    不是卸门 —— 是模型变了：那条判据的前提是"纸是中性灰，递进只表达高度"，
+        //    而 EVA 的纸饱和 70%，同样的递进读出来是**颜色**。旧值 3.19× 就是 boss 报的那个病。
+        //    ⇒ 上界 1.40 守"别读成两种颜色"，下界 1.05 守"别写死成同一个值"（否则两栏分不开）。
+        let paperEva = CodexTheme.WCAG.luminance(CodexTheme.Eva.contentPanel)
+                     / CodexTheme.WCAG.luminance(CodexTheme.Eva.bgSidebar)
+        check(paperEva >= 1.05 && paperEva <= 1.40,
+              "T-COLOR EVA 纸是一整块 (侧栏/正文面 "
+              + String(format: "%.2f", paperEva) + "× ∈ [1.05, 1.40]; 旧值 3.19× 就是「两种紫」)")
+        // 团队页"浮起"那一档：与暗色同一条判据 —— 靠面本身，不靠投影（暗色下投影几乎不可见）。
+        check(CodexTheme.WCAG.luminance(CodexTheme.Eva.teamCardRaised)
+                  > CodexTheme.WCAG.luminance(CodexTheme.Eva.bgCard),
+              "T-COLOR EVA 团队页浮起卡面亮于平贴卡面 (读成同一张卡 = 看不出谁在跑)")
+        // **压在品牌色上的字**：EVA 的品牌色是荧光绿（浅色），白字在上面只有 1.13:1 ——
+        // 这条断言守的是"主按钮还读不读得出来"。亮/暗两档是白字压暖橙红（3.9:1，既有观感），不在此列。
+        let onAccent = CodexTheme.WCAG.contrast(CodexTheme.Eva.onAccent, CodexTheme.Eva.accent)
+        check(onAccent >= 4.5,
+              "T-COLOR EVA 压在荧光绿上的字色够深 (onAccent/accent ≥4.5; 实测 \(String(format: "%.2f", onAccent)):1)")
+        // **选了 EVA 却看着还是深色**这件事，只有"值真的不同"能拦住 ——
+        // 别的断言全是"EVA 自己合不合格"，它合格但等于暗色时一条都不会红。
+        check(CodexTheme.Eva.bgBase != CodexTheme.Dark.bgBase
+              && CodexTheme.Eva.contentPanel != CodexTheme.Dark.contentPanel
+              && CodexTheme.Eva.textPrimary != CodexTheme.Dark.textPrimary
+              && CodexTheme.Eva.accent != 0xDD5742,
+              "T-COLOR EVA 不是暗色的副本 (底色/正文面/正文/品牌色四处都与暗色不同)")
+        // **用户消息块**（`userBubbleFill`）在 EVA 下取的是 `bgInput` —— 它必须在正文面**之下**，
+        // 否则"你说的话"会浮起来和工具卡混成一片，整页又回到一种紫。
+        // 两件事（位置 / 正文可读）由同一个 `bgInput` 决定 ⇒ 并成一条，不拆。
+        let bubbleText = CodexTheme.WCAG.contrast(CodexTheme.Eva.textPrimary, CodexTheme.Eva.bgInput)
+        check(CodexTheme.WCAG.luminance(CodexTheme.Eva.bgInput)
+                  < CodexTheme.WCAG.luminance(CodexTheme.Eva.contentPanel)
+              && bubbleText >= 9.0,
+              "T-COLOR EVA 用户消息块沉在正文面之下且正文可读 (bgInput < contentPanel; 正文 "
+              + String(format: "%.2f", bubbleText) + ":1 ≥9.0)")
+        // **四机配色齐全**：boss 2026-12-04 点名要的四支（紫/绿/橙/红）必须**互不相同**。
+        // 失败模式很具体：谁把 `railNeutral` 拨去 `accent` 的那支绿"统一一下"，紫就从这套皮肤里
+        // 消失了 —— 而所有亮度/对比度判据照样全绿（它们只看单支合不合格，不看有几支）。
+        let evaFour: Set<UInt32> = [CodexTheme.Eva.railNeutral, CodexTheme.Eva.accent,
+                                    CodexTheme.Eva.toolRunning, CodexTheme.Eva.toolError]
+        check(evaFour.count == 4,
+              "T-COLOR EVA 四机配色齐全且互不相同 (紫 \(String(format: "#%06X", CodexTheme.Eva.railNeutral)) / "
+              + "绿 \(String(format: "#%06X", CodexTheme.Eva.accent)) / "
+              + "橙 \(String(format: "#%06X", CodexTheme.Eva.toolRunning)) / "
+              + "红 \(String(format: "#%06X", CodexTheme.Eva.toolError)))")
+        // **侧栏选中行不许被白叠加洗灰**（2026-12-04 17:20 boss：「这是主题，要改的」）。
+        //
+        // 这条守的是一个**亮度判据永远抓不到**的形态：`overlay()` 是"暗色加白"，
+        // 白叠在高饱和紫上，对比度和亮度全都正常（1.30:1），只有**饱和度**从 61% 掉到 35%
+        // —— 那正是"侧栏看着和深色主题没区别"的全部原因。
+        // 阈值 0.55：实色 0x312463 = 0.64、白叠加 = 0.35、侧栏底本身 = 0.61。中间偏上，
+        // 谁把它改回任何形式的"加白"都会掉到 0.4 以下。
+        let sideSelS = CodexTheme.WCAG.saturation(CodexTheme.Eva.sidebarSelected)
+        check(sideSelS >= 0.55,
+              "T-COLOR EVA 侧栏选中底没有被白叠加洗灰 (S "
+              + String(format: "%.2f", sideSelS) + " ≥0.55; 白叠加只有 0.35)")
+        // **破"两套强度"这条规矩的代价，靠这条守住**：EVA 的实色侧栏选中，与暗色那套
+        // 白叠加，对各自侧栏底的对比度必须落在同一条带上 —— 否则"同一个选中、两种强度"。
+        // 上界 0.15 是量出来的余量（两套实测都在 1.3 附近），不是拍的。
+        let evaSelC = CodexTheme.WCAG.contrast(CodexTheme.Eva.sidebarSelected, CodexTheme.Eva.bgSidebar)
+        let darkSel = CodexTheme.WCAG.composite(CodexTheme.Dark.bgSidebar, white: 1,
+                                                alpha: CodexTheme.Dark.selectedAlpha)
+        let darkSelC = CodexTheme.WCAG.contrast(darkSel, CodexTheme.Dark.bgSidebar)
+        check(abs(evaSelC - darkSelC) <= 0.15,
+              "T-COLOR EVA 侧栏选中强度与暗色同带 (EVA " + String(format: "%.2f", evaSelC)
+              + ":1 vs 暗色 " + String(format: "%.2f", darkSelC) + ":1, 差 ≤0.15)")
+        // **信息层**（2026-12-07 boss：「你就用紫色，是否过于偏好一号机了」）——
+        // 紫做机体、橙做信息层（剧里 NERV 的界面本来就是橙）。这两条守两个不同的失败模式。
+        let headC = CodexTheme.WCAG.contrast(CodexTheme.Eva.headingText, CodexTheme.Eva.contentPanel)
+        check(headC >= 4.5,
+              "T-COLOR EVA 标题橙当文字读仍过 AA (headingText/contentPanel "
+              + String(format: "%.2f", headC) + ":1 ≥4.5; 大字号只需要 3.0, 但 h4~h6 不小)")
+        // 表头是一个"暗琥珀条 + 亮橙字"的组合，两件事同源（都由 tableHeaderFill 的位置决定）
+        // ⇒ 并成一条，红了消息里点名是哪一半破的。
+        let thText = CodexTheme.WCAG.contrast(CodexTheme.Eva.tableHeaderText, CodexTheme.Eva.tableHeaderFill)
+        let thFill = CodexTheme.WCAG.contrast(CodexTheme.Eva.tableHeaderFill, CodexTheme.Eva.bgCard)
+        check(thText >= 4.5 && thFill >= 1.15,
+              "T-COLOR EVA 表格表头成立 (字←底 " + String(format: "%.2f", thText)
+              + ":1 ≥4.5 / 底←卡面 " + String(format: "%.2f", thFill) + ":1 ≥1.15"
+              + (thText >= 4.5 ? "" : " —— 字读不出来")
+              + (thFill >= 1.15 ? "" : " —— 表头在卡上分不出边界") + ")")
+        // 侧栏时间戳**不在这里判**（2026-12-07）：EVA 档试过零号机橙，boss 实机看过说「有点奇怪」
+        // ⇒ 还原成 `textMuted`，token 与判据一并拆掉。时间戳是次要信息，不该有专属色。
 
         // ---- P16 工具行: 板块色 ----
         // **一个色可能同时承担两种角色, 判据线不同** —— WCAG 1.4.11 非文字 (图形) 3.0

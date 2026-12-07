@@ -22,7 +22,10 @@ final class MiniWindowController {
     func attach(store: ChatStore) {
         guard window == nil else { return }
         self.store = store
-        let hosting = NSHostingView(rootView: L10nRoot { MiniBarWindowView(store: store) })
+        // `ThemeRebuild`：这个窗口的宿主视图只建一次 ⇒ 不重建就一直是开机时那套色。
+        let hosting = NSHostingView(rootView: L10nRoot {
+            MiniBarWindowView(store: store).modifier(ThemeRebuild())
+        })
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Tune.miniBarWidth, height: 180),
                            styleMask: [.titled, .fullSizeContentView, .closable, .miniaturizable],
                            backing: .buffered, defer: false)

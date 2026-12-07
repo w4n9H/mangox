@@ -1160,7 +1160,11 @@ struct ChatView: View {
         Text(isUser ? "You" : "MangoX")
             .font(CodexTheme.fontAuthor)
             .tracking(0.3)
-            .foregroundStyle(CodexTheme.textTertiary)
+            // 两个作者两支队色（2026-12-04 EVA）：MangoX = 荧光绿（品牌/机器这边），You = 次级紫。
+            // 亮/暗两档这里**不变**（还是 textTertiary）—— 颜色只在 EVA 档承担"谁在说"。
+            .foregroundStyle(AppAppearance.isEVA
+                             ? (isUser ? CodexTheme.textSecondary : CodexTheme.accent)
+                             : CodexTheme.textTertiary)
     }
 
     /// 这一轮的尾巴（图卡 / html 卡 / 操作栏 + 账单）—— 只画尾巴，正文由宿主那一行画过。
@@ -1855,7 +1859,7 @@ struct MessageBlockView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CodexTheme.bgCard)
+        .background(CodexTheme.userBubbleFill)
         .clipShape(RoundedRectangle(cornerRadius: CodexTheme.radiusLg))
     }
 

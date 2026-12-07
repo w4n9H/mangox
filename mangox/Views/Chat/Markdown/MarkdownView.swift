@@ -61,7 +61,9 @@ struct MarkdownView: View {
         let size: CGFloat = Tune.mdHeadingSizes[min(level, 6) - 1]
         return Text(MarkdownInline.attributed(text))
             .font(.system(size: size, weight: level <= 2 ? .bold : .semibold))
-            .foregroundStyle(CodexTheme.textPrimary)
+            // EVA 档是**橙**（见 `headingText`）：紫 = 机体、橙 = 信息层。
+            // 字号/字重/间距一个字都没动 —— 只换色。
+            .foregroundStyle(CodexTheme.headingText)
             .padding(.top, level <= 2 ? 8 : 5)
             .textSelection(.enabled)
     }
@@ -281,7 +283,7 @@ private struct MarkdownTableView: View {
         let align: MarkdownAlign = index < aligns.count ? aligns[index] : .leading
         return Text(MarkdownInline.attributed(text))
             .font(isHeader ? CodexTheme.fontLabel : CodexTheme.fontSmall)
-            .foregroundStyle(isHeader ? CodexTheme.textPrimary : CodexTheme.textSecondary)
+            .foregroundStyle(isHeader ? CodexTheme.tableHeaderText : CodexTheme.textSecondary)
             // ⚠️ `maxHeight: .infinity` 是**承重**的（2026-10-20 允许折行之后才需要）：
             //    同一行里"两行的模型名"和"一行的数字"高度不同，而分隔线是**每个 cell 自己**
             //    在 `.overlay(.bottom)` 画的 ⇒ 不撑满行高就会画出**高低不齐的横线**
@@ -291,7 +293,7 @@ private struct MarkdownTableView: View {
                                         vertical: .center))
             .padding(.horizontal, Self.hPad)
             .padding(.vertical, isHeader ? Tune.mdTableHeaderVPadding : Tune.mdTableRowVPadding)
-            .background(isHeader ? CodexTheme.bgElevated : Color.clear)
+            .background(isHeader ? CodexTheme.tableHeaderFill : Color.clear)
             .overlay(alignment: .bottom) {
                 if !isHeader {
                     Rectangle().fill(CodexTheme.divider).frame(height: 1)

@@ -102,28 +102,40 @@ private enum BS {
 // MARK: - 本屏配色（浅/暗两档，全部走 `NSColor(name:)` 动态解析）
 
 private enum BC {
-    private static func boot(_ light: UInt32, _ dark: UInt32) -> Color {
+    /// 三档：亮 / 暗 / EVA（2026-12-04）。EVA 是**深色专属**，但它不能直接借暗色那组值 ——
+    /// 这一屏的纸面（0x0C0C10）是中性的，而 EVA 要"近黑偏紫"，借过来会在启动页 → 主界面
+    /// 之间看到一次色相跳变（这一屏只活三秒，那种跳最扎眼）。
+    private static func boot(_ light: UInt32, _ dark: UInt32, _ eva: UInt32) -> Color {
         // 与 `CodexTheme.adaptive` 同一套机制（按 `effectiveAppearance` 现解析），
         // 但**值不是同一组** —— 理由见文件头。
+        //
+        // ⚠️ `isEVA` 必须**先判**，不能写成 `if isDark, isEVA`：选了 EVA 而系统外观是浅色时，
+        //    `NSApp.appearance` 要到 `ContentView.onAppear` 才落 `darkAqua`，而启动页第一帧
+        //    可能在那之前就解析了颜色 ⇒ 那一帧会拿亮色那组值画一张**浅色**启动页。
         Color(nsColor: NSColor(name: nil) { appearance in
+            if AppAppearance.isEVA { return NSColor(hex: eva) }
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             return NSColor(hex: isDark ? dark : light)
         })
     }
 
-    static let bg     = boot(0xFBFBFD, 0x0C0C10)
-    static let strong = boot(0x1F242A, 0xE8E8EC)
-    static let base   = boot(0x3A4149, 0xC8C8D0)
-    static let mid    = boot(0x57606A, 0xA8A8B2)
-    static let dim    = boot(0x7A828B, 0x6C6C77)
-    static let faint  = boot(0x8C9199, 0x5A5A66)
-    static let ghost  = boot(0xBFC4CB, 0x4A4A56)
-    static let rule   = boot(0xE8E8EC, 0x1B1B24)
-    static let track  = boot(0xE2E2E7, 0x242430)
-    static let ok     = boot(0x1A7F37, 0x3FB950)   // 成功：亮底上浅绿直接糊掉，所以两档不同值
-    static let run    = boot(0xB07A12, 0xE0A030)   // 进行中：同上
-    /// 品牌红 —— **两档共用**，它是身份不是状态（设计稿原话）。
-    static let brand  = Color(nsColor: NSColor(hex: 0xDD5742))
+    static let bg     = boot(0xFBFBFD, 0x0C0C10, 0x0E0B14)
+    static let strong = boot(0x1F242A, 0xE8E8EC, 0xEDE9FA)
+    static let base   = boot(0x3A4149, 0xC8C8D0, 0xC9C3E0)
+    static let mid    = boot(0x57606A, 0xA8A8B2, 0xA9A3C4)
+    static let dim    = boot(0x7A828B, 0x6C6C77, 0x8A84A6)
+    static let faint  = boot(0x8C9199, 0x5A5A66, 0x6E6889)
+    static let ghost  = boot(0xBFC4CB, 0x4A4A56, 0x4A4468)
+    static let rule   = boot(0xE8E8EC, 0x1B1B24, 0x1F1A33)
+    static let track  = boot(0xE2E2E7, 0x242430, 0x241F3D)
+    static let ok     = boot(0x1A7F37, 0x3FB950, 0x3FB950)   // 成功：语义色，不跟主题走
+    /// 进行中 / 光标。EVA 这一档换成**荧光绿**（0x9BFF3C，对底 15.57:1）——
+    /// 全屏只有这一处高饱和，正是"终端在动"的那一下；`ok` 是更深的绿，两者亮度差得开，
+    /// 不会"完成"和"正在做"分不清。
+    static let run    = boot(0xB07A12, 0xE0A030, 0x9BFF3C)
+    /// 品牌 —— 亮暗两档共用红（它是身份不是状态）；EVA 档用**初号机紫**，
+    /// 与主界面的 `accent` 同值（进出两屏不该像换了个 App）。
+    static let brand  = boot(0xDD5742, 0xDD5742, 0x8A6BD6)
 
     /// 扫描线：暗色是"白线压暗底"，亮色换成"黑线压白底"且透明度更低（否则白底上显脏）。
     static let scan: Color = Color(nsColor: NSColor(name: nil) { appearance in

@@ -368,6 +368,8 @@ VALUES = {
     '测试连接': 'Test connection',
     '消息落库': 'Persist messages',
     '深色': 'Dark',
+    # 专名，中英同名 —— 但仍要进表：否则 gen_strings --check 报「源码有、词表无」。
+    'EVA': 'EVA',
     '添加附件': 'Add attachment',
     '源会话回合进行中，结束后再发起侧问': 'A turn is running in the source session; wait for it to finish before starting a side chat',
     '源会话快照 · 含 %lld 轮上下文 · %@ fork · 主线新消息不同步': 'Source session snapshot · %lld turns of context · forked %@ · new messages in the main line do not sync',
@@ -411,7 +413,7 @@ VALUES = {
     '账号缺授权码': 'Account has no app password',
     '超过上限时: 会话发送被拒绝并提示; 定时任务到点会跳过并在日志会话记录原因。': 'When over the limit: sends in sessions are refused with a message, and scheduled tasks skip that run and record the reason in the log session.',
     '跟随系统': 'Follow system',
-    '跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)': 'Follow system = decided by macOS light/dark; switching applies immediately across the app (task bar included)',
+    '跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)。EVA 是深色专属的一套近黑紫皮肤, 选中即锁深色 (没有浅色版)。': 'Follow system = decided by macOS light/dark; switching applies immediately across the app (task bar included). EVA is a dark-only near-black purple skin - picking it locks dark (there is no light variant).',
     '跟随系统 = 由 macOS 的语言设置决定; 切换立即生效, 影响全 App (含迷你台与快速捕获)。系统级文案 (菜单栏 / 系统弹窗) 仍随系统语言, 重启后完全一致。': 'Follow system = decided by the macOS language setting; switching applies immediately across the app (task bar and quick capture included). System-level text (menu bar, system dialogs) still follows the system language and matches after a restart.',
     '输出': 'Output',
     '迁移': 'Migrate',

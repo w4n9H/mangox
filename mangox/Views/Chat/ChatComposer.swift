@@ -188,7 +188,9 @@ struct ChatComposer: View {
             // P14 第四批: 45% 透明 → 实色 (对齐参考图实测 #E2E2E2; token 本身即 #E3E3E7)。
             // ⚠️ 圆角与这条描边必须用**同一个 token** —— 分开写会让圆角与描边错开。
             RoundedRectangle(cornerRadius: CodexTheme.radiusComposer)
-                .stroke(CodexTheme.border, lineWidth: 1)
+                // EVA 档是**荧光绿**（见 `composerBorder`）：整张输入卡被一道绿线框住 —— 这是
+                // "配色进到输入区"最直接的一笔，只换颜色，不动圆角与线宽。
+                .stroke(CodexTheme.composerBorder, lineWidth: 1)
         )
         // 投影 0.05/5 → 0.12/7 (2026-10-14 review, 带实测读数):
         //   亮色: `bgComposer` **就等于正文面** (`contentPanel`, 两个都是 #FFFFFF) ⇒ 上面那句
@@ -202,7 +204,16 @@ struct ChatComposer: View {
         //    投影就成了唯一表达 ⇒ 那时要重新量, 别照抄这句。
         // 不碰另两条路: 描边已是实色 `border` (#E3E3E7, P14 对齐参考图的实测值),
         // 面值 `bgComposer` 有 9 个消费点 (Scheduled / Knowledge / Extensions 都在用)。
-        .shadow(color: .black.opacity(0.12), radius: 7, x: 0, y: 2)
+        //
+        // ⚠️ 2026-12-04 EVA: 这一条**是上面那句"不必按主题分叉"唯一的例外**，理由不同 ——
+        //    不是"凹得看不出来"，是**绿线太细**。1px 在深紫面上只是一条线，读不出能量；
+        //    改成 10pt 绿晕之后，输入卡在整个对话区里第一个被看见。
+        //    亮/暗两档的 color/radius 一个数都没动 ⇒ 上面那段实测结论仍然成立。
+        // ⚠️ 半径与偏移都在 `Tune` 里（`composerShadowRadius*`），别在这里写条件值。
+        .shadow(color: CodexTheme.composerShadow,
+                radius: AppAppearance.isEVA ? Tune.composerShadowRadiusEVA : Tune.composerShadowRadius,
+                x: 0,
+                y: AppAppearance.isEVA ? Tune.composerShadowOffsetYEVA : Tune.composerShadowOffsetY)
         .onDrop(of: [UTType.image], isTargeted: nil) { providers in
             // P7-M6b 拖拽入口: 图片落卡 → 附件通道 (文本文件拖拽不接, @语义仍走文本)
             guard !providers.isEmpty else { return false }
@@ -707,6 +718,10 @@ struct CompactTextEditor: NSViewRepresentable {
         textView.font = font
         textView.backgroundColor = .clear
         textView.textColor = NSColor(CodexTheme.textPrimary)
+        // 插入点跟品牌色走 —— 只在 EVA 档：亮/暗两档的插入点保持系统默认（既有的那点观感不动），
+        // 而 EVA 全屏只有"输入框描边"和这一根闪烁的绿竖线是亮的，打字时最像终端。
+        // ⚠️ 换皮肤时整棵树会重建（`ThemeRebuild`）⇒ `makeNSView` 会再跑一遍，不需要在 update 里补。
+        if AppAppearance.isEVA { textView.insertionPointColor = NSColor(CodexTheme.accent) }
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false

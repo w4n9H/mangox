@@ -9,7 +9,9 @@ struct CodexPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(CodexTheme.fontButton)
-            .foregroundStyle(.white)
+            // ⚠️ 不是 `.white`：EVA 档的品牌色是荧光绿（浅色），白字在上面读不出来 ——
+            //    压在品牌色上的字色由 `onAccent` 决定（暗色档仍是白）。
+            .foregroundStyle(CodexTheme.onAccent)
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(CodexTheme.accent.opacity(configuration.isPressed ? 0.7 : 1))

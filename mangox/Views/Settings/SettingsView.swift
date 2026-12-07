@@ -164,7 +164,7 @@ struct SettingsView: View {
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             settingRow(title: "外观",
-                       detail: "跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)") {
+                       detail: "跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)。EVA 是深色专属的一套近黑紫皮肤, 选中即锁深色 (没有浅色版)。") {
                 Picker("", selection: Binding(
                     get: { appearance.current },
                     set: { appearance.current = $0 }

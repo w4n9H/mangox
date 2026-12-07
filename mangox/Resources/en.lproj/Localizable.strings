@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1362
+   条数: 1363
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -117,6 +117,7 @@
 "Cron 定时：到点执行 `prompt` 里写好的动作" = "Cron schedule: runs the actions written in `prompt` when due";
 "DeepSeek 搜索 Key" = "DeepSeek search key";
 "DeepSeek 联网扩展没配 DeepSeek 搜索 Key —— 挂上它也只会每次调用都回「未启用」, 所以不挂。在 设置 → 集成 里填一把 Key 并保存, 它就会挂上（与博查那把是两个独立的 Key）。" = "The DeepSeek web extension has no DeepSeek search key set - mounting it would only make every call answer not enabled, so it stays unmounted. Enter a key under Settings - Integrations and save; it gets mounted right away. It is a separate key from the Bocha one.";
+"EVA" = "EVA";
 "HTML 已导出 · 已在 Finder 显示" = "HTML exported · revealed in Finder";
 "IMAP 主机" = "IMAP host";
 "IMAP 正常, 但 SMTP 未通过: %@" = "IMAP works, but SMTP failed: %@";
@@ -1190,7 +1191,7 @@
 "超高" = "Extra High";
 "跑偏，已中止" = "out of scope, aborted";
 "跟随系统" = "Follow system";
-"跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)" = "Follow system = decided by macOS light/dark; switching applies immediately across the app (task bar included)";
+"跟随系统 = 由 macOS 的浅色/深色设置决定; 切换立即生效, 影响全 App (含迷你台)。EVA 是深色专属的一套近黑紫皮肤, 选中即锁深色 (没有浅色版)。" = "Follow system = decided by macOS light/dark; switching applies immediately across the app (task bar included). EVA is a dark-only near-black purple skin - picking it locks dark (there is no light variant).";
 "跟随系统 = 由 macOS 的语言设置决定; 切换立即生效, 影响全 App (含迷你台与快速捕获)。系统级文案 (菜单栏 / 系统弹窗) 仍随系统语言, 重启后完全一致。" = "Follow system = decided by the macOS language setting; switching applies immediately across the app (task bar and quick capture included). System-level text (menu bar, system dialogs) still follows the system language and matches after a restart.";
 "跟随默认" = "Follows default";
 "路径是空的" = "The path is empty.";

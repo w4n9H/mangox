@@ -11,7 +11,10 @@ struct WelcomeView: View {
             Text(Copy.welcomeMark)
                 .font(.system(size: Tune.welcomeMarkSize, weight: .medium))
                 .tracking(Tune.welcomeMarkTracking)
-                .foregroundStyle(CodexTheme.textTertiary)
+                // EVA 档是**荧光绿**（见 `welcomeMarkText`）：空会话里没有工具卡/代码块/消息块，
+                // 对话区只有这两行字 ⇒ 让字标带上品牌色，是"打开就有颜色"唯一的落点。
+                // ⚠️ 字号/字距一个字都没动 —— 只换色。
+                .foregroundStyle(CodexTheme.welcomeMarkText)
             Text(Copy.welcomeQuestion)
                 .font(.system(size: Tune.welcomeQuestionSize, weight: .medium))
                 .foregroundStyle(CodexTheme.textPrimary)

@@ -79,7 +79,9 @@ final class SettingsWindowController {
 
     private func makeHosting(store: ChatStore) -> NSView {
         hostingStore = store
-        return NSHostingView(rootView: L10nRoot { SettingsView(store: store) })
+        return NSHostingView(rootView: L10nRoot {
+            SettingsView(store: store).modifier(ThemeRebuild())
+        })
     }
 
     private func makeWindow(store: ChatStore) -> NSWindow {

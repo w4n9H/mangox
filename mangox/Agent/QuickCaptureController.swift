@@ -109,7 +109,11 @@ final class QuickCaptureController {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isReleasedWhenClosed = false
         if let store {
-            p.contentView = NSHostingView(rootView: L10nRoot { QuickCaptureView(store: store) })
+            // `ThemeRebuild`：面板建一次就长期复用（`isReleasedWhenClosed = false`）⇒ 不重建
+            // 就会一直用开机时那套皮肤。重建只丢一个空输入框（`text` 在面板收起时本来就是空的）。
+            p.contentView = NSHostingView(rootView: L10nRoot {
+                QuickCaptureView(store: store).modifier(ThemeRebuild())
+            })
         }
         panel = p
         return p

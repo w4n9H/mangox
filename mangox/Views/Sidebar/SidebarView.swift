@@ -267,7 +267,9 @@ struct SidebarView: View {
             .padding(.vertical, 6)
             // P14: 导航行也吃选中胶囊 —— 参考图里"当前项"是一整颗底, 而原先只有图标换色
             // (读取时"当前在哪"只能靠颜色猜)。形态与会话行**同一个** token/圆角。
-            .background(active ? CodexTheme.selected : Color.clear)
+            // ⚠️ 2026-12-04 EVA: 选中底改走 `sidebarSelected`（EVA 下是**实色紫**）——
+            //    原来的半透明白叠在紫底上会把饱和洗到 35%（配成一团灰紫），见那个 token 的头注。
+            .background(active ? CodexTheme.sidebarSelected : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: CodexTheme.radiusSm))
             .contentShape(Rectangle())
         }
@@ -576,6 +578,9 @@ struct ConversationRow: View {
             } else {
                 Text(item.updatedAt.relativeTag)
                     .font(CodexTheme.fontTiny)
+                    // ⚠️ 2026-12-07 试过 EVA 档改成零号机橙（5.42:1），boss 实机看过：「有点奇怪」
+                    //    ⇒ 还原成 `textMuted`。时间戳是**次要信息**，橙在侧栏里读成了"另一类数据"，
+                    //    抢了标题的层级。别再加回来。
                     .foregroundStyle(CodexTheme.textMuted)
             }
         }
@@ -584,7 +589,10 @@ struct ConversationRow: View {
         .padding(.vertical, Tune.sidebarRowVPadding)
         // P10.8b: 选中态用半透明叠加 —— 原来直接用 bgElevated，而 bgElevated 现在已让给
         // "卡内次级面 / 设置卡面"，一个实色不可能同时适配侧栏底与卡面底。
-        .background(isSelected ? CodexTheme.selected : Color.clear)
+        // ⚠️ 2026-12-04 EVA：这条结论**只在卡面那边继续成立**。EVA 的侧栏底是高饱和紫，
+        //    白叠加会把饱和度从 61% 洗到 35%（灰紫，不像 EVA）⇒ 侧栏这几行改走
+        //    `sidebarSelected`（EVA = 实色紫，亮/暗仍是原来的叠加，一个字节没变）。
+        .background(isSelected ? CodexTheme.sidebarSelected : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: CodexTheme.radiusSm))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

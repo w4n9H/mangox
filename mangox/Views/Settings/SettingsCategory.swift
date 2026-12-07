@@ -99,7 +99,9 @@ struct SettingsShell<Detail: View>: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
-                    .background(selection == c ? CodexTheme.selected : Color.clear)
+                    // ⚠️ 底是 `bgSidebar`（见 `categoryList` 末尾那条 `.background`）⇒ 与主侧栏
+                    //    同族，选中底走 `sidebarSelected`（EVA 下是实色紫，白叠加会把紫洗灰）。
+                    .background(selection == c ? CodexTheme.sidebarSelected : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: CodexTheme.radiusSm))
                     .contentShape(Rectangle())
                 }
