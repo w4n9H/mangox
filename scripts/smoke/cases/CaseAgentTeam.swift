@@ -959,11 +959,16 @@ extension SmokeMain {
         //    改前它被 `teamLaneDutyMaxChars = 20` 砍死，487pt 的列里只写 255pt，
         //    右边空着 232pt —— 用户看到的就是"这行断了、后面一片空白"。
         //    现在整段 34 个字在 506pt 里**一个省略号都没有**，而旧上限 20 会砍掉 14 个字。
-        // ⚠️ 这里喂的是**固定列宽**（280 / 560），不从 `columnTwoWidth` 推 —— 后者随布局变
+        // ⚠️ 这里喂的是**固定列宽**，不从 `columnTwoWidth` 推 —— 后者随布局变
         //    （2026-12-03 名单行加了行首头像与角色列，窄档从 279 掉到 209pt），而这一格测的是
         //    `doingDutyLine` 的**切法**，不是"某个窗口下第②列有多宽"。两者混在一起的话，
         //    每次调版式都要回来改这一格，而改的却是别人的判据。
-        let colNarrow: CGFloat = 280
+        //
+        // ⚠️ 但**窄档不能写死 pt 数** —— 它和字号是一对。2026-12-07 撞的正是这个:
+        //    `teamLaneBodySize` 11.5 → 11 之后，那 25 个字实测只有 **281pt**，只比写死的
+        //    280 多 1pt ⇒ 「必须截」变成「差 1pt 没截」⇒ 红在"改字号"上，报出来的却是这一格。
+        //    ⇒ 窄档由**当前字号量出来**再砍两个字: 那一段自己就装不下，"整段放行"不成立。
+        //       宽档仍留固定 560 —— 34 字 + 8 字 + 分隔约 480pt，还剩 80pt 富余，字号再降也够。
         let colWide: CGFloat = 560
         // 第②列**随内容宽线性变化**（其余各项都是定宽）—— 这一条管的是 `columnTwoWidth`
         // 本身：公式里一旦混进"按内容宽的比例"，或者漏减了某一列（常量的加减不影响差值，
@@ -975,6 +980,8 @@ extension SmokeMain {
         let rainDoing = "要你定：配色对不上怎么办，是先改设计稿还是先改代码"
         let zheDoing = "改登录页的空态文案"
         let dutyShort = "配色与暗色两套板"
+        // 窄档 = 「正在干」那一段整宽再砍两个字（按当前字号量，不是写死的 pt）。
+        let colNarrow = TeamBoardText.lineWidth(rainDoing) - Tune.teamLaneBodySize * 2
         let narrow = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: colNarrow)
         let wide = TeamBoardText.doingDutyLine(doing: rainDoing, duty: dutyShort, in: colWide)
         let short = TeamBoardText.doingDutyLine(doing: zheDoing, duty: dutyShort, in: colNarrow)
