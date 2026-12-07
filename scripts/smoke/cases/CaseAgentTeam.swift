@@ -1364,5 +1364,61 @@ extension SmokeMain {
               + "\(emptyBlocks.count) 条残留、位置在记忆之前 "
               + "\(opsAt != nil && handoffAt != nil && opsAt! < handoffAt!)、"
               + "40 字职责不重复 \(!sysWith.contains(dutyText))")
+
+        // ══ ㊾（2026-12-07）名册空节合并: **谁进"另外 N 组"那一行** ══════════════════
+        // boss 看过 1053 的图: 「名册还是不够紧凑」。量出来组头 129pt、数据行只有 60pt ——
+        // 4 个组头里 2 个下面一行都没有（`visible` 只露需要管的，而组头是每节无条件画的）。
+        // 判据落在 `rosterPlan`（纯函数）就是为了这一格能断言: 藏错了要么"该看的看不见"，
+        // 要么"合并了却打不开"。
+        // ⚠️ 三态各守一面，缺一条就漏:
+        //    · 需要管的节 ⇒ 留在 rows（否则合并把该看的人一起折走）；
+        //    · 一个可见行都没有但**里面有人** ⇒ 进 folded（否则它又变回一个空组头）；
+        //    · **一个人都没有**的节 ⇒ 两边都不进（画个空组头只是让页面更长）；
+        //    · 手动展开过 ⇒ folded 清空（组头就是唯一的开关，合并后必须还能打开）。
+        let secNeeds = TeamLaneSection(id: "need", name: L("组"), people: [
+            lanePerson("等我", .awaiting, .awaiting(since: now35)),
+            lanePerson("闲人", .idle, .idle(lastActive: nil)),
+        ])
+        let secQuiet = TeamLaneSection(id: "quiet", name: L("组"), people: [
+            lanePerson("在跑甲", .running, .running(since: nil)),
+            lanePerson("空闲乙", .idle, .idle(lastActive: nil)),
+        ])
+        let secVacant = TeamLaneSection(id: "vacant", name: L("组"), people: [])
+        let planClosed = TeamBoardText.rosterPlan(sections: [secNeeds, secQuiet, secVacant],
+                                                  open: [])
+        let planOpened = TeamBoardText.rosterPlan(sections: [secNeeds, secQuiet, secVacant],
+                                                  open: ["quiet"])
+        let vacantWord = secVacant.people.isEmpty ? "两边都不进" : "漏进来了"
+        check(planClosed.rows.map(\.id) == ["need"]
+              && planClosed.folded.map(\.id) == ["quiet"]
+              // 空组不进任何一边 —— 这是"别再造空组头"的那一半
+              && !planClosed.rows.contains { $0.id == "vacant" }
+              && !planClosed.folded.contains { $0.id == "vacant" }
+              // 展开之后它回到 rows，folded 清空
+              && planOpened.rows.map(\.id) == ["need", "quiet"] && planOpened.folded.isEmpty,
+              "T-TEAM ㊾(2026-12-07)名册空节合并: 有可见行的 \(planClosed.rows.map(\.id)) / "
+              + "折成一行提示的 \(planClosed.folded.map(\.id)) / 空节 \(vacantWord);"
+              + " 展开后 rows \(planOpened.rows.map(\.id))、folded \(planOpened.folded.count)")
+
+        // ══ ㊿（2026-12-07）第②列**封顶** —— 同样的宽度账，视图与判据必须同源 ══════════
+        // 1680 那张图的问题不是"行太宽"，是**只有中间一块弹性**: 富余全落在它身上，
+        // 于是行读成"左边一簇 + 右边一簇，中间一大片"。⇒ 封顶 520，多余的留在行尾。
+        // 这条同时守着"封顶有没有把窄窗也一起削掉": 窄窗（797 内容）下 520 根本够不着，
+        // 必须**原样**放行 —— 否则 1053 那一档会凭空多出一截截断。
+        let capWide = TeamBoardText.columnTwoWidth(contentWidth: 1424, nameColumnWidth: 48)
+        let capNarrow = TeamBoardText.columnTwoWidth(contentWidth: 797, nameColumnWidth: 48)
+        let rowBlock1 = Tune.teamRowAvatarSize + Tune.teamLaneNameGap + Tune.teamRowRoleWidth
+            + Tune.teamLaneNameGap + 48 + Tune.teamLaneNameGap + Tune.teamLanePillWidth
+        let capRowWide = rowBlock1 + Tune.teamLaneBlockGap * 2
+            + Tune.teamLaneReadoutWidth + capWide
+        let availWide = 1424 - Tune.teamBoardHPadding * 2
+        check(capWide == Tune.teamLaneColumnTwoMax
+              && capNarrow < Tune.teamLaneColumnTwoMax
+              // 封顶之后宽窗里整行的内容宽仍然**小于**可用宽 ⇒ 差额留在行尾（不是被吃掉）
+              && capRowWide < availWide,
+              "T-TEAM ㊿(2026-12-07)第②列封顶 \(Tune.teamLaneColumnTwoMax)pt: "
+              + "1680 实测 \(Int(capWide))pt（未封顶时是 830）、1053 实测 \(Int(capNarrow))pt 不受影响;"
+              + " 宽窗整行内容 \(Int(capRowWide))pt < 可用 \(Int(availWide))pt"
+              + " ⇒ 差额 \(Int(availWide - capRowWide))pt 留在行尾")
     }
 }

@@ -35,6 +35,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/mangox-team-lane/out'
 # 这份清单是**显式**的: 新依赖要手补（与 `render_probe.py` 同一条约定）。
 SOURCES = [
     'mangox/Localization/AppLanguage.swift',
+    'mangox/Theme/AppAppearance.swift',        # `CodexTheme.composerShadow` 读 `AppAppearance.isEVA`（EVA 档引入）
     'mangox/Theme/CodexTheme.swift',
     'mangox/Theme/CodexFonts.swift',
     'mangox/Models/SidebarModels.swift',      # `Date.relativeTag`（TeamRowText 依赖）

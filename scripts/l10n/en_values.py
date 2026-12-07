@@ -766,6 +766,9 @@ VALUES = {
     '还有 %lld 行 · 展开': '%lld more lines · Expand',
     '内容较长 · 展开': 'Long content · Expand',
     '收起': 'Collapse',
+    '展开': 'Expand',
+    # 2026-12-07 · 名册的空节合并成一行（团队页紧凑化）
+    '另外 %lld 组 · %lld 人不需要处理': '%lld more groups · %lld people need no attention',
     # 2026-11-04 · 长代码块的展开/收起（C3）。「收起」上面已有，这里只补另一半。
     '全文': 'Full text',
     '展开整段代码': 'Expand the whole code block',

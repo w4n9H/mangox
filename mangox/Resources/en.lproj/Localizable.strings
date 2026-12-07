@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1363
+   条数: 1365
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -473,6 +473,7 @@
 "口令 / 系统设置类应用: 只读, 永远不给操作权限" = "Password managers and System Settings stay read-only — acting is never allowed";
 "另 %lld 人" = " %lld more";
 "另一个助理" = "another assistant";
+"另外 %lld 组 · %lld 人不需要处理" = "%lld more groups · %lld people need no attention";
 "只保证 MangoX 自己不被休眠打断。任务实际是在后台进程里跑的，系统会不会让它变慢，这条设置影响不到。" = "This only keeps MangoX itself from being interrupted by sleep. Tasks actually run in the background, and this setting cannot affect whether the system slows them down.";
 "只出提案，不改任何文件" = "Proposals only, no files touched";
 "只列真机量过的应用：内置的几个恒列，第三方的（如 Chrome）装了才会出现。大部分在手册里写了怎么读、哪些事做不到；别的应用界面差异太大，量不准，先不开。" = "Only apps measured on a real machine: the built-in ones are always listed, third-party ones (such as Chrome) appear only when installed. Most have a manual saying how to read them and what they cannot do; other apps vary too much to measure reliably, so they stay closed for now.";
@@ -613,6 +614,7 @@
 "尚未请求通知授权, 打开开关后首次完成时会请求" = "Notification permission has not been requested yet; the first completed turn after you enable this will ask.";
 "尚未配置邮箱。要用邮件通知就在这里加一个 —— 建议专门开一个个人邮箱, 不要用企业邮箱。" = "No mailbox configured yet. Add one here to use email notifications — a dedicated personal mailbox works best; avoid a corporate one.";
 "屏幕录制" = "Screen Recording";
+"展开" = "Expand";
 "展开侧栏" = "Expand sidebar";
 "展开整段代码" = "Expand the whole code block";
 "展开这一段过程" = "Show these steps";

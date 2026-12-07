@@ -327,11 +327,11 @@ struct TeamLaneBoard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerBar
-                .padding(.bottom, 14)
+                .padding(.bottom, Tune.teamSectionGap)
             lane
-                .padding(.bottom, 14)
+                .padding(.bottom, Tune.teamSectionGap)
             eventAxis
-                .padding(.bottom, 14)
+                .padding(.bottom, Tune.teamSectionGap)
             Divider().overlay(CodexTheme.divider)
                 .padding(.bottom, 6)
             roster
@@ -510,7 +510,7 @@ struct TeamLaneBoard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(L("事件轴"))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: Tune.teamActivityHeaderSize, weight: .medium))
                     .foregroundStyle(CodexTheme.textSecondary)
                 Spacer(minLength: 0)
                 // 「最近 10 条」—— 说清这一段是**有截断**的。不写的话，
@@ -562,13 +562,13 @@ struct TeamLaneBoard: View {
                 .padding(.trailing, Tune.teamActivityRailGap)
             HStack(spacing: Tune.teamActivityGap) {
                 Text(a.at)
-                    .font(CodexFonts.monoFont(9.5))
+                    .font(CodexFonts.monoFont(Tune.teamActivityTimeSize))
                     .foregroundStyle(CodexTheme.textMuted)
                     .lineLimit(1)
                     .frame(width: Tune.teamActivityTimeWidth, alignment: .leading)
                 activityAvatar(p)
                 Text(p?.name ?? a.who)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: Tune.teamActivityNameSize, weight: .medium))
                     .foregroundStyle(CodexTheme.textSecondary)
                     .lineLimit(1)
                     .frame(width: nameColumnWidth, alignment: .leading)
@@ -584,18 +584,18 @@ struct TeamLaneBoard: View {
                 HStack(alignment: .firstTextBaseline, spacing: Tune.teamActivityInlineGap) {
                     // 干了什么 —— 这一行的**主角**，所以给正文色、字号大一档。
                     Text(a.goal)
-                        .font(.system(size: 12))
+                        .font(.system(size: Tune.teamActivityGoalSize))
                         .foregroundStyle(CodexTheme.textPrimary)
                         .lineLimit(1)
                         .layoutPriority(2)
                     if !subtitle.isEmpty {
                         Text("·")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: Tune.teamActivityNoteSize))
                             .foregroundStyle(CodexTheme.textMuted)
                         // 结果 / 原因 —— **让位的一方**（优先级 1 < 标题的 2）:
                         // 窄窗口下先截它，标题保全文。截断在尾，因为它的头部信息量最大。
                         Text(subtitle)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: Tune.teamActivityNoteSize))
                             .foregroundStyle(CodexTheme.textTertiary)
                             .lineLimit(1)
                             .layoutPriority(1)
@@ -667,7 +667,7 @@ struct TeamLaneBoard: View {
     @ViewBuilder
     private func activityAvatar(_ p: TeamLanePerson?) -> some View {
         if let p {
-            avatar(p, size: Tune.teamRowAvatarSize, glyphSize: 12)
+            avatar(p, size: Tune.teamRowAvatarSize, glyphSize: Tune.teamRowAvatarGlyphSize)
         } else {
             Circle()
                 .fill(CodexTheme.bgPill)
@@ -687,7 +687,7 @@ struct TeamLaneBoard: View {
             Image(systemName: TeamActivity.icon(a.kind))
                 .font(.system(size: 8, weight: .bold))
             Text(TeamActivity.word(a.kind))
-                .font(.system(size: 10.5))
+                .font(.system(size: Tune.teamActivityPillFontSize))
         }
         .foregroundStyle(tint)
         .lineLimit(1)
@@ -712,15 +712,64 @@ struct TeamLaneBoard: View {
 
     // MARK: 名单
 
+    /// 名册 = **有可见行的节**照原样画 + 其余折成一行提示。
+    ///
+    /// 病在哪: `visiblePeople` 只露"需要人管"的那几行，而原来是**每节无条件画组头**
+    /// ⇒ 4 个组头里 2 个下面一行都没有（"写清楚了的 6 人 · 另 6 人"底下直接接下一个组头）。
+    /// 量出来组头 129pt、数据行只有 60pt —— 组头给到的空间是数据的两倍。
+    ///
+    /// ⇒ 划分交给 `TeamBoardText.rosterPlan`（纯函数，冒烟能断言"谁该被合并"）；
+    ///    分组 + 人数写在一行提示里，点它把这些组一起展开（组头本来就是唯一的开关，
+    ///    合并之后**必须**留一个能打开它们的入口，否则那几个组永远打不开了）。
     private var roster: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(sections) { section in
+        let plan = TeamBoardText.rosterPlan(sections: sections, open: openSections)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(plan.rows) { section in
                 sectionHeader(section)
                 ForEach(visiblePeople(section)) { p in
                     row(p)
                 }
             }
+            if !plan.folded.isEmpty {
+                foldedSummary(plan.folded)
+            }
         }
+    }
+
+    /// "另外 N 组 · M 人不需要处理" —— 只占一行，替代原来 N 个空组头。
+    ///
+    /// 右侧那句「展开」是**动作提示**，不是状态: 这一行只出现在"什么都没画"的组上，
+    /// 所以它唯一的动作就是打开。展开之后每个组各自回到"组头 + 行"的形态，
+    /// 想收起来点那个组头自己的「收起」。
+    private func foldedSummary(_ list: [TeamLaneSection]) -> some View {
+        let people = list.reduce(0) { $0 + $1.people.count }
+        return Button {
+            openFolded(list)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("▸")
+                    .font(.system(size: 9))
+                    .foregroundStyle(CodexTheme.textMuted)
+                    .frame(width: 10, alignment: .leading)
+                Text(String(format: L("另外 %lld 组 · %lld 人不需要处理"), list.count, people))
+                    .font(.system(size: 11))
+                    .foregroundStyle(CodexTheme.textTertiary)
+                Spacer(minLength: 0)
+                Text(L("展开"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(CodexTheme.textMuted)
+            }
+            .padding(.top, Tune.teamFoldSummaryTop)
+            .padding(.bottom, Tune.teamFoldSummaryBottom)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// 把合并提示里的那几组**一起**打开（一次落盘）。
+    private func openFolded(_ list: [TeamLaneSection]) {
+        openSections.formUnion(list.map(\.id))
+        TeamFoldStore.save(openSections)
     }
 
     /// 这一组现在**画哪几行** —— 判据在 `TeamAttention.visible`（视图层没有门，所以抽出去断言）。
@@ -772,8 +821,8 @@ struct TeamLaneBoard: View {
                         .foregroundStyle(CodexTheme.textMuted)
                 }
             }
-            .padding(.top, 14)
-            .padding(.bottom, 4)
+            .padding(.top, Tune.teamSectionHeaderTop)
+            .padding(.bottom, Tune.teamSectionHeaderBottom)
             // 整行（含右侧空白）都要能点 —— 只让文字可点的话，右边一大片空白看着像能点却点不动。
             .contentShape(Rectangle())
         }
@@ -835,9 +884,9 @@ struct TeamLaneBoard: View {
             //    跟名字一起读才对（"管理 研究团队"），飘在职责右边只是占一格。
             //    顺带把 34 + 16 让给了职责那一列（它一直是被截断的那个）。
             HStack(spacing: Tune.teamLaneNameGap) {
-                avatar(p, size: Tune.teamRowAvatarSize, glyphSize: 12)
+                avatar(p, size: Tune.teamRowAvatarSize, glyphSize: Tune.teamRowAvatarGlyphSize)
                 Text(p.name)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: Tune.teamLaneNameFontSize, weight: .medium))
                     .foregroundStyle(p.stage == .disabled ? CodexTheme.textTertiary : CodexTheme.textPrimary)
                     .lineLimit(1)
                     .frame(width: nameColumnWidth, alignment: .leading)
@@ -847,7 +896,7 @@ struct TeamLaneBoard: View {
                 // 名字是谁、角色是什么身份、状态怎么了，三句连着一口气读完。
                 // 定宽 34: 逐行参差的列边界会让整页看起来像手写的。
                 Text(p.roleText)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Tune.teamRowRoleFontSize))
                     .foregroundStyle(p.isLead ? CodexTheme.textSecondary : CodexTheme.textTertiary)
                     .lineLimit(1)
                     .frame(width: Tune.teamRowRoleWidth, alignment: .leading)
@@ -860,13 +909,22 @@ struct TeamLaneBoard: View {
 
             // ② 此刻在干什么（主角）+ 职责（背景）—— 一句之内两级字重，两段各有字数上限。
             //    宽度不够时职责**整段不画**（见 `doingLine`）。
+            //
+            // ⚠️ 2026-12-07: 弹性块**封顶** `teamLaneColumnTwoMax`（520）。窗口一宽，富余原来
+            //    全落在这块身上 ⇒ 行读成"左边一簇 + 右边一簇，中间一大片空"。
+            //    封顶之后多出来的宽度**留在行尾**（下面那层 `maxWidth: .infinity` 只负责
+            //    让分隔线铺满整行，不参与内容排布）。
+            //    宽度判据必须**同源**（`TeamBoardText.columnTwoWidth` 也减了这一刀）。
             doingLine(p)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: Tune.teamLaneColumnTwoMax, alignment: .leading)
 
-            // ④ 读数 —— 压到 240 并靠右，三格之间只留 14
+            // ④ 读数 —— 压到 240，三格之间只留 14。封顶之后它不再贴窗口右边缘，
+            //    而是紧跟第②列（"数字跟着内容走"，行尾留白）。
             readout(p)
                 .frame(width: Tune.teamLaneReadoutWidth, alignment: .trailing)
         }
+        // 整行仍然占满内容宽 —— 否则 `row()` 底下那条分隔线只画到内容的右边界。
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, Tune.teamLaneRowPadV)
         .padding(.horizontal, Tune.teamLaneRowPadH)
         .overlay(alignment: .leading) {
@@ -938,7 +996,7 @@ struct TeamLaneBoard: View {
     private func stagePill(_ p: TeamLanePerson, tint: Color) -> some View {
         let title = TeamBoardText.stageTitle(p.stage)
         return Text(p.ageText.map { "\(title) · \($0)" } ?? title)
-            .font(.system(size: 10.5))
+            .font(.system(size: Tune.teamStagePillFontSize))
             .foregroundStyle(tint)
             .lineLimit(1)
             // 底色**铺满整列宽**（140）。2026-12-04 我一度改成"贴合文字"（底色跟着字走），
@@ -988,11 +1046,11 @@ struct TeamLaneBoard: View {
                           labelFirst: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if labelFirst {
-                Text(unit).font(.system(size: 10)).foregroundStyle(label)
-                Text(value).font(CodexFonts.monoFont(10.5)).foregroundStyle(num)
+                Text(unit).font(.system(size: Tune.teamStatFontSize)).foregroundStyle(label)
+                Text(value).font(CodexFonts.monoFont(Tune.teamStatFontSize)).foregroundStyle(num)
             } else {
-                Text(value).font(CodexFonts.monoFont(10.5)).foregroundStyle(num)
-                Text(unit).font(.system(size: 10)).foregroundStyle(label)
+                Text(value).font(CodexFonts.monoFont(Tune.teamStatFontSize)).foregroundStyle(num)
+                Text(unit).font(.system(size: Tune.teamStatFontSize)).foregroundStyle(label)
             }
         }
         .lineLimit(1)

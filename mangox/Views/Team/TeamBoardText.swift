@@ -286,7 +286,7 @@ enum TeamBoardText {
     /// 2026-12-04: 角色列从"独立一块"**挪进 ① 块、名字前面**（boss: 「把【管理/执行】
     ///    移动到前面来」）⇒ 少一处块间距（3 → 2）、多一个名字间隔（10）。净 +40pt 给第②列。
     static func columnTwoWidth(contentWidth: CGFloat, nameColumnWidth: CGFloat) -> CGFloat {
-        contentWidth
+        let raw = contentWidth
             - Tune.teamBoardHPadding * 2
             - Tune.teamLaneRowPadH * 2
             - (Tune.teamRowAvatarSize + Tune.teamLaneNameGap
@@ -294,6 +294,40 @@ enum TeamBoardText {
                + nameColumnWidth + Tune.teamLaneNameGap + Tune.teamLanePillWidth)
             - Tune.teamLaneBlockGap * 2
             - Tune.teamLaneReadoutWidth
+        // 2026-12-07: **封顶**（理由在 `Tune.teamLaneColumnTwoMax`）。窄窗口下这个 min 不起作用，
+        // 宽窗口下它把"多出来的宽度"交还给行尾 —— 视图那边同一刀，两处必须同源。
+        return min(raw, Tune.teamLaneColumnTwoMax)
+    }
+
+    // MARK: 名册的分组计划（2026-12-07）
+
+    /// 名册的**三段**划分 —— 纯函数，因为"谁被合并进那一行提示"是**语义**，住在视图里就只能靠肉眼。
+    ///
+    /// 病（boss：「名册还是不够紧凑」）：`visible` 只露需要人管的那几行，而 `roster` 是
+    /// **每节无条件画组头** ⇒ 4 个组头里 2 个下面一行都没有（"写清楚了的 6 人 · 另 6 人"
+    /// 底下直接接下一个组头）。量出来组头 129pt、数据行只有 60pt。
+    ///
+    /// ⇒ 分三段：
+    ///   · `rows`   —— 有可见行的节，**照原样**画组头 + 行（次序不变）；
+    ///   · `folded` —— 一个可见行都没有、但**里面确实有人**的节 ⇒ 合并成**一行**提示
+    ///     （"另外 N 组 · M 人不需要处理"），点它把这些组一起展开；
+    ///   · 一个**人也没有**的节 ⇒ 两边都不进（画一个空组头只是让页面更长）。
+    ///
+    /// ⚠️ `folded` 里的组**必须保留"能打开"的入口** —— 合并之后如果只是把组头删掉，
+    ///    那几个组就永远打不开了（组头就是唯一的开关）。所以这一行是**按钮**，不是纯文字。
+    static func rosterPlan(sections: [TeamLaneSection],
+                           open: Set<String>) -> (rows: [TeamLaneSection], folded: [TeamLaneSection]) {
+        var rows: [TeamLaneSection] = []
+        var folded: [TeamLaneSection] = []
+        for s in sections {
+            if s.people.isEmpty { continue }
+            if TeamAttention.visible(s.people, open: open.contains(s.id)).isEmpty {
+                folded.append(s)
+            } else {
+                rows.append(s)
+            }
+        }
+        return (rows, folded)
     }
 
     /// **卡住**了没有 —— 等回执且已经等过 `thresholdHours`。

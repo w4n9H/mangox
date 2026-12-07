@@ -1144,13 +1144,25 @@ enum Tune {
     static let teamLaneNameMaxWidth: CGFloat = 150
     /// 名字的字号 —— 视图与量宽**必须是同一个数**（`nameColumnWidth` 拿它去 NSFont 实测，
     /// 差半号就能让最长那个名字刚好差 1pt 被截）。
-    static let teamLaneNameFontSize: CGFloat = 12.5
+    ///
+    /// 2026-12-07 boss 定了一整套**降一档**：头像 emoji 12→**11**、名字 12.5→**12**、
+    /// 角色 11.5→**11**、胶囊 10.5→**10**、第②列 11.5→**11**、读数数字 10.5→**10**。
+    /// 一句话: 名册是"逐行扫的表"，字数没变，字号降一档换来的是**行内两侧的余量** ——
+    /// 而他刚看过 12.5 那一版（截图里名字比胶囊重一档，行与行挤在一起还是"糊"）。
+    /// ⚠️ 这套是**联动**的，别单独挑一个改: 名字小了列宽跟着小（`nameColumnWidth` 按这个数
+    ///    实测），列宽小了第②列反而变宽 —— 只改视图不改这个数，列宽会多留一截空。
+    static let teamLaneNameFontSize: CGFloat = 12
     /// 名字与胶囊之间的间隔。10 是"看得出是两样东西"的下限 —— 胶囊自己左右各有约 30pt 的空气，
     /// 眼睛读到的分界是胶囊那圈边，不是这段留白。
     static let teamLaneNameGap: CGFloat = 10
-    /// 胶囊的定宽。**不能再压**: 中文最长「等回执 · 12 小时」79.7pt，而英文
-    /// 「Awaiting report · 2 days」实测 **120.9pt** —— 140 只给它 19pt 余量（`NSFont` 量的）。
-    static let teamLanePillWidth: CGFloat = 140
+    /// 胶囊的定宽。**别再往上加，也别压到 120 以下**: 这是"状态灯位"——底色铺满整列宽，
+    /// 每行的状态占同一块地，扫视时眼睛只认位置不认字宽（2026-12-04 boss 驳回"贴合文字"那版）。
+    ///
+    /// 140 → **128**（2026-12-07 boss: 「胶囊定宽可以适当的调小一些」）。依据是**量出来的**:
+    /// 10pt 下中文最长「等回执 · 12 小时」76.0pt、英文最长「Awaiting report · 2 days」**115.8pt**
+    /// ⇒ 128 给最坏情况（英文）左右各 6.1pt，中文各 26pt。120 只有 2.1pt，英文字会贴边。
+    /// 顺带: 这一列每减 1pt，第②列就多 1pt（它是 `columnTwoWidth` 的被减项）。
+    static let teamLanePillWidth: CGFloat = 128
 
     // MARK: 名单行的宽度账（**一份，别处不许再手抄**）
 
@@ -1159,7 +1171,18 @@ enum Tune {
     // 结果是**探针报 295 而实际是 279**（漏了行内左右各 8 的 padding）——
     // 差这 16pt 就够让"小雨"那行多吞掉一个半字。所以全部提到这里。
     /// 名单行的字体（也用来量字宽，两处必须是同一个数）。
-    static let teamLaneBodySize: CGFloat = 11.5
+    /// 2026-12-07: 11.5 → **11**（同批降档，见 `teamLaneNameFontSize` 的头注）。
+    static let teamLaneBodySize: CGFloat = 11
+    /// 角色列（「管理」/「执行」）的字号。11.5 → **11**（同批）。
+    static let teamRowRoleFontSize: CGFloat = 11
+    /// 行首头像里那个 emoji 的字号。12 → **11**（同批）。
+    /// ⚠️ 名册行与事件轴行**共用一个值**: 同一个人在同一页出现两次，emoji 大小不一样会被读成缩放错误。
+    static let teamRowAvatarGlyphSize: CGFloat = 11
+    /// 状态胶囊（「停用」/「在跑 · 12 分钟」）的字号。10.5 → **10**（同批）。
+    static let teamStagePillFontSize: CGFloat = 10
+    /// 读数（`41.2k token`）的字号 —— 数字与单位**同一档 10**（原 10.5 / 10）。
+    /// 数字用 mono 字体，所以它天生比同号的单位略窄，视觉上仍读作一个整体。
+    static let teamStatFontSize: CGFloat = 10
     /// 「正在干」与「职责」之间的分隔。前后各两个空格是**有意的**:
     /// 一个空格看不出是分隔，三个空格在窄窗口下白扔 12pt。
     static let teamLaneDotSeparator: String = "  ·  "
@@ -1199,12 +1222,55 @@ enum Tune {
     /// 行高 36.5 → 30.5。⚠️ 别为了"看着透气"再往回调 —— 这是一张**要逐行扫的表**，
     /// 一屏能多看两行比每行多两像素空隙值钱。
     static let teamLaneRowPadV: CGFloat = 4
+    /// 第②列（"正在干 · 职责"）的**宽度上限**。2026-12-07 boss 看过 1680 的图之后定的:
+    /// 「时间轴和名册还是不够紧凑」—— 那张图里标题写完只占半行，剩下四百多像素全是空白。
+    ///
+    /// 病根不是"行太宽"，是**只有中间这一块是弹性的**：窗口一宽，富余全落在它身上，
+    /// 于是行读成"左边一簇 + 右边一簇，中间一大片"。
+    /// ⇒ 给弹性块设上界 **520**，多出来的宽度**留在行尾**（右端读数不再贴着窗口右边缘）。
+    /// 代价明写: 列边界不再是"贴边对齐"，宽窗口下整行的右边界会收在内容处 ——
+    /// 这是**有意**的取舍（行长有上界，读起来才是一段话而不是两段）。
+    /// ⚠️ `TeamBoardText.columnTwoWidth` 必须**同源**减这一刀，否则"职责该不该整段不画"
+    ///    那道门会以为还有 830pt 可用 ⇒ 裁在半个字上（一个省略号变成两个）。
+    static let teamLaneColumnTwoMax: CGFloat = 520
+
+    // MARK: 分段节奏（2026-12-07）
+    //
+    // 原来顶栏 / 泳道 / 事件轴各 `padding(.bottom, 14)`，组头再 `top 14` —— 段与段隔 14~56，
+    // 而行与行只隔 8（事件轴）或 4（名册）。眼睛读到的不是"一张表"，是"四个区域"。
+    // 一律压到 8: 段的间隔只比行大一点，页面才连成一片。
+    /// 顶栏 / 泳道 / 事件轴 之间（以及它们各自到下一段的）底边距。
+    static let teamSectionGap: CGFloat = 8
+    /// 名册组头的上下内边距（原来是 14 / 4 —— 一个组头比一行还高）。
+    static let teamSectionHeaderTop: CGFloat = 8
+    static let teamSectionHeaderBottom: CGFloat = 4
+    /// "另外 N 组 · M 人不需要处理" 那一行合并提示的上下内边距。
+    /// 只画一行提示，比原来每节各画一个组头（32pt × 组数）省得多。
+    static let teamFoldSummaryTop: CGFloat = 8
+    static let teamFoldSummaryBottom: CGFloat = 4
 
     /// 等回执超过这么多小时算**卡住**（红环 + 名单里那句「卡住」）。
     /// 24 的依据: 一单的回执约定是"当天回"，跨夜还没回就已经不是节奏问题了。
     static let teamLaneStuckHours: Double = 24
 
     // MARK: 活动流（2026-12-04 · 第二版：按 boss 的参考图重排）
+    //
+    // ⚠️ **2026-12-07**: boss「事件轴也要同步的调整小一号」—— 整段与名册那批**同一刀**（各 −0.5），
+    //    名册降到 12/11/11/10 之后，事件轴那套 12/10.5 并排着明显大一号，两个列表读起来不像一套表。
+    //    下面五个数就是那一刀，别再散回字面量。
+    /// 时刻（等宽 `9.5` → **9**）。列宽 `teamActivityTimeWidth` 不动 —— 它留的是呼吸，不是字宽。
+    static let teamActivityTimeSize: CGFloat = 9
+    /// 名字（12 medium → **11.5 medium**）。它占的是**名册共用的** `nameColumnWidth`
+    /// （那个列宽按 12 量），所以这里小半号只是多一点余量，不会截断。
+    static let teamActivityNameSize: CGFloat = 11.5
+    /// 标题「干了什么」—— 一行里的主角（12 → **11.5**）。
+    static let teamActivityGoalSize: CGFloat = 11.5
+    /// 附注（结果 / 原因）与中间那个 `·`（10.5 → **10**）。
+    static let teamActivityNoteSize: CGFloat = 10
+    /// 右端结果胶囊里的字（10.5 → **10**，与名册状态胶囊同档）。
+    static let teamActivityPillFontSize: CGFloat = 10
+    /// 段头「事件轴」（11 medium → **10.5**）。
+    static let teamActivityHeaderSize: CGFloat = 10.5
     //
     // 第一版做成了表格（时刻/名字/目标/结果四列 + 分隔线），boss 当场否了:
     // 「和我给的完全不是一个事」「头像也没有，那个小分隔符也没有，状态胶囊也没有」。
