@@ -4,7 +4,7 @@
 不是聊天框。你说「保证 CI 是绿的」，它每天自己去看，回来告诉你哪儿坏了、怎么修，<b>等你点头再动手</b>。</p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.4.10-orange">
+  <img alt="version" src="https://img.shields.io/badge/version-0.4.11-orange">
   <img alt="platform" src="https://img.shields.io/badge/macOS-14.8%2B-blue">
   <img alt="arch" src="https://img.shields.io/badge/arch-arm64-lightgrey">
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-green">
