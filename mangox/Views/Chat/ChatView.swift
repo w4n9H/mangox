@@ -286,6 +286,15 @@ struct ChatView: View {
     /// 换会话、消息变少（压缩 / 清空）时清零 —— 否则"切到一个短会话"会被判成文档塌陷。
     /// ⚠️ 引用盒子：它只在滚动闭包里读写，进 `@State` 本体就会让每次读数都失效一次 body。
     @State private var docPeak = RefBox<CGFloat>(0)
+
+    /// **这一趟跟随什么时候开始的** —— 判"探针有没有在这一趟里报过数"的唯一基准。
+    ///
+    /// 为什么需要它：`lastBottomAt` 只回答"读数有多旧"，而"旧"在静止态是**正常**的
+    /// （没有布局变化，探针本来就不吭声）。真正要分辨的是"这个读数是**上一趟**留下的" ——
+    /// 2026-12-08 白屏现场就是它：切换后 `bottom=712` 是前一个会话的内容底，
+    /// `age=714ms` 看着"还算新"，四条老判据全被它骗过去。
+    /// ⇒ 跟随时序是**事实**（`Date`），不是阈值，别拿 age 猜。
+    @State private var followStartedAt = RefBox<Date?>(nil)
     /// 上一次看到的 `messages.count`（只为"变少"那一判定，见上）。
     @State private var lastMsgCount = RefBox(0)
 
@@ -495,10 +504,17 @@ struct ChatView: View {
     /// - Parameter veto: 每一拍落之前问一句"还要不要落"。`followEpoch` 变化（有更新的一次跟随）
     ///   永远是否决项；调用方再按语义追加：流式跟随要追加 `nearBottom`（P9-#9 上滑阅读不拽回），
     ///   提交那一拍**不加**（我发了消息就要看它和回答，见 `onChange(of: store.messagesRevision)`）。
+    /// - Parameter preferRealAnchor: 每一拍都锚**真实尾块**，不锚末尾哨兵。
+    ///   只有看门狗重试用它 —— 理由见 `needsRetry` 判据 ⑤：哨兵在 `LazyVStack` **外面**，
+    ///   锚它只能吃整栈的高度估算，而估算偏大时落点就在内容**之外**（那片空白里没有任何行
+    ///   会被实例化 ⇒ 读数永远不自我纠正）。锚真实块走的是"把这一块实例化再定位"，不吃估算。
     private func scrollToTail(_ proxy: ScrollViewProxy, origin: String,
+                              preferRealAnchor: Bool = false,
                               veto: @escaping () -> Bool = { true }) {
         followEpoch.value += 1
         let epoch = followEpoch.value
+        // "这一趟从哪一刻开始" —— 探针新鲜度的基准（见 `followStartedAt`）。
+        followStartedAt.value = Date()
         // 流式期尾行在长高，懒栈不肯量它 ⇒ 实体化那一支不适用，锚点见 `followTarget`。
         //
         // ⚠️ **提交那一拍是例外**（2026-11-06 现场实证，`mangox-20261106-084658.log`）：
@@ -513,9 +529,27 @@ struct ChatView: View {
         // 诊断日志: 一次跟随的入口行 —— 谁触发的、当时是什么态。
         // ⚠️ `mat` 是"这一次有没有打算先量尾块"。回车那一刻如果记到 `mat=0 stream=1`,
         //    说明 `beginTurn` 抢在视图滚动之前把 `isStreaming` 置了 true（这就是那道保护失效的证据）。
+        // 诊断（2026-12-08 第三次）：把"正文是不是空的"和"解析出来几个块"分开。
+        // `len` = 第一条 .text 消息的字符数；`md` = 它解析出来的块数。
+        // len>0 而 md=0 ⇒ 解析器/缓存坏了；len=0 ⇒ 正文在加载阶段就丢了。
+        //
+        // ⚠️ 只在**非流式跟随**的拍上算：`projectedChat` 是一次全量分组遍历，
+        //    而 `follow` 每个 chunk 都走这里（长回复几百次）⇒ 挂在热路径上等于给流式
+        //    白加一份 O(消息数) 的工作。`follow` 拍记 `-`。
+        let diagHere = origin != "follow"
+        var mdDiag = "-"
+        if diagHere,
+           let m = store.messages.first(where: { if case .text = $0.content { return true }; return false }),
+           case .text(let s) = m.content {
+            mdDiag = "len=\(s.count)/md=\(MarkdownParser.parseCached(s).count)"
+        }
         Log.scroll("call", ["o": origin, "stream": store.isStreaming ? "1" : "0",
                             "mat": materializeCandidate == nil ? "0" : "1",
                             "msgs": "\(store.messages.count)",
+                            // 2026-12-08 诊断：`msgs` 与 `blocks` 拉开就能二分出问题在哪一半 ——
+                            // 24 条消息只出 2 个块 = 折叠把正文吃了；块数正常而 doc 矮 = 渲染失败。
+                            "blocks": diagHere ? "\(projectedChat.blocks.count)" : "-",
+                            "md": mdDiag,
                             "near": nearBottom ? "1" : "0",
                             "vp": String(format: "%.0f", viewportHeight)])
         // ⚠️ 这里**试过**在初屏第一拍之前先 `nudgeForRealLayout()`（为了省掉下面那次
@@ -527,12 +561,21 @@ struct ChatView: View {
         for (i, delay) in Self.followBeats.enumerated() {
             // 第一拍**先试**把最后一块量出来，其余各拍按 `followTarget` 选锚点。
             // ⚠️ 这里只是候选：真正记账在 `tap` 里、veto 之后（见 `ChatTailLedger`）。
-            let target = AnyHashable(Self.followTarget(origin: origin, isStreaming: store.isStreaming))
+            //
+            // `preferRealAnchor`（看门狗重试）时**每一拍都锚真实尾块** —— 锚哨兵吃整栈估算，
+            // 估算偏大就落在内容之外；锚真实块会把那一块实例化再定位，不吃估算。
+            let realTail = preferRealAnchor ? materializeTarget : nil
+            let target: AnyHashable = realTail
+                ?? AnyHashable(Self.followTarget(origin: origin, isStreaming: store.isStreaming))
             // 同一次调用里的每一拍是**同一件事**，所以只认 epoch 与本拍的 veto
             let tap = {
                 guard epoch == followEpoch.value, veto() else { return }
-                let candidate = i == 0 ? materializeCandidate : nil
-                let materialize = tailLedger.candidate(candidate, allowed: true)
+                // 重试那一趟不受账本约束：账本记的是"这个块量过"，而重试要的正是**再量一次**
+                // —— 上一次量出来的位置是错的，跳过它就等于跳过唯一的纠正机会。
+                let candidate = preferRealAnchor ? materializeTarget
+                    : (i == 0 ? materializeCandidate : nil)
+                let materialize = preferRealAnchor ? candidate
+                    : tailLedger.candidate(candidate, allowed: true)
                 // 静止态（初屏 / 换会话 / 回合落定）：先锚真实行把高度量出来，
                 // 其余各拍锚哨兵落到真底。顺序反了 = 白屏（0.1.30 实测 y=50719 纯白）。
                 proxy.scrollTo(materialize ?? target, anchor: .bottom)
@@ -575,6 +618,10 @@ struct ChatView: View {
             let gap = s.doc - s.y - s.vp
             let bottom = lastBottomY.value
             let age: Double? = lastBottomAt.value.map { Date().timeIntervalSince($0) * 1000 }
+            // `fresh` 只进日志、**不进判据**（2026-12-08 教训：健康态下探针位置没变就不报数，
+            // 所以"这一趟没报过"在健康屏上也遍地都是 —— 拿它定罪会制造重试风暴，比原来更糟）。
+            let startedAt = followStartedAt.value
+            let fresh = lastBottomAt.value.map { at in startedAt.map { at >= $0 } ?? false } ?? false
             guard ChatFollowWatchdog.needsRetry(doc: s.doc, vp: s.vp, gap: gap,
                                                 bottom: bottom, probeAgeMs: age,
                                                 peak: docPeak.value) else { return }
@@ -582,11 +629,18 @@ struct ChatView: View {
                                  "doc": String(format: "%.0f", s.doc),
                                  "gap": String(format: "%.0f", gap),
                                  "band": String(format: "%.0f", s.vp - bottom),
+                                 "fresh": fresh ? "1" : "0",
                                  "peak": String(format: "%.0f", docPeak.value)])
-            // 白屏 / 欠冲（内容底探针**从没**报过数）⇒ 再走 `scrollToTail` 是白跑：落点没变，
+            // 白屏 / 欠冲（内容底探针**这一趟没报过数**）⇒ 再走 `scrollToTail` 是白跑：落点没变，
             // 位移不变 ⇒ 不触发布局 ⇒ 没有任何行被实例化（2026-11-27 实测：五拍 `y` 恒为
             // 104453）。这种形态下先补一次**真滚动**（`nudgeForRealLayout`，就是"滚一下滚轮"
             // 那件事），把视口**挪开**再落。
+            //
+            // ⚠️ 2026-12-08 把条件从 `age == nil` 放宽到 `!fresh`：那次现场探针**报过**，
+            //    只是报的是切换前那个会话的 712（`age` 才 714ms，看着"还算新"）⇒ 老条件
+            //    一次都没成立，视口就钉在 23680 的空白里。`fresh` 认的是"这一趟量的"，
+            //    静止态那些"旧但正常"的读数不会被它误伤（它们 age 大、但 fresh 真假无关 ——
+            //    这里只在**已经判了要重试**之后才补这一下，不会自己把健康的屏拽一下）。
             // ⚠️ 别用 `doc0 == doc1` 判"这一下没用"—— 实测（11:51 那次）`doc0 == doc1 == 40192`
             //    而紧接着的 `scrollToTail` 一把把文档高量成 137922 并落到真底。挪开的那几屏
             //    已经让行实例化了，只是**当帧还没回写**。所以这里只记数、不判断、不提前 return。
@@ -595,7 +649,10 @@ struct ChatView: View {
                                             "doc0": String(format: "%.0f", hit.before),
                                             "doc1": String(format: "%.0f", hit.after)])
             }
-            scrollToTail(proxy, origin: "retry", veto: veto)
+            // 重试这一趟**只锚真实尾块** —— 上一次落进空白，就是因为哨兵吃的是整栈估算；
+            // 再锚一次哨兵等于把同一个错数算第二遍（2026-12-08 现场：五拍全锚哨兵，
+            // `y` 一路 2074 → 4459 → 23680，每一步都踩在估算上）。
+            scrollToTail(proxy, origin: "retry", preferRealAnchor: true, veto: veto)
             armRetry(proxy, step: step + 1, veto: veto)
         }
     }
@@ -682,6 +739,11 @@ struct ChatView: View {
             } else {
                 f["void"] = (age ?? -1) > 400 ? "1" : "na"
             }
+            // 这一趟跟随里探针报过数没有 —— 与 `void` 正交的一条：`void=0` 也可能是
+            // **上一趟**留下的正数（2026-12-08 白屏现场正是 `void=0` + `bottom=712`）。
+            let startedAt = followStartedAt.value
+            f["fresh"] = (lastBottomAt.value.map { at in startedAt.map { at >= $0 } ?? false } ?? false)
+                ? "1" : "0"
             // 启动页第 5 行（对话记录）的完成判据 = **这一屏真的贴底、而且有内容**。
             //
             // ⚠️ 复用看门狗那两个读数（`gap` + `void`），不另起一套"窗口出现就算好"：
@@ -701,6 +763,11 @@ struct ChatView: View {
             f["probe"] = "na"
         }
         Log.scroll("beat", f)
+        // 诊断（2026-12-08）：每次换会话的末拍把文档树数量一遍 ——
+        // 白屏到底是"视口里没视图"还是"有视图没画"，只有这一条能分。
+        if origin.hasPrefix("switch-conv"), anchor == "-" {
+            scrollMetrics.dumpDocumentTree(origin)
+        }
     }
 
     /// 滚动列 = ScrollView (拆子表达式, 防 type-check 超时)。
@@ -780,7 +847,41 @@ struct ChatView: View {
             //    这里的复核拍作废（2026-11-06 实证），两条必须合并成一拍。
             // 看门狗基准必须跟着换：新会话往往比旧会话短 ⇒ 留着旧峰值会把"短"判成"塌了"。
             docPeak.value = 0
+            // ⭐ 探针读数**也必须作废** —— 它是**上一个会话**的内容底（2026-12-08 定案）。
+            //
+            // 不清的话，`lastBottomY/lastBottomAt` 就把"上一个会话底在哪"当成"这个会话底在哪"：
+            //   · 判据 ④ 的前置 `probeAgeMs == nil` 永远不成立（探针报过，只是替别人报的）；
+            //   · 判据 ③ 要求 `bottom < 0.75 × vp`，而旧值常常正好落在 0.75 之上
+            //     （现场 712 / 825 = 0.86）；
+            //   ⇒ 四条判据被同一个旧数一起躲开 ⇒ **永不自我纠正**。
+            //
+            // 现场（`mangox-20261208-101900.log`）：切到 24 条消息那个会话后
+            // `bottom=712` 一路不动、`age` 从 88 涨到 714，而 `doc` 被估成 24481
+            // （真实 ~6346）⇒ `y=23680` 处整片底色。当时屏幕侧栏/输入框全正常，只有消息区空。
+            //
+            // ⚠️ 清成 `nil` 而不是 `0`：`0` 是"量到 0"的副作用值，`nil` 是明写的"没有有效读数"
+            //    （同 `lastBottomAt` 初值的注释）。清完之后若新会话真滚到底，探针会**重新**
+            //    实例化并报一次数 ⇒ ④ 自动收手，不需要额外的判据。
+            lastBottomY.value = 0
+            lastBottomAt.value = nil
             requestFollow(proxy, origin: "switch-conv")
+        }
+        // ⭐ 2026-12-08：内容**落地**那一刻再定位一次。
+        //
+        // `loadMessagesForSwitch` 未命中缓存时先把 `messages` 置空、后台 decode 完再整批替换
+        // （P10.5 先切再渲染）⇒ 换会话那拍 `scrollToTail` 跑在**空态**上，落点是空态的底、
+        // 懒栈也还没有行。等内容到位，树换了身份（见 `messageBlocks` 的 `.id`）⇒ 滚动位置
+        // 一起没了。这里补一次，让"落地之后"那一棵树重新落底 —— 否则它会停在顶部。
+        //
+        // ⚠️ 只在**空 → 非空**这一沿动作。非空 → 非空（流式追加 / 工具行）归 `messagesRevision`
+        //    那条，这里再发一次就是抢它的 epoch。
+        .onChange(of: store.messages.isEmpty) { _, isEmpty in
+            guard !isEmpty else { return }
+            // 与换会话同理：新内容 ⇒ 旧峰值 / 旧探针读数全部作废。
+            docPeak.value = 0
+            lastBottomY.value = 0
+            lastBottomAt.value = nil
+            requestFollow(proxy, origin: "content-landed")
         }
         .onChange(of: store.messagesRevision) { _, _ in
             // 流式 chunk 高频到达, 同帧多次触发会报 "update multiple times per frame";
@@ -1268,6 +1369,26 @@ struct ChatView: View {
         .padding(.vertical, Tune.chatVPadding)
         .frame(maxWidth: Tune.chatColumnWidth, alignment: .leading)  // 内容 + 2×水平内边距, 与 Composer 内容宽同源 (Tune.chatContentWidth)
         .frame(maxWidth: .infinity, alignment: .center)
+        // ⭐ 2026-12-08：内容树的身份 = **哪个会话** × **内容在不在**。
+        //
+        // 治的是 `LazyVStack` 的**低估**：它对未实例化的行只能给估算高，而我们落底是
+        // `scrollTo` **直接跳过去**的 ⇒ 中间那些行一辈子不被实例化 ⇒ 估算永不自我纠正。
+        // 现场（`mangox-20261208-121913.log`，24 条消息 = 6 正文 8500 字 + 8 思考 + 10 工具，
+        // 投影出 18 块）：`doc=1142`、`y=317`（= 上限，滚轮滚不动）、而**只有末尾那块
+        // 「📁 新目录」被实例化**（它自己就 ~1100pt）—— 1142 ≈ 那一块 + 块距，其余 17 块
+        // 按 0 算。`gap=0` / `void=0` 那些判据在低估的文档上照样成立，于是四条一起假绿。
+        // ⚠️ `nudgeForRealLayout` 救不了这种：内容被判定比视口还矮 ⇒ **没有可滚的行程** ⇒
+        //    挪不动 ⇒ 一行都实例化不出来（现场 `retry-forced doc0=1142 doc1=1142`，五拍一样）。
+        //
+        // 唯一的解法是**换一层身份、让懒栈从零重量一遍**，而且要在**内容真的到位之后**那一下
+        // 才量 —— 光靠会话 id 不够：replay 未命中时 `loadMessagesForSwitch` 先把 `messages`
+        // 置空（P10.5 先切再渲染），身份在**空态**就建好了，内容随后才落地 ⇒ 量得太早。
+        // ⇒ 把"空 / 非空"编进身份：空态建一次、落地再建一次，第二次才带着 18 块量。
+        // 这也解释了"切走再切回就好"—— 那一次恰好赶在内容到位之后（或是缓存命中，没有空态那一段）。
+        //
+        // ⚠️ 身份只许编「会话 id」和「空/非空」这两件，**不许绑 `messages.count`** ——
+        //    绑了就是流式每追加一条把整棵树重建一遍（每 chunk 141ms 起）。
+        .id("\(store.selectedConversationId?.uuidString ?? "nil")#\(store.messages.isEmpty ? "e" : "n")")
         .animation(CodexTheme.animMessage, value: store.messages.count)
     }
 }
@@ -1284,6 +1405,34 @@ final class ChatScrollMetrics {
     func snapshot() -> (y: CGFloat, doc: CGFloat, vp: CGFloat)? {
         guard let sv = scrollView, let doc = sv.documentView else { return nil }
         return (sv.contentView.bounds.origin.y, doc.frame.height, sv.contentView.bounds.height)
+    }
+
+    /// **诊断专用**（2026-12-08）：把文档视图树"视口里有多少东西"数出来。
+    ///
+    /// 为什么需要它：白屏时 `doc` 有高度（1142pt）、`gap` 也不为 0，但屏幕是白的 ——
+    /// 几何读数分不出「内容真的不在」和「内容在但没画」。这一条数的是**视图**：
+    ///   · `inView = 0` ⇒ 视口里一个子视图都没有 = 真的空；
+    ///   · `inView > 0` 但有内容看不见 ⇒ 画了不显（颜色/裁切/不透明度）。
+    /// ⚠️ 递归只走 4 层：SwiftUI 的中间层很深，全走会把日志写成树。
+    func dumpDocumentTree(_ tag: String) {
+        guard let sv = scrollView, let doc = sv.documentView else { return }
+        let visible = sv.contentView.bounds
+        var total = 0, inView = 0
+        func walk(_ v: NSView, _ depth: Int) {
+            total += 1
+            let r = v.convert(v.bounds, to: doc)
+            if r.intersects(visible), r.width > 1, r.height > 1 { inView += 1 }
+            guard depth < 4 else { return }
+            for s in v.subviews { walk(s, depth + 1) }
+        }
+        for s in doc.subviews { walk(s, 1) }
+        Log.scroll("tree", ["tag": tag,
+                            "docH": String(format: "%.0f", doc.frame.height),
+                            "sub": "\(doc.subviews.count)",
+                            "views": "\(total)",
+                            "inView": "\(inView)",
+                            "clipY": String(format: "%.0f", visible.origin.y),
+                            "clipH": String(format: "%.0f", visible.height)])
     }
 
     /// 白屏的**唯一有效动作**: 替用户滚一下（就是档案里那个"滚轮救回来"的外力）。

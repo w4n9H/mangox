@@ -221,11 +221,58 @@ if ! has_code mangox/Views/Chat/ChatView.swift 'projectedChat\.blocks\.last\.map
     exit 1
 fi
 if ! grep -A20 -E 'for \(i, delay\) in Self\.followBeats\.enumerated\(\)' mangox/Views/Chat/ChatView.swift \
-        | grep -cE 'let candidate = i == 0 \? materializeCandidate : nil' >/dev/null; then
+        | grep -cE 'i == 0 \? materializeCandidate : nil' >/dev/null; then
     echo "FAIL - 「滚到底」的节拍没有分两段 (followBeats 循环里第一拍必须取 materializeCandidate)" >&2
     echo "       顺序反了 = 每一拍都按虚高文档落点 = 白屏; 只改注释不算, 这门看的是真源码" >&2
     exit 1
 fi
+# ③e-2 看门狗重试那一趟必须**每拍都锚真实尾块**（不走哨兵）。
+#     2026-12-08 现场：白屏那次四拍全部锚哨兵，`y` 一路 2074 → 4459 → 23680，
+#     每一步都踩在整栈估算上；估算偏大 3.8 倍（24481 vs 真实 ~6346）⇒ 视口停在内容之下，
+#     而重试如果还锚哨兵，等于把同一个错数算第二遍 ⇒ 永远爬不出来。
+#     ⚠️ 这条也只认源码事实：两种写法都编译得过、没有任何数值会变。
+if ! grep -A20 -E 'for \(i, delay\) in Self\.followBeats\.enumerated\(\)' mangox/Views/Chat/ChatView.swift \
+        | grep -cE 'preferRealAnchor \? materializeTarget' >/dev/null; then
+    echo "FAIL - 重试那一趟没有改锚真实尾块 (preferRealAnchor 必须取 materializeTarget)" >&2
+    echo "       锚哨兵吃整栈估算 ⇒ 落点可能整片在内容之外, 重试再锚一次哨兵 = 同一个错数算两遍" >&2
+    exit 1
+fi
+# ③h 换会话必须**作废探针读数** —— 否则上一个会话的 `bottom` 会把四条判据一起躲开。
+#     2026-12-08 定案（`mangox-20261208-101900.log`）：切到 24 条消息那个会话后
+#     `bottom=712`（= 0.86 × 825）一路不动、`age` 从 88 涨到 714，而 `doc` 被估成 24481
+#     （真实 ~6346）⇒ `y=23680` 处整片底色，侧栏/输入框全正常，只有消息区零墨迹。
+#     四条判据为什么一起漏：④ 的前置是 `probeAgeMs == nil`（探针报过，只是替别人报的）；
+#     ③ 要求 `bottom < 0.75 × vp`，而 0.86 正好在阈值之上；①② 本来就接不住估算底。
+#     ⚠️ 源码事实门：那两条赋值编译得过、也没有任何数值会变，只能扫源码。
+if ! grep -A30 -E 'onChange\(of: store\.selectedConversationId\)' mangox/Views/Chat/ChatView.swift \
+        | grep -cE 'lastBottomAt\.value = nil' >/dev/null; then
+    echo "FAIL - 换会话没有作废探针读数 (onChange(selectedConversationId) 里必须有 lastBottomAt.value = nil)" >&2
+    echo "       留着上一个会话的 bottom ⇒ 判据 ③④ 的前置被同一个旧数躲开 ⇒ 白屏永不自我纠正" >&2
+    exit 1
+fi
+
+# ③i 内容树的身份必须**同时**编「哪个会话」和「内容在不在」，且落地那一刻要再定位一次。
+#     治的是 `LazyVStack` 的**低估**：未实例化的行它只能给估算高，而落底是 `scrollTo`
+#     **直接跳过去**的 ⇒ 中间那些行一辈子不被实例化 ⇒ 估算永不自我纠正。
+#     现场（2026-12-08 `mangox-20261208-121913.log`）：24 条消息投影出 18 块，`doc=1142`、
+#     `y=317`（= 上限，滚轮滚不动，boss 原话「滚轮没用」），屏幕只剩末尾那块「新目录」
+#     （≈1100pt，与 1142 之差正好是块距）⇒ 其余 17 块按 0 算。
+#     ⚠️ `nudgeForRealLayout` 治不了低估：内容被判定比视口矮 ⇒ 没有可滚行程 ⇒ 挪不动
+#        （现场 `retry-forced doc0=1142 doc1=1142`，五拍同一个数）。
+#     ⚠️ 身份**不能**只绑会话 id —— P10.5「先切再渲染」未命中缓存时先把 `messages` 置空，
+#        身份在空态就建好了、内容随后才落地 ⇒ 量得太早。也**不能**绑 `messages.count`
+#        （流式每追加一条重建整棵树）。两处写法都编译得过、数值不变 ⇒ 只能扫源码事实。
+if ! grep -cE 'isEmpty \? "e" : "n"' mangox/Views/Chat/ChatView.swift >/dev/null; then
+    echo "FAIL - 内容树身份没编「空/非空」 (messageBlocks 的 .id 必须随 messages.isEmpty 变)" >&2
+    echo "       replay 未命中时先空态后落地 ⇒ 懒栈在空态就建好了, 落地后不再重量 ⇒ 低估白屏" >&2
+    exit 1
+fi
+if ! grep -cE 'onChange\(of: store\.messages\.isEmpty\)' mangox/Views/Chat/ChatView.swift >/dev/null; then
+    echo "FAIL - 内容落地那一下没有重新落底 (缺 onChange(of: store.messages.isEmpty))" >&2
+    echo "       身份换了 ⇒ 滚动位置一起没了 ⇒ 新树停在顶部" >&2
+    exit 1
+fi
+
 # ③f 流式期的锚点必须是**懒栈的孩子**（流式指示器），不能是末尾哨兵。
 #     哨兵 `tailAnchor` 是 `LazyVStack` 的**兄弟** ⇒ `scrollTo` 只能吃"整条懒栈的总高估算"；
 #     指示器在懒栈**里面** ⇒ `scrollTo` 会为它把前面的行实例化出来，落点用的是**量出来的**高度。
