@@ -1486,6 +1486,28 @@ enum Copy {
 
     // Composer
     static var composerPlaceholder: String { L("给 MangoX 发消息…") }
+
+    // MARK: - 2026-12-09: 手动压缩上下文
+
+    /// `+` 菜单里的那一项。措辞刻意用「压缩**上下文**」而不是「压缩」——
+    /// 后者在这个 App 里会跟「图片压缩」「zip」混。
+    static var compactMenuTitle: String { L("压缩上下文") }
+    /// 菜单项的 tooltip：说清"它会干什么"和"它不会干什么"。
+    /// 实测（2026-12-09）：24 条会话 7.5s、159 条 16s，摘要用的是**会话当前模型**。
+    static var compactMenuHelp: String {
+        L("把较早的对话换成一份摘要，腾出上下文窗口。原文不会从会话记录里消失，只是模型不再看到。大约要 10~30 秒。")
+    }
+    /// 回合在跑时那一项为什么不能点（灰条的说明，别让"灰"变成"坏了"）。
+    /// ⚠️ 它必须拼进**菜单标题**里：`Menu` 只装 Button/Toggle/Picker/Link，装不下说明行，
+    ///    而 `.help` 在菜单项上不显示 —— 这是唯一能说清"为什么灰"的位置。
+    static var compactMenuTitleBlocked: String { L("压缩上下文 · 等这一轮结束") }
+    /// 压缩中（已在跑）时那一项的标题 —— 和上一句分开：原因不同，别用一句糊过去。
+    static var compactMenuTitleBusy: String { L("压缩上下文 · 正在压缩…") }
+    /// 输入卡在压缩中整块变成状态区时的主文案。
+    static var compactingTitle: String { L("正在压缩上下文") }
+    /// 副文案：给一个时间预期。实测最慢 16s，所以写 10~30 秒是**保守的上界**，
+    /// 不是"预计"——用户对等待的容忍来自"有没有底"。
+    static var compactingHint: String { L("大约 10~30 秒，草稿会留着") }
     // ⚠️ 必须是 `static var` + `L()`: 若写成 `static let`，取词只在**首次访问**时发生，
     //    之后切语言这两个 pill 就冻在旧语言里（本地化门 ②「冻结取词」要红的那一类）。
     /// 无项目会话在 pill 上的名字（2026-11-26 boss：`没绑定项目的会话记得要区分一下`）。

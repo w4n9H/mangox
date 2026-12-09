@@ -1806,7 +1806,10 @@ struct MessageBlockView: View {
                              })
         case .plan(let q):
             PlanQuestionCardView(question: q)
-        case .compaction(let before, let after, let reason):
+        case .compaction(let before, let after, let reason, _):
+            // 第 4 位（`firstKeptEntryID`）**渲染侧暂时不用** —— 分界线还是按时间画。
+            // 它存在的意义是以后把线对齐到真实切点、并回 JSONL 捞 summary（见 MessageModels）。
+            // ⚠️ 别顺手把它删成 `_` 之外的写法：`_` 在这里是**明确的"知道但不用"**。
             compactionMarker(before: before, after: after, reason: reason)
         }
     }

@@ -58,7 +58,8 @@ extension SmokeMain {
         check(runs(c).count == 2, "T-TOOLRUN 计划卡切段")
         let d = [toolMsg("a1"),
                  ChatMessage(role: .system,
-                             content: .compaction(tokensBefore: 10, tokensAfter: 5, reason: "manual")),
+                             content: .compaction(tokensBefore: 10, tokensAfter: 5,
+                                                  reason: "manual", firstKeptEntryID: nil)),
                  toolMsg("b1")]
         check(runs(d).count == 2, "T-TOOLRUN 压缩标记切段")
 

@@ -3463,6 +3463,69 @@ final class PiRpcTransport: AgentTransport {
         sendCommand(["type": "abort"])
     }
 
+    /// 2026-12-09: 手动压缩上下文 (pi `compact`)。
+    ///
+    /// ── 实测（2026-12-09，副本会话，`/tmp/pi-compact-test`）──
+    /// | 用例 | 会话 | 结果 | 耗时 |
+    /// |------|------|------|------|
+    /// | 正常 | 24 条 / 328KB | 70,346 → 30,657，`firstKeptEntryId=7b95e443` | 7.5s |
+    /// | 正常 | 159 条 / 699KB | 80,494 → 20,686 | 16.0s |
+    /// | 压完再压 | 同上 | `Already compacted` | 0.0s |
+    /// | 会话太短 | 5 条 / 11KB | `Nothing to compact (session too small)` | 0.0s |
+    /// | 摘要模型欠费 | — | `Summarization failed: 402: {...原始 JSON...}` | 1.3s |
+    ///
+    /// ⚠️ **pi 侧会先 `abort()` 当前回合**（`agent-session.js:2336`）—— 所以调用方必须在
+    ///    回合在跑时就把入口禁掉，别指望这边兜（Store 侧另有一道守卫，见 `compactContext`）。
+    /// ⚠️ 成功/失败/中止**三条路都会发 `compaction_end`**（实测），UI 的压缩态由那条事件收尾；
+    ///    这里不发任何 UI 事件，只把 response 的**错误**翻译成人话回给 delegate。
+    ///    真正的数据更新（常驻分界线 / 底栏百分比）走 `.contextCompacted`，不在这里另造一份。
+    /// ⚠️ 摘要是**用会话当前模型**跑的：额度/限流/模型下线 ⇒ 压缩直接失败。所以错误里
+    ///    会带原始上游 JSON（402 那种），必须截断后再上屏，别把 JSON 糊到用户脸上。
+    func compactContext(customInstructions: String?) {
+        ensureProcessForCwd()
+        guard process != nil else {
+            delegate?.transport(self, didFailCompaction: L("引擎没起来，压缩要连上它才能跑"))
+            return
+        }
+        var cmd: [String: Any] = ["id": "req-\(nextRequestId())", "type": "compact"]
+        if let customInstructions, !customInstructions.isEmpty {
+            cmd["customInstructions"] = customInstructions
+        }
+        // 记下请求 id：成功**不在这里发声**（`compaction_end` 那条事件才是权威，
+        // 它同时负责常驻标记与底栏百分比），只有失败要从 response 里翻译出来。
+        compactRequestId = cmd["id"] as? String
+        sendCommand(cmd)
+    }
+
+    /// 失败文案的**唯一翻译点** —— 纯函数，冒烟直接喂字符串断言（见 T-COMPACT）。
+    ///
+    /// 三种形态实测过（2026-12-09）：
+    ///  · `Already compacted` —— 压完没聊新内容又按了一次，**手动入口的高频第一击**
+    ///  · `Nothing to compact (session too small)` —— 会话太短
+    ///  · `Summarization failed: 402: {"type":"insufficient_balance_error",...}` —— 摘要模型不可用
+    ///
+    /// ⚠️ 认不出的错误**原样带出去**（剥掉 pi 的两层前缀、截断到 200 字），不许统一成
+    ///    "压缩失败" —— 那句等于没说话，用户没法据此判断该去充值还是该少压几次。
+    /// ⚠️ `Compaction failed: ` / `Summarization failed: ` 是 pi 自己会叠上去的前缀，
+    ///    而 MangoX 这边还要再包一层「压缩失败：」⇒ 不剥就是三层，实测过那个观感。
+    nonisolated static func compactionErrorText(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Compaction failed: ", "Summarization failed: "] where s.hasPrefix(prefix) {
+            s.removeFirst(prefix.count)
+        }
+        if s.hasPrefix("Already compacted") {
+            return L("刚压缩过，还没有新内容可压 —— 聊几句再来")
+        }
+        if s.hasPrefix("Nothing to compact") {
+            return L("这个会话还太短，不用压缩")
+        }
+        if s.contains("insufficient_balance") || s.contains("insufficient_quota") || s.contains("402") {
+            return L("摘要用的模型额度不够了，压缩没法跑 —— 去设置里看下那个模型的余额")
+        }
+        // 原始串可能是整段上游 JSON：截断，但保留"这是个什么错"的头一段。
+        return String(s.prefix(200))
+    }
+
     func respondToPermission(toolId: UUID, decision: PermissionDecision) {
         guard let idx = pendingApprovals.firstIndex(where: { $0.toolUUID == toolId }) else { return }
         let pending = pendingApprovals.remove(at: idx)
@@ -3700,6 +3763,9 @@ final class PiRpcTransport: AgentTransport {
 
     private var exportPending = false
     private var exportWatchdog: Task<Void, Never>?
+    /// 在途的手动压缩请求 id（见 `compactContext`）。成功不靠它收尾 —— 只用来把
+    /// `response.success == false` 翻成人话；收到任何一条 response 就清掉。
+    private var compactRequestId: String?
 
     /// pi export_html: 进程不活则临时拉起 (调用方需先下发会话绑定/cwd)。
     /// 响应或 15s 超时后经 didFinishExportHTMLPath 上报, 空闲态随手拆进程。
@@ -4957,6 +5023,18 @@ final class PiRpcTransport: AgentTransport {
             if !turnActive { teardownProcess() }
             return
         }
+        // 2026-12-09: 手动压缩的**失败**必须在那道"失败静默"之前拦下来 —— 它跟
+        // "模型不存在"那种背景噪声不是一回事：用户刚按了按钮，在等结果，沉默等于坏了。
+        // 成功**不在这里发声**：`compaction_end` 才是权威（它同时落常驻分界线与底栏百分比），
+        // 这里再发一次等于同一件事两个真源。
+        if command == "compact" {
+            compactRequestId = nil
+            if dict["success"] as? Bool != true {
+                let raw = dict["error"] as? String ?? ""
+                delegate?.transport(self, didFailCompaction: Self.compactionErrorText(raw))
+            }
+            return
+        }
         guard dict["success"] as? Bool == true else { return }   // 失败静默 (如模型不存在)
         let data = dict["data"] as? [String: Any] ?? [:]
         switch command {
@@ -5065,8 +5143,12 @@ final class PiRpcTransport: AgentTransport {
         let before = result["tokensBefore"] as? Int ?? 0
         // reason 缺失时给空串而不是猜 "threshold": 标记上"不知道谁触发的"是诚实,
         // 猜成自动压缩则是编事实 (它可能来自我们以后要加的手动入口)。
+        // 2026-12-09: 手动入口已经有了 —— 实测 pi 给的 reason 就是 `manual`, 三个文案齐了。
+        // 切点 (`firstKeptEntryId`, 8 位短 id) 一起带走: 它是以后把界面分界线对齐到真实
+        // 位置、并回查那条 summary 的唯一钥匙。缺了就 nil, 渲染侧按"不知道切点"处理。
         emit(.contextCompacted(tokensBefore: before, tokensAfter: after,
-                               reason: dict["reason"] as? String ?? ""))
+                               reason: dict["reason"] as? String ?? "",
+                               firstKeptEntryID: result["firstKeptEntryId"] as? String))
     }
 
     /// message_update 顶层累计 usage → usageTick (500ms 节流)。

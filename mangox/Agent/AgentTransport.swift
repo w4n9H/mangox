@@ -45,7 +45,14 @@ enum AgentEvent {
     /// **刻意是 String 不是枚举**: 这是第三方契约值, pi 加第四种原因时, 枚举要么 decode 失败
     /// 把整条事实丢掉, 要么得写自定义容错; 而 UI 只需要分辨「用户手动」与「引擎自动」两档 ——
     /// 把判据放在渲染期, 不认识的原因也能照实保留下来。
-    case contextCompacted(tokensBefore: Int, tokensAfter: Int, reason: String)
+    /// `firstKeptEntryID` = pi 的**切点**（`firstKeptEntryId`，8 位短 id，指向保留段的起点）。
+    /// 2026-12-09 实测：压缩后 `get_messages` 的 projection 从 159 条掉到 50 条，第 [1] 条
+    /// `role` 变成 `compactionSummary` —— 而 MangoX 本地历史**一条不少**。
+    /// ⇒ 存它不是为了现在画图（现在按时间画就够），是为了**以后能把界面上的分界线对齐到
+    /// 真实切点**、并据此回 JSONL 里捞出那条 summary（`summary` 刻意不存，见 `MessageModels`）。
+    /// 老数据/老引擎给不出时为 nil，渲染侧要能容忍。
+    case contextCompacted(tokensBefore: Int, tokensAfter: Int, reason: String,
+                          firstKeptEntryID: String?)
     /// 引擎**正常收尾却一个字节都没产出** —— 一整个回合没有正文 / 思考 / 工具卡。
     ///
     /// 2026-10-21 实测（不是推断）: 定时任务 pin 的模型已从模型表下线 ⇒ pi 只 warn 一句
@@ -110,6 +117,15 @@ protocol AgentTransport: AnyObject {
     /// P6.2.3: 导出会话 HTML (pi export_html; 进程不活则临时拉起)。
     /// 完成后经 delegate didFinishExportHTMLPath 上报 (path nil = 失败)。
     func exportHTML(outputPath: String)
+    /// 2026-12-09: 手动压缩上下文 (pi `compact`)。
+    ///
+    /// ⚠️ pi 收到它**第一件事是 abort 当前回合**（`agent-session.js:2336`）⇒ 调用方必须在
+    ///    回合在跑时把入口禁掉。Store 侧另有一道守卫（`ChatStore.compactContext`）——
+    ///    两道都要："按钮灰了"和"发不出去"是两件事。
+    /// 失败经 delegate `didFailCompaction` 上报；成功什么都不发 —— `compaction_end`
+    /// 事件自己会把常驻分界线、横幅、底栏百分比全部带出来。
+    /// - Parameter customInstructions: v1 恒 nil（pi 支持一句"重点保留什么"，先留口子）。
+    func compactContext(customInstructions: String?)
     /// P6.3.1: 显式会话文件路径绑定 (优先于 UUID 派生路径; 侧问 fork 产物专用,
     /// 产物文件名 = <时间戳>_<uuid>.jsonl, 无法派生, 只能回读)。
     func updateSessionFilePath(_ path: String?)
@@ -245,6 +261,13 @@ protocol AgentTransportDelegate: AnyObject {
     func transport(_ transport: any AgentTransport, didFinishExportHTMLPath path: String?)
     /// P6.3.1: fork 产物路径回读 (get_state.sessionFile)。nil = 回读失败 (进程退出前未拿到)。
     func transport(_ transport: any AgentTransport, didReadSessionFile path: String?)
+    /// 2026-12-09: 手动压缩上下文**失败**（`compact` 的 response.success == false）。
+    ///
+    /// 成功**不走这里** —— 那是 `AgentEvent.contextCompacted` 的活（它同时落常驻分界线
+    /// 与底栏百分比）。分成两条是因为它们的消费者不同：成功要改会话数据，失败只要一句话。
+    /// text 已经过 `PiRpcTransport.compactionErrorText` 翻译（剥前缀 / 认得出的给中文 /
+    /// 认不出的截断保留原样），UI 直接上屏，别再包一层"压缩失败："。
+    func transport(_ transport: any AgentTransport, didFailCompaction text: String)
     /// P12.1a: 引擎启动失败 (spawn 后一直无上行, 或启动即退出)。
     /// **非会话归属** —— 引擎能不能起来是全局事实, 探测实例与池实例都会走这里;
     /// diagnosis 已拼好 (退出码 / stderr 尾部 / 找过的二进制路径), 供 UI 原样展示。
@@ -258,6 +281,8 @@ extension AgentTransportDelegate {
     func transport(_ transport: any AgentTransport, didReportModels: [AgentModelInfo]) {}
     func transport(_ transport: any AgentTransport, didReportSessionStats stats: SessionStats) {}
     func transport(_ transport: any AgentTransport, didFinishExportHTMLPath path: String?) {}
+    /// 2026-12-09: 手动压缩失败（Mock 无进程 ⇒ 默认空实现）。
+    func transport(_ transport: any AgentTransport, didFailCompaction text: String) {}
     func transport(_ transport: any AgentTransport, didReadSessionFile path: String?) {}
     func transport(_ transport: any AgentTransport, didFailEngineWithDiagnosis diagnosis: String) {}
 }
@@ -276,6 +301,8 @@ extension AgentTransport {
     func shutdown() {}
     /// HTML 导出 (Mock 无进程, 空实现; 真实路径由 PiRpcTransport 实现)。
     func exportHTML(outputPath: String) {}
+    /// 2026-12-09: 手动压缩 (Mock 无进程, 空实现; 冒烟用 MockTransport 覆盖并记录)。
+    func compactContext(customInstructions: String?) {}
     /// P6.3.1: 显式会话文件绑定 (Mock 无进程, 空实现)。
     func updateSessionFilePath(_ path: String?) {}
     /// P6.3.1: fork 会话 (Mock 无进程, 空实现)。

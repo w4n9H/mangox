@@ -58,6 +58,39 @@ struct ChatComposer: View {
     ///    pill 仍然写着「选择项目」（2026-11-26 实拍）。
     private var currentProject: ProjectGroup? { store.activeProject }
 
+    /// 2026-12-09: 当前选中会话**正在压缩上下文**。
+    ///
+    /// ⚠️ 判据取自 `store.compactingSessions`（按会话记），**不是** `runtimePhase == .compacting`：
+    ///    后者是单值、只服务当前选中会话 —— A 在压、切到 B，B 会被误判成"压缩中"，
+    ///    而切回 A 时又会漏掉。压缩与切会话是可以同时发生的（实测压缩最长 16s）。
+    private var isCompacting: Bool {
+        guard let sid = store.selectedConversationId else { return false }
+        return store.compactingSessions[sid] != nil
+    }
+
+    /// 压缩中的状态条（2026-12-09, boss ㊷：压缩要 10~16s，"超出预期" ⇒ 要一个显眼的状态）。
+    ///
+    /// 位置在**输入框之上、卡片之内**：卡内是因为"这张卡现在发不出去"是这张卡的状态，
+    /// 不是整个会话的状态；写在卡外（横幅区）会和"上下文已用 x%"那条混成两条并列信息。
+    /// 颜色借用 `thinking`（琥珀）—— 进行中/等待在整套主题里已经是这个语义，不新造色。
+    private var compactingStatusRow: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(CodexTheme.thinking)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Copy.compactingTitle)
+                    .font(CodexTheme.fontSmall)
+                    .foregroundStyle(CodexTheme.thinking)
+                Text(Copy.compactingHint)
+                    .font(CodexTheme.fontTiny)
+                    .foregroundStyle(CodexTheme.textTertiary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     private var currentProjectName: String {
         currentProject?.title ?? Copy.homeDirLabel
     }
@@ -131,6 +164,11 @@ struct ChatComposer: View {
                     .padding(.horizontal, Tune.cardHPadding)
                     .padding(.top, 10)
             }
+            if isCompacting {
+                compactingStatusRow
+                    .padding(.horizontal, Tune.cardHPadding)
+                    .padding(.top, 10)
+            }
             ZStack(alignment: .topLeading) {
                 CompactTextEditor(
                     text: $store.draft,
@@ -190,7 +228,10 @@ struct ChatComposer: View {
             RoundedRectangle(cornerRadius: CodexTheme.radiusComposer)
                 // EVA 档是**荧光绿**（见 `composerBorder`）：整张输入卡被一道绿线框住 —— 这是
                 // "配色进到输入区"最直接的一笔，只换颜色，不动圆角与线宽。
-                .stroke(CodexTheme.composerBorder, lineWidth: 1)
+                // ⚠️ 压缩中**盖掉**它：琥珀 = 进行中，同时也要说明"这一刻按不出去"，
+                //    比档位色优先级高（压完就回来，不是配置变更）。
+                .stroke(isCompacting ? CodexTheme.thinking.opacity(0.55) : CodexTheme.composerBorder,
+                        lineWidth: 1)
         )
         // 投影 0.05/5 → 0.12/7 (2026-10-14 review, 带实测读数):
         //   亮色: `bgComposer` **就等于正文面** (`contentPanel`, 两个都是 #FFFFFF) ⇒ 上面那句
@@ -280,6 +321,16 @@ struct ChatComposer: View {
     private var plusMenu: some View {
         Menu {
             Button("附加文件…") { pickAttachment() }
+            Divider()
+            // 2026-12-09: 手动压缩上下文（boss 定：回合在跑时不许压 —— pi 收到 compact 会
+            // 先 abort 当前回合，按下去等于掐掉手里的活）。
+            //
+            // 禁用判据走 `store.canCompact`，与 `ChatStore.compactContext` 里的守卫**同源**：
+            // 两处各写一份必然漂移，而"一处放行一处拦住"在用户那边就是**点了没反应**。
+            // ⚠️ `Menu` 只装 Button/Toggle/Picker/Link，装不下说明行 ⇒ "为什么灰"只能写进
+            //    标题里（`.help` 在菜单项上不显示，这一点踩过）。
+            Button(compactMenuItemTitle) { store.compactContext() }
+                .disabled(!store.canCompact(store.selectedConversationId))
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 13))
@@ -291,6 +342,17 @@ struct ChatComposer: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("添加附件")
+    }
+
+    /// 菜单项的标题 —— 禁用时把原因写进标题里（菜单里没有第二行可写）。
+    ///
+    /// ⚠️ 必须**先问"是不是正在压"再问 `canCompact`**：`canCompact` 对「回合在跑」和
+    ///    「正在压缩」都返回 false ⇒ 只按它分两路的话，正在压缩时会显示"等这一轮结束"，
+    ///    而那正是**已经压上了**的状态，用户会以为点了没反应。
+    private var compactMenuItemTitle: String {
+        guard let sid = store.selectedConversationId else { return Copy.compactMenuTitle }
+        if store.compactingSessions[sid] != nil { return Copy.compactMenuTitleBusy }
+        return store.canCompact(sid) ? Copy.compactMenuTitle : Copy.compactMenuTitleBlocked
     }
 
     private var approvalToggle: some View {
@@ -458,7 +520,19 @@ struct ChatComposer: View {
 
     @ViewBuilder
     private var sendButton: some View {
-        if store.isStreaming {
+        if isCompacting {
+            // 压缩中：发送入口**原地换成等待态**，而不是把箭头变灰。
+            // "箭头变灰"读作"你还没打字"；这里是"打了也发不出去" —— 两种不通必须长得不一样，
+            // 否则用户会去检查自己的草稿而不是等压缩。（`sendDraft` 里另有一道同名守卫。）
+            ProgressView()
+                .controlSize(.small)
+                .tint(CodexTheme.thinking)
+                .frame(width: Tune.sendButtonSize, height: Tune.sendButtonSize)
+                .background(CodexTheme.bgChat)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(CodexTheme.thinking.opacity(0.55), lineWidth: 1))
+                .help(Copy.compactingTitle)
+        } else if store.isStreaming {
             Button(action: { store.stopStreaming() }) {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 10))

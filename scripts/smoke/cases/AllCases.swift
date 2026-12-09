@@ -73,6 +73,7 @@ extension SmokeMain {
             caseSpeechInput,
             caseImageGen,
             caseImageCard,
+            caseCompactContext,
         ]
     }
 

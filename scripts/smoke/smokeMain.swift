@@ -667,17 +667,19 @@ struct SmokeMain {
             // reason 可读化: 胶囊里不许再出现 pi 的英文契约值 (threshold / manual / overflow)
             check(lastPhase(sink)?.capsuleText == "压缩中 · 接近上限…",
                   "T16 compacting 胶囊文案 (reason 译成人话)")
-            pi.handleRPCLine(#"{"type":"compaction_end","reason":"threshold","aborted":false,"willRetry":true,"result":{"summary":"s","tokensBefore":150000,"estimatedTokensAfter":32000}}"#)
+            // `firstKeptEntryId` 是 2026-12-09 实测到的真实形状（8 位短 id，副本会话压出来是
+            // `7b95e443`）。它进常驻标记是为了以后能把界面分界线对齐到**真实切点**。
+            pi.handleRPCLine(#"{"type":"compaction_end","reason":"threshold","aborted":false,"willRetry":true,"result":{"summary":"s","firstKeptEntryId":"7b95e443","tokensBefore":150000,"estimatedTokensAfter":32000}}"#)
             check(lastPhase(sink) == .streaming, "T16 compaction_end → 回 streaming")
             check(lastNotice(sink)?.0 == "上下文压缩完成：150000 → 32000 tokens", "T16 压缩完成横幅")
             check(lastNotice(sink)?.isError == false, "T16 压缩完成横幅为 info")
             // A: 成功压缩**同时**发常驻标记事件 (横幅管"此刻", 标记管"回看" —— 两条并存)
             check(sink.events.contains { e in
-                if case .contextCompacted(let b, let a, let r) = e {
-                    return b == 150000 && a == 32000 && r == "threshold"
+                if case .contextCompacted(let b, let a, let r, let fid) = e {
+                    return b == 150000 && a == 32000 && r == "threshold" && fid == "7b95e443"
                 }
                 return false
-            }, "T16 compaction_end 成功 → contextCompacted (常驻标记数据源, 带 reason)")
+            }, "T16 compaction_end 成功 → contextCompacted (常驻标记数据源, 带 reason + 切点)")
 
             pi.handleRPCLine(#"{"type":"summarization_retry_scheduled","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"terminated"}"#)
             check(lastPhase(sink) == .summarizing, "T16 summarization_retry_scheduled → summarizing")

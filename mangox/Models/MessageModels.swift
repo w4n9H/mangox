@@ -35,7 +35,18 @@ enum MessageContent: Hashable, Codable {
     ///
     /// ⚠️ 只有**成功**压缩才落这个 case。中止/失败仍走 8s 横幅 —— 什么都没变,
     ///    不值得在历史里留一行(失败信息归 Trace, 常驻行只记"事实发生过的改变")。
-    case compaction(tokensBefore: Int, tokensAfter: Int, reason: String)
+    ///
+    /// `firstKeptEntryID` = pi 的**切点**（现场实测是 8 位短 id，如 `7b95e443`）。
+    /// 存它不为了现在画图（界面上那条线按时间画就够），是为了两件以后一定会要的事：
+    /// ① 把分界线对齐到**真实**切点，而不是"压缩发生的那一刻"；
+    /// ② 拿它回 pi 的 JSONL 里捞那条 summary —— **summary 刻意不存**：它 4~6KB/次，
+    ///    存进消息就等于进 `replayMessages` 每次切会话的全量解码热路径，而它一年看不了
+    ///    两次。索引（几十字节）进库，内容留在原处，这是这两件事唯一说得通的边界。
+    /// ⚠️ **可选**，且必须是可选：0.4.11 及更早写下的库里没有这个键，合成 Codable 会
+    ///    解成 nil ⇒ 老库照常打开（冒烟 `T-COMPACT ④` 拿一条旧 JSON 钉住这件事）。
+    ///    反过来新库被老版本打开时，多余的键会被忽略，也安全。
+    case compaction(tokensBefore: Int, tokensAfter: Int, reason: String,
+                    firstKeptEntryID: String?)
 }
 
 /// P5.0.1: 单次 LLM 调用的用量 (pi message_end 捕获; 轨迹视图/将来成本计算的数据源)。

@@ -24,12 +24,14 @@ extension SmokeMain {
             cacheReadTokens: 0, costUSD: nil))
         ctxStore.transport(ctxMock, didEmit: .contextCompacted(tokensBefore: 150000,
                                                                tokensAfter: 32000,
-                                                               reason: "threshold"))
-        if let last = ctxStore.messages.last, case .compaction(let b, let a, let r) = last.content {
-            check(last.role == .system && b == 150000 && a == 32000 && r == "threshold",
-                  "T-CTX 压缩成功 → 消息流里一条 .system 常驻标记 (带 reason)")
+                                                               reason: "threshold",
+                                                               firstKeptEntryID: "abc12345"))
+        if let last = ctxStore.messages.last, case .compaction(let b, let a, let r, let fid) = last.content {
+            check(last.role == .system && b == 150000 && a == 32000 && r == "threshold"
+                  && fid == "abc12345",
+                  "T-CTX 压缩成功 → 消息流里一条 .system 常驻标记 (带 reason + 切点)")
         } else {
-            check(false, "T-CTX 压缩成功 → 消息流里一条 .system 常驻标记 (带 reason)")
+            check(false, "T-CTX 压缩成功 → 消息流里一条 .system 常驻标记 (带 reason + 切点)")
         }
         check(abs((ctxStore.sessionStats?.contextPercent ?? 0) - 16) < 0.001,
               "T-CTX 百分比立刻 = 32000/200000 = 16% (不沿用压缩前的 75%)")
@@ -37,11 +39,11 @@ extension SmokeMain {
         // 落库重放: 重启后这条事实必须还在 (否则 A 只是"当次会话内的安慰")
         let replayed = ctxStore.replayMessages(for: ctxSid)
         check(replayed.contains { m in
-            if case .compaction(let b, let a, let r) = m.content {
-                return b == 150000 && a == 32000 && r == "threshold"
+            if case .compaction(let b, let a, let r, let fid) = m.content {
+                return b == 150000 && a == 32000 && r == "threshold" && fid == "abc12345"
             }
             return false
-        }, "T-CTX 常驻标记落库, 重放后 reason 一并回来")
+        }, "T-CTX 常驻标记落库, 重放后 reason 与切点一并回来")
         // reason → 文案: 三档要分得出来, 不认识的值退回"已压缩"(不许猜成自动)
         check(Copy.compactedMarker(reason: "manual", before: 1, after: 2).contains("手动"),
               "T-CTX reason=manual → 「你手动压缩了上下文」")
@@ -54,7 +56,7 @@ extension SmokeMain {
             ChatMessage(role: .user, content: .text("人说的话")),
             ChatMessage(role: .system,
                         content: .compaction(tokensBefore: 150000, tokensAfter: 32000,
-                                             reason: "threshold")),
+                                             reason: "threshold", firstKeptEntryID: "abc12345")),
         ])
         check(material.count == 1 && !material.joined().contains("压缩"),
               "T-CTX 压缩标记不进 sessionMaterial (不污染记忆提炼/dream)")

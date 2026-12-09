@@ -7,7 +7,7 @@
    **本文件由 scripts/l10n/gen_strings.py --write 生成, 别手改** ——
    译文改 scripts/l10n/en_values.py 的 VALUES, 再跑 --write。
 
-   条数: 1365
+   条数: 1382
 */
 
 " (值:\"%@\")" = " (value: %@)";
@@ -329,6 +329,7 @@
 "你此刻正按着鼠标键(可能在拖拽) ⇒ 没点。松开之后再说一次。" = "You are holding a mouse button right now (dragging, most likely) ⇒ nothing was tapped. Ask again after you let go.";
 "例：工作号" = "e.g. Work account";
 "侧问 · %@" = "Side · %@";
+"侧问会话不用压缩 —— 它本来就是一次性的" = "Side chats don't need compacting — they are one-off by design";
 "侧问创建失败：快照回读未完成 (回合未成功)" = "Could not start the side chat: the snapshot could not be read back (the turn did not succeed).";
 "侧问快照创建失败：无法读取源会话记忆文件" = "Could not create the side-chat snapshot: the source session's memory file is unreadable.";
 "保存" = "Save";
@@ -355,6 +356,7 @@
 "先在「设置 → 音频」里填 MiniMax 的 key" = "Add your MiniMax key in Settings → Audio first";
 "先填上面的 key —— 没 key 时麦克风按钮是灰的" = "Add the key above first — without it the mic stays greyed out";
 "先处理弹层; 要看清楚就带图再读一次(口径缺省「screen」, 它会连着弹层一起拍)。" = "Deal with the sheet first; to see it, read again with an image (the default scope is screen, which captures the sheet too).";
+"先打开一个会话再压缩" = "Open a conversation first, then compact";
 "先点进输入框(或者用 computer_act 的 focus)再写。" = "Click into a text field first (or use computer_act with focus), then write.";
 "先给它一条读法：勾「可读」或「视觉」—— 没有编号就没有能点的东西" = "Give it a way to read first: tick \"Read\" or \"Vision\" - without row numbers there is nothing to act on";
 "免手册（界面极简，量一次就穷尽）：%@" = "No manual needed (tiny UI, one measurement covers it): %@";
@@ -394,6 +396,7 @@
 "分享" = "Share";
 "分钟" = "Minutes";
 "刚刚" = "now";
+"刚压缩过，还没有新内容可压 —— 聊几句再来" = "Just compacted — nothing new to compact yet; chat a bit more";
 "刚才有人动了鼠标 / 键盘 ⇒ 这次没动(界面一下都没动)。" = "Someone just touched the mouse or keyboard - nothing was done (the window did not move at all).";
 "创建" = "Create";
 "创建备份目录失败: %@" = "Could not create the backup directory: %@";
@@ -446,10 +449,14 @@
 "博查 API Key" = "Bocha API key";
 "占用 %lld 个保留 key" = "holds %lld reserved key(s)";
 "卡住 %lld" = "Blocked %lld";
+"压缩上下文" = "Compact context";
+"压缩上下文 · 正在压缩…" = "Compact context · compacting…";
+"压缩上下文 · 等这一轮结束" = "Compact context · wait for this turn";
 "压缩中 · 手动…" = "Compacting · manual…";
 "压缩中 · 接近上限…" = "Compacting · near limit…";
 "压缩中 · 溢出恢复…" = "Compacting · overflow recovery…";
 "压缩中…" = "Compacting…";
+"压缩超时了，可能是引擎那边卡住 —— 可以重试一次" = "Compaction timed out — the engine may be stuck; you can try again";
 "原归属已删除" = "Its lead was deleted";
 "原触发条件（旧类型 · 已停用，不再值守）" = "Original trigger condition (legacy type · disabled, no longer watching)";
 "去「系统设置 → 隐私与安全性 → 麦克风」里勾上 MangoX" = "Tick MangoX under System Settings → Privacy & Security → Microphone";
@@ -566,6 +573,7 @@
 "外部来源（邮件）本版未接入 —— 它的只读采集要等「不置已读」验证通过。" = "External sources (mail) are not wired up yet — read-only collection waits for a proven \"never marks as read\" path.";
 "外链图片不在应用内加载" = "Remote images are not loaded in the app";
 "大小" = "Size";
+"大约 10~30 秒，草稿会留着" = "Takes 10–30s; your draft is kept";
 "太大了（%ld MB，上限 %ld MB）: %@" = "Too big (%ld MB, the limit is %ld MB): %@";
 "太长 · 改用复制" = "Too long · copy text";
 "头像" = "Avatar";
@@ -660,6 +668,7 @@
 "已更新: %lld 家 / %lld 条" = "Updated: %lld providers / %lld models";
 "已注册，但系统要求你批准 —— 系统设置 → 通用 → 登录项 → 允许 MangoX" = "Registered, but macOS needs your approval — System Settings → General → Login Items → allow MangoX";
 "已清空 %lld 条提案" = "Cleared %lld proposals";
+"已经在压缩了，等它完成" = "Already compacting — wait for it to finish";
 "已经有一个执行助理叫「%@」" = "An executing assistant named 「%@」 already exists";
 "已经有同名笔记了" = "A note with that name already exists";
 "已跑 %lld 次" = "Ran %lld times";
@@ -686,6 +695,7 @@
 "引擎 stderr 末尾几行:" = "Last lines of engine stderr:";
 "引擎没有输出任何 stderr。" = "The engine wrote nothing to stderr.";
 "引擎没起来（找不到 pi CLI），这句没跑。" = "The engine is not up (pi CLI not found) — this message was not run.";
+"引擎没起来，压缩要连上它才能跑" = "The engine isn't running; compacting needs it";
 "引擎返回了空回合 · 引擎没有返回任何内容, 请检查模型与凭据" = "The engine returned an empty turn — nothing came back; check the model and credentials";
 "引擎返回了空回合 · 模型 %@ 可能不存在或已下线" = "The engine returned an empty turn · model %@ may not exist or is no longer available";
 "引擎进程" = "Engine process";
@@ -744,6 +754,7 @@
 "把会话数据库 (含知识库) 与图片附件、会话记录完整拷贝到目标目录的 mangox-backup-<时间戳>/ 子目录, 供人工保管" = "Copies the session database (including the knowledge base), image attachments and session logs into a mangox-backup-<timestamp>/ folder in the target directory for safekeeping.";
 "把发送、滚动、进程、事件这些关键动作写进 ~/.mangox/log/ 下的文本日志。复现问题时把这个文件发过来即可 —— 结构日志不含对话内容" = "Write sends, scrolling, process and event milestones to a text log under ~/.mangox/log/. If something goes wrong, send that file over -- structural logs contain none of your conversation.";
 "把名字说得更准一些。" = "Name it more precisely.";
+"把较早的对话换成一份摘要，腾出上下文窗口。原文不会从会话记录里消失，只是模型不再看到。大约要 10~30 秒。" = "Replace the earlier part of the conversation with a summary to free up the context window. The original text stays in the session log — the model just stops seeing it. Takes about 10–30 seconds.";
 "把这一份整篇写进上面那条目标; 被顶掉的那一版会进变更史" = "Write this whole text into the target above; the version it replaces goes to the history";
 "把这一篇移进系统废纸篓; 旧内容会先进变更史" = "Move this note to the system Trash; its old content is recorded in the change history first";
 "把这一轮改动还原成执行前的快照（7 天内可用）" = "Restore the changes from this run using the pre-run snapshot (available for 7 days)";
@@ -793,6 +804,7 @@
 "摘掉知识库「%@」？" = "Unmount knowledge base “%@”?";
 "摘掉这个库" = "Unmount this base";
 "摘要" = "Summary";
+"摘要用的模型额度不够了，压缩没法跑 —— 去设置里看下那个模型的余额" = "The summarizer model is out of quota, so compaction can't run — check that model's balance in Settings";
 "摘要重试中…" = "Retrying summary…";
 "支付" = "Pay";
 "收起" = "Collapse";
@@ -951,6 +963,8 @@
 "模型调这个工具时，提示词会发到 MiniMax，每张" = "When the model calls this tool the prompt goes to MiniMax; each image costs";
 "模式" = "Mode";
 "模式档位: 决定 agent 可用的工具与扩展 (下回合生效)" = "Mode: decides which tools and extensions the agent gets (applies next turn)";
+"正在压缩上下文" = "Compacting context";
+"正在压缩上下文，等它完成再发 —— 草稿给你留着" = "Compacting the context — wait for it to finish; your draft is kept";
 "正在听…" = "Listening…";
 "正在恢复工作区…" = "Restoring workspace…";
 "正在识别…" = "Transcribing…";
@@ -983,6 +997,7 @@
 "没听清，再说一次？" = "Did not catch that — say it again?";
 "没干成" = "Failed";
 "没执行起来：%@" = "Couldn't start: %@";
+"没找到 pi，压缩要连上引擎才能跑" = "pi wasn't found; compacting needs the engine";
 "没有匹配的会话或项目" = "No matching chats or projects";
 "没有可勾的应用" = "No apps to select";
 "没有可用的麦克风" = "No microphone available";
@@ -1248,8 +1263,10 @@
 "这一轮没有产出（可能被中断了），回 MangoX 里看现场。" = "This turn produced nothing (it may have been interrupted) — check MangoX for the details.";
 "这一轮的图都存好了" = "All images from this turn saved";
 "这一轮花了什么" = "What this turn cost";
+"这一轮还在跑，等它结束再压缩 —— 压缩会打断它" = "This turn is still running — compacting would abort it";
 "这两项各管一件事，缺哪个哪件事就不工作。系统只会问你一次；被拒之后还能点那一页的「+」手动加回来。" = "Each of these two covers one thing, and whatever it covers stops working without it. macOS asks only once — after a refusal you can still add MangoX with the \"+\" button on that page.";
 "这个 App 只允许: %@。要别的事就点界面。" = "This app allows only: %@. For anything else, use the interface.";
+"这个会话还太短，不用压缩" = "This conversation is too short to compact";
 "这个会话还没说过话，侧问会带一个空上下文。" = "This session has no messages yet — the side chat will start empty.";
 "这个助理现在是停用状态，先在 MangoX 里把它打开。" = "This assistant is currently disabled — turn it on in MangoX first.";
 "这个助理还没写出账本 —— 等它跑一轮，或在会话里让它记一笔，五节就会出现在这里。" = "This assistant hasn't written its ledger yet — after one patrol run, or after you ask it in the chat to note something down, the five sections will show up here.";

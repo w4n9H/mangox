@@ -150,6 +150,14 @@ final class MockTransport: AgentTransport {
         cancelled = true
     }
 
+    /// 2026-12-09 手动压缩入口: mock 不发命令, 只记录。
+    /// 门禁要验的是"点了入口**真的把命令发出去了**" —— 光看 `compactingSessions` 变了吗，
+    /// 验的是本地状态（那是发命令**之前**就置上的），命令没发也照样为真。
+    private(set) var compactCalls: [String?] = []
+    func compactContext(customInstructions: String?) {
+        compactCalls.append(customInstructions)
+    }
+
     func updateApprovalPolicy(askApproval: Bool) {
         // mock 无审批策略概念 (审批卡行为固定); 记录最近一次下发供 smoke 断言 (P8-T27)
         lastAskApproval = askApproval

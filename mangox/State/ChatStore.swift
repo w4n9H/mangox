@@ -506,6 +506,40 @@ final class ChatStore: ObservableObject {
     @Published var sessionStats: SessionStats?
     /// P6.1.2: 当前选中会话的回合过程态 (phaseChanged 归并; 仅前台会话生效)。
     @Published var runtimePhase: RuntimePhase = .idle
+
+    /// 2026-12-09: **正在手动压缩上下文的会话** → 触发原因（按会话记、**不守 `inView`**）。
+    ///
+    /// 为什么不是 `runtimePhase == .compacting` 一句话搞定：
+    /// ① `runtimePhase` 只服务**当前选中**的会话，切走就重置 ⇒ 切回来时"还在压"这件事丢了，
+    ///    用户会看到输入框解禁、发出消息（而 pi 那边正在重建 context）；
+    /// ② 压缩最长实测 16s（159 条会话），期间切会话是完全正常的动作 ——
+    ///    **A 在压，B 照样能干活**，这是设计的前提不是附带。压缩不占 `runningTurns` 名额，
+    ///    每个会话各有一个 transport 实例，两边互不相干。
+    /// 存 `reason` 而不只存 sid：切回 A 时底栏胶囊要能原样恢复（"手动"/"接近上限"/"溢出恢复"
+    /// 三档文案不同），而这时的 `runtimePhase` 已经被 `selectConversation` 重置了。
+    ///
+    /// ⚠️ 这里有**一道永久锁死的风险**：如果 `compaction_end` 因故没到（进程被杀 / 上游断流），
+    ///    这个字典永远不清 ⇒ 那个会话**再也不能发消息**。所以 `markCompacting` 一定带
+    ///    超时兜底（`compactionWatchdogSeconds`），宁可早早解禁也不能锁死。
+    @Published private(set) var compactingSessions: [UUID: String] = [:]
+    /// 每个压缩态的看门狗（加入时起、收尾时取消）。
+    private var compactionWatchdogs: [UUID: Task<Void, Never>] = [:]
+    /// 压缩态的最长寿命。实测最慢 16s（159 条消息 / DeepSeek flash），留 6 倍余量：
+    /// 慢模型 + 长会话可能到 60s，再往上就该当"它挂了"处理而不是继续锁着输入框。
+    ///
+    /// ⚠️ 写成 `static var` + 冒烟可调（`-D SMOKE`）**不是**给生产留后门：
+    ///    这条兜底防的是"永久锁死"，而 120s 的等待在门禁里没人跑 ⇒ 不开口子就等于
+    ///    **这行代码永远没有反例**（`clearCompacting` 只有正常收尾一条路被验证过）。
+    ///    生产构建里 `#if SMOKE` 那段整个不存在，取值恒 120。
+    static var compactionWatchdogSeconds: Double {
+        #if SMOKE
+        if let v = watchdogSecondsOverrideForSmoke { return v }
+        #endif
+        return 120
+    }
+    #if SMOKE
+    static var watchdogSecondsOverrideForSmoke: Double?
+    #endif
     /// P6.2.3: Trace HTML 导出——临时 transport + 超时兜底 + 在途开关。
     private var exportTransport: (any AgentTransport)?
     private var exportTimeout: Task<Void, Never>?
@@ -1901,7 +1935,14 @@ final class ChatStore: ObservableObject {
         refreshTurnTokensToday(sid: id)   // 2026-11-26: 状态栏那格跟着会话走
         syncWorkspaceContext()   // 选中会话变化 → 工作区上下文跟随 (P3.4)
         // P6.1.2: 过程态跟随选中会话 (在途 = streaming 粗粒度; 精细相位仅前台会话事件归并)
-        runtimePhase = runningTurns.contains(id) ? .streaming : .idle
+        // 2026-12-09: 切回一个**正在压缩**的会话时，胶囊要原样恢复。
+        //
+        // `runtimePhase` 是单值、只服务当前选中会话，切会话就被重置；而压缩态是按会话记的
+        // （`compactingSessions`，含 reason）。漏了这句的症状：A 在压 → 切到 B → 切回 A
+        // ⇒ 输入框锁着（那条判据看的是 `compactingSessions`）、底栏却一片安静，
+        // 用户会以为"输入框坏了"。
+        runtimePhase = compactingSessions[id].map { .compacting(reason: $0) }
+            ?? (runningTurns.contains(id) ? .streaming : .idle)
         refreshSideChatBanner(for: id)
         // P10.3v2: 会话配置跟随选中 — 存过 = 应用自己的; 没存过 = 应用 App 默认
         // (不跟随可变全局, 不写行; 被动浏览零写入)
@@ -2204,6 +2245,17 @@ final class ChatStore: ObservableObject {
               !runningTurns.contains(sid) else {
             Log.send("blocked", "reason", "turn-in-flight")
             return // P4.0.2: 该会话已有回合在途, 防双流竞争
+        }
+        // 2026-12-09: **压缩中禁发**（与上面那条是两件事，不能合并）。
+        // 压缩不在 `runningTurns` 里 —— 它不是"回合"，它是引擎在重建 context。
+        // 漏了这条，用户能在一个正在被改写上下文的会话里发消息，而"发出去的 prompt
+        // 落在半重建的 context 上会怎样"没人验过（实测表里没有这一格）。
+        // 视图侧也会把发送按钮禁掉，但**按钮灰了 ≠ 发不出去**（回车、外部驱动、定时任务
+        // 都绕得过按钮）⇒ 判据必须在这里。
+        if compactingSessions[sid] != nil {
+            Log.send("blocked", "reason", "compacting")
+            setExtensionNotice(L("正在压缩上下文，等它完成再发 —— 草稿给你留着"), isError: false)
+            return
         }
         // P18: 发送前再算一次 —— 用户可能刚在设置里勾了「可操作」, 而会话的工具面是老早钉的。
         refreshToolFaceDrift()
@@ -2548,6 +2600,91 @@ final class ChatStore: ObservableObject {
     func stopStreaming() {
         guard let sid = selectedConversationId else { return }
         stopTurn(sid)
+    }
+
+    // MARK: - 2026-12-09: 手动压缩上下文
+
+    /// 入口的唯一实现（视图只负责把按钮接上来）。
+    ///
+    /// ⚠️ **回合在跑时不许压**（boss 2026-12-09 拍的决定）。这不只是"体验问题"：
+    ///    pi 的 `session.compact()` 第一句就是 `await this.abort()`（`agent-session.js:2336`）
+    ///    ⇒ 按下去会**掐掉正在跑的那一轮**。UI 侧会把入口置灰，这里再守一道，
+    ///    因为"按钮灰了"和"发不出去"是两件事（键盘快捷键、外部驱动都绕得过按钮）。
+    /// ⚠️ 拒绝时**要说一句**：静默 return 在用户那边长得跟"按钮坏了"一模一样。
+    func compactContext(customInstructions: String? = nil) {
+        guard let sid = selectedConversationId else {
+            setExtensionNotice(L("先打开一个会话再压缩"), isError: false)
+            return
+        }
+        guard !runningTurns.contains(sid) else {
+            setExtensionNotice(L("这一轮还在跑，等它结束再压缩 —— 压缩会打断它"), isError: true)
+            return
+        }
+        guard compactingSessions[sid] == nil else {
+            setExtensionNotice(L("已经在压缩了，等它完成"), isError: false)
+            return
+        }
+        guard !engineMissing else {
+            setExtensionNotice(L("没找到 pi，压缩要连上引擎才能跑"), isError: true)
+            return
+        }
+        // 侧问会话（fork / 显式文件）不给压：它是临时分支产物，压了等于改一个马上要丢的东西；
+        // 而且 `startForkSession` 的语义是"下回合 spawn 带 --fork"，压缩走它会串台。
+        guard case .derived = sideChatBinding(for: sid) else {
+            setExtensionNotice(L("侧问会话不用压缩 —— 它本来就是一次性的"), isError: false)
+            return
+        }
+        // ⚠️ 绑定必须在发命令**之前**下发：压缩不经过 `beginTurn`（那里才有
+        //    `updateSessionBinding`），而 per-turn 架构下回合结束就拆了进程 ⇒
+        //    这里拿到的很可能是一个**新实例**。不绑就是 --no-session 的临时进程，
+        //    压的是一个空会话 ⇒ 只会得到 "Nothing to compact"，白跑一趟还吓人一跳。
+        let t = transportFor(sid)
+        t.updateSessionBinding(sid)
+        t.updateWorkingDirectory(activeProjectPath)
+        // 先上状态再去发命令：pi 的 `compaction_start` 要等它真跑起来才发，
+        // 而"点了没反应"那一小段（进程冷启动）正是最难受的。状态先到，坏处只是
+        // 命令发失败时状态多闪一下 —— 失败路径会立刻 `clearCompacting`。
+        markCompacting(sid)
+        Log.event("compact", ["sid": String(sid.uuidString.prefix(8)), "msgs": "\(messages.count)"])
+        t.compactContext(customInstructions: customInstructions)
+    }
+
+    /// 进入压缩态 + 起超时兜底。
+    ///
+    /// ⚠️ 兜底不是"防御性编程"的摆设，它防的是**永久锁死**：`compaction_end` 若因进程被杀
+    ///    而没到，这个会话就再也发不出消息（`sendDraft` 里那道守卫恒 false），而界面上
+    ///    只有一个"压缩中"永远转着 —— 用户唯一的出路是重启 App。
+    /// - Parameter reason: pi 的原值（`manual` / `threshold` / `overflow`）。主动入口进来的
+    ///   那一刻 pi 还没发 `compaction_start`，先按 `manual` 记；等事件到了会以真实值覆盖。
+    func markCompacting(_ sid: UUID, reason: String = "manual") {
+        // 已在这条路上就只更新原因（主动入口先记 manual，随后 pi 的 compaction_start 可能带
+        // threshold/overflow —— 那是"它自己决定的压缩恰好撞上"，文案该跟着真值走）。
+        let already = compactingSessions[sid] != nil
+        compactingSessions[sid] = reason
+        guard !already else { return }
+        compactionWatchdogs[sid]?.cancel()
+        let seconds = Self.compactionWatchdogSeconds
+        compactionWatchdogs[sid] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.compactingSessions[sid] != nil else { return }
+            Log.event("compact", ["sid": String(sid.uuidString.prefix(8)), "timeout": "\(Int(seconds))"])
+            self.clearCompacting(sid)
+            self.setExtensionNotice(L("压缩超时了，可能是引擎那边卡住 —— 可以重试一次"), isError: true)
+        }
+    }
+
+    /// 退出压缩态（幂等）。
+    func clearCompacting(_ sid: UUID) {
+        compactionWatchdogs[sid]?.cancel()
+        compactionWatchdogs[sid] = nil
+        compactingSessions.removeValue(forKey: sid)
+    }
+
+    /// 这个会话现在能不能压缩（视图侧判据 —— 与 `compactContext` 里的守卫**同源**）。
+    /// nil 为 true 的写法会让"没开会话"和"能压"混在一起，所以显式列条件。
+    func canCompact(_ sid: UUID?) -> Bool {
+        guard let sid else { return false }
+        return !runningTurns.contains(sid) && compactingSessions[sid] == nil
     }
 
     /// 停止指定会话的在途回合 (P4.2 迷你条 [■] 停止按钮也走这里):
@@ -3389,7 +3526,7 @@ extension ChatStore: AgentTransportDelegate {
             // P6.0②: 扩展 fire-and-forget 通知 → 底栏横幅 (8s 自清; error/warning 用错误样式)。
             setExtensionNotice(message, isError: type == "error" || type == "warning")
 
-        case .contextCompacted(let before, let after, let reason):
+        case .contextCompacted(let before, let after, let reason, let firstKeptEntryID):
             // A: 常驻标记 —— 与一次性横幅**同时**存在, 一个管"此刻", 一个管"回看"。
             // 视图/后台同构处理 (后台会话写 liveTurns 镜像, 切回来时随迁移并入 messages)。
             // ⚠️ 这条**不过 `inView` 守卫**: 后台会话压缩完, 用户切回来时必须看到它发生过
@@ -3397,7 +3534,8 @@ extension ChatStore: AgentTransportDelegate {
             let marker = ChatMessage(role: .system,
                                      content: .compaction(tokensBefore: before,
                                                           tokensAfter: after,
-                                                          reason: reason))
+                                                          reason: reason,
+                                                          firstKeptEntryID: firstKeptEntryID))
             if inView {
                 messages.append(marker)
             } else {
@@ -3406,6 +3544,10 @@ extension ChatStore: AgentTransportDelegate {
             persistMessage(marker, sid: sid)   // 重启重放要能重建这条事实
             // B: 当场改写上下文统计 (仅当前选中会话 —— sessionStats 只服务它)
             if inView { applyCompactionTokens(after) }
+            // C: 压缩态收尾 —— **三条路都会到这里**（pi 成功/失败/中止都发 compaction_end，
+            //    见实测表）。所以清标记放在这里最省事：失败那一刻用户也立刻能再发消息，
+            //    不至于因为一次失败把输入框锁死。
+            clearCompacting(sid)
 
         case .usageTick(let stats):
             // P6.1.1: 流式期用量 tick (仅前台会话; context% 缺省沿用最近一次上报)
@@ -3414,6 +3556,17 @@ extension ChatStore: AgentTransportDelegate {
 
         case .phaseChanged(let phase):
             // P6.1.2: 过程态胶囊 (仅前台会话; 切会话由 selectConversation 重置)
+            //
+            // 2026-12-09: **压缩态是这条的例外 —— 它不守 `inView`**（理由见 `compactingSessions`）。
+            // 收尾判据用 `streaming` / `idle` 而不是"除了 compacting 都算完"：压缩过程里还会有
+            // `summarizing`（摘要重试），拿"非 compacting"当收尾会提前解锁。
+            // pi 在**任何一条** `compaction_end` 之后都会发 `phaseChanged(.streaming)`
+            // （成功/失败/中止三条路，2026-12-09 实测）⇒ 这条能把三条路一起收掉。
+            switch phase {
+            case .compacting(let reason): markCompacting(sid, reason: reason)
+            case .streaming, .idle:       clearCompacting(sid)
+            default:                      break
+            }
             guard inView else { break }
             runtimePhase = phase
 
@@ -3821,6 +3974,19 @@ extension ChatStore: AgentTransportDelegate {
     func transport(_ transport: any AgentTransport, didFinishExportHTMLPath path: String?) {
         guard exportTransport === transport else { return }
         finishExport(transport: transport, path: path)
+    }
+
+    /// 2026-12-09: 手动压缩**失败** ⇒ 立刻解禁 + 一句人话。
+    ///
+    /// `text` 已经在 `PiRpcTransport.compactionErrorText` 里翻好了（剥前缀 / 认得出的给中文 /
+    /// 认不出的截断保留原样），这里直接上屏，别再包"压缩失败：" —— 那就是三层前缀。
+    /// ⚠️ 解禁必须在这里也做一次：失败路径的 `compaction_end` 不带 result ⇒
+    ///    `emitCompactionMarker` 直接 return ⇒ `.contextCompacted` 不发 ⇒
+    ///    只靠那条路收尾的话，失败之后输入框会被永久锁住。
+    func transport(_ transport: any AgentTransport, didFailCompaction text: String) {
+        guard let sid = sessionOf(transport) else { return }
+        clearCompacting(sid)
+        setExtensionNotice(text, isError: true)
     }
 
     // MARK: - P6.3.1: fork 产物回读归并

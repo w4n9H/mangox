@@ -273,6 +273,44 @@ if ! grep -cE 'onChange\(of: store\.messages\.isEmpty\)' mangox/Views/Chat/ChatV
     exit 1
 fi
 
+# ③j 手动压缩上下文（2026-12-09）的四条**结构**判据。
+#     破了这几条，代码照样编译、数值照样不变，症状只有两种：
+#     「按下去悄悄掐掉了正在跑的那一轮」和「输入框永久锁死，只能重启 App」。
+#     行为断言在 `T-COMPACT`（State/文案/老库都在那儿）；这里只钉"线还接在原来的地方"。
+# ① 入口必须自己问 `runningTurns` —— pi 的 `session.compact()` 第一句就是 `await this.abort()`
+#    (`agent-session.js:2336`) ⇒ 回合在跑时压下去 = 掐掉手里的活。**视图置灰不算数**：
+#    快捷键、外部驱动、定时任务都绕得过按钮（与"按钮灰了 ≠ 发不出去"同一条纪律）。
+COMPACT_BODY="$(sed -n '/func compactContext(/,/^    func markCompacting/p' mangox/State/ChatStore.swift)"
+if ! echo "$COMPACT_BODY" | awk '!/^[ \t]*\/\//' | grep -cE 'guard !runningTurns\.contains\(sid\)' >/dev/null; then
+    echo "FAIL - 压缩入口没问 runningTurns (回合在跑时压缩 = abort 掉那一轮)" >&2
+    echo "       视图侧置灰挡不住快捷键/外部驱动 ⇒ 判据必须在 store 里" >&2
+    exit 1
+fi
+# ② 压缩中必须禁发。压缩**不在** `runningTurns` 里（它不是回合，是引擎在重建 context）
+#    ⇒ 上面那道 turn-in-flight 守卫接不住它，这是**另一条**守卫，不能合并。
+SEND_BODY="$(sed -n '/func sendDraft(/,/^    func /p' mangox/State/ChatStore.swift)"
+if ! echo "$SEND_BODY" | awk '!/^[ \t]*\/\//' | grep -cE 'compactingSessions\[sid\] != nil' >/dev/null; then
+    echo "FAIL - sendDraft 没有压缩守卫 (压缩中能把 prompt 发进正在重建的 context)" >&2
+    exit 1
+fi
+# ③ 失败回执必须解锁：失败路径的 `compaction_end` **不带 result** ⇒ 常驻标记不发
+#    ⇒ 只剩这一处能清。漏了 = 那个会话再也发不出消息（唯一出路是重启 App）。
+FAIL_BODY="$(sed -n '/didFailCompaction text: String/,/^    func /p' mangox/State/ChatStore.swift)"
+if ! echo "$FAIL_BODY" | awk '!/^[ \t]*\/\//' | grep -cE 'clearCompacting\(' >/dev/null; then
+    echo "FAIL - 压缩失败回执没有 clearCompacting (输入框永久锁死)" >&2
+    exit 1
+fi
+# ④ 菜单标题必须**先问"是不是正在压"再问 canCompact** —— canCompact 对「回合在跑」和
+#    「正在压缩」都返回 false，顺序反了就会在已经压上的时候显示"等这一轮结束"
+#    （用户以为点了没反应）。两条都读同一个字典，只能比行号。
+TITLE_BUSY_LINE="$(awk '/private var compactMenuItemTitle/,/^    }/' mangox/Views/Chat/ChatComposer.swift | awk '!/^[ \t]*\/\//' | grep -nE 'compactingSessions\[' | head -1 | cut -d: -f1)"
+TITLE_GATE_LINE="$(awk '/private var compactMenuItemTitle/,/^    }/' mangox/Views/Chat/ChatComposer.swift | awk '!/^[ \t]*\/\//' | grep -nE 'canCompact\(' | head -1 | cut -d: -f1)"
+if [ -z "$TITLE_BUSY_LINE" ] || [ -z "$TITLE_GATE_LINE" ] || [ "$TITLE_BUSY_LINE" -ge "$TITLE_GATE_LINE" ]; then
+    echo "FAIL - 压缩菜单标题的顺序反了 (busy@${TITLE_BUSY_LINE:-?} canCompact@${TITLE_GATE_LINE:-?})" >&2
+    echo "       正在压缩时 canCompact 也是 false ⇒ 会显示「等这一轮结束」，看着像没反应" >&2
+    exit 1
+fi
+
 # ③f 流式期的锚点必须是**懒栈的孩子**（流式指示器），不能是末尾哨兵。
 #     哨兵 `tailAnchor` 是 `LazyVStack` 的**兄弟** ⇒ `scrollTo` 只能吃"整条懒栈的总高估算"；
 #     指示器在懒栈**里面** ⇒ `scrollTo` 会为它把前面的行实例化出来，落点用的是**量出来的**高度。
