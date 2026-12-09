@@ -887,6 +887,46 @@ final class PersistenceStore {
         try appendEvent(sessionId, type: "message", payload: try encoder.encode(message))
     }
 
+    /// 2026-12-09: **改写**一条已落库的消息事件（排队补充被投递 / 合并后的正文）。
+    ///
+    /// 事件表在这里是**投影存储**，不是审计日志：同一条事实被修正时，UPDATE 原文比追加一条
+    /// patch 事件更省 —— 投影端不必认识新事件类型，也就不会出现"老版本打开新库不认识"的坑
+    /// （`firstKeptEntryID` 那次的教训）。缓存直接作废：这类改动不频繁，不值得做增量。
+    func updateMessageEvent(sessionId: UUID, _ message: ChatMessage) throws {
+        guard let rowId = try messageEventRowId(sessionId: sessionId, messageId: message.id) else { return }
+        try db.run("UPDATE events SET payload = ? WHERE id = ?",
+                   [.text(String(data: try encoder.encode(message), encoding: .utf8) ?? ""), .int(rowId)])
+        dropReplayCache(sessionId)
+    }
+
+    /// 2026-12-09: **删掉**一条消息事件（撤回一条还没被 pi 投递的补充）。
+    ///
+    /// 为什么是物理删除而不是标灰：pi 那边根本没留下这条 entry（未投递 = 从未进上下文），
+    /// 库里留着它就是"有一句模型从没见过的话"。与 `deleteEventsAfterLastUser` 同一条纪律。
+    @discardableResult
+    func deleteMessageEvent(sessionId: UUID, messageId: UUID) throws -> Bool {
+        guard let rowId = try messageEventRowId(sessionId: sessionId, messageId: messageId) else { return false }
+        try db.run("DELETE FROM events WHERE id = ?", [.int(rowId)])
+        dropReplayCache(sessionId)
+        return true
+    }
+
+    /// 按消息 UUID 反查事件行 id（payload 是 JSON，只能在 Swift 侧比对）。
+    private func messageEventRowId(sessionId: UUID, messageId: UUID) throws -> Int64? {
+        let rows = try db.query(
+            "SELECT id, payload FROM events WHERE session_id = ? AND type = 'message' ORDER BY seq ASC",
+            [.text(sessionId.uuidString)])
+        for row in rows {
+            guard case .text(let json) = row["payload"] ?? .null,
+                  let data = json.data(using: .utf8),
+                  let msg = try? decoder.decode(ChatMessage.self, from: data),
+                  msg.id == messageId,
+                  case .int(let id) = row["id"] ?? .null else { continue }
+            return id
+        }
+        return nil
+    }
+
     /// 追加工具相位变化 (加载时按 toolId upsert)。
     func appendToolUpdateEvent(sessionId: UUID, toolId: UUID, phase: ToolPhase) throws {
         struct Payload: Codable { let toolId: UUID; let phase: ToolPhase }

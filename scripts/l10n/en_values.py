@@ -1745,4 +1745,14 @@ VALUES = {
     '这个会话还太短，不用压缩': 'This conversation is too short to compact',
     '摘要用的模型额度不够了，压缩没法跑 —— 去设置里看下那个模型的余额': "The summarizer model is out of quota, so compaction can't run \u2014 check that model's balance in Settings",
     '引擎没起来，压缩要连上它才能跑': "The engine isn't running; compacting needs it",
+    # 中途插话 steer (2026-12-09)
+    '引擎没起来，这句补充发不出去': "The engine isn't running; this follow-up can't be sent",
+    '这句补充没送进去 —— 再发一次试试': "That follow-up didn't get through \u2014 try sending it again",
+    '这句已经送进去了，撤不回来': 'That message has already been delivered \u2014 it can no longer be pulled back',
+    '这句带附件，撤回会把图一起丢掉 —— 所以不提供撤销': 'This one carries an attachment; pulling it back would drop the image too, so undo is not offered',
+    '上一条已经开始执行了，这句单独排在它后面': 'The previous one already started; this one is queued right after it',
+    '你补充了一句，排在它后面': 'Your follow-up is queued behind this step',
+    '点「拒绝」，它就会带着这句接着做 —— 比「允许」快一步': 'Reject, and it continues with your follow-up \u2014 one step faster than allowing',
+    '等待插入 · 这个操作跑完才送到': 'Queued \u00b7 delivered once this step finishes',
+    '撤回': 'Undo',    '没确认送到 · 重启前的排队消息': 'Not confirmed \u00b7 queued before the last restart',
 }

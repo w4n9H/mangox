@@ -1877,6 +1877,10 @@ final class ChatStore: ObservableObject {
         liveTurns[sid] = nil
         turnStartAt[sid] = nil
         approvalBlocked.remove(sid)   // P8-T26: 会话删除即清
+        pendingSteers[sid] = nil      // 2026-12-09: 排队中的补充随会话一起走
+        steerWatchdogs[sid]?.cancel()
+        steerWatchdogs[sid] = nil
+        steerClearIntent[sid] = nil
     }
 
     /// P9.1c: 物化产物全池下发 (ModelStore.refreshPIConfig 回调)。
@@ -2241,10 +2245,9 @@ final class ChatStore: ObservableObject {
             return
         }
         ensureConversationForSend() // 无选中会话时隐式建会话, 消息才有归属
-        guard let sid = selectedConversationId,
-              !runningTurns.contains(sid) else {
-            Log.send("blocked", "reason", "turn-in-flight")
-            return // P4.0.2: 该会话已有回合在途, 防双流竞争
+        guard let sid = selectedConversationId else {
+            Log.send("blocked", "reason", "no-session")
+            return
         }
         // 2026-12-09: **压缩中禁发**（与上面那条是两件事，不能合并）。
         // 压缩不在 `runningTurns` 里 —— 它不是"回合"，它是引擎在重建 context。
@@ -2257,16 +2260,10 @@ final class ChatStore: ObservableObject {
             setExtensionNotice(L("正在压缩上下文，等它完成再发 —— 草稿给你留着"), isError: false)
             return
         }
-        // P18: 发送前再算一次 —— 用户可能刚在设置里勾了「可操作」, 而会话的工具面是老早钉的。
-        refreshToolFaceDrift()
-        // P4.0.4: 并发上限 —— 拒绝 + 横幅提示 (v1 不排队)
-        if atTurnLimit {
-            draft = trimmed
-            setTurnLimitNotice(String(format: L("并发已达上限 (%lld), 请等待任务结束或在设置中调高"), maxConcurrentTurns))
-            Log.send("blocked", ["reason": "turn-limit", "max": "\(maxConcurrentTurns)"])
-            return
-        }
         // P7-M6b 门控: 附件随时可挂, 发送时才拦 (模型不支持图片 → 提示换模型, 附件不白挂)
+        //
+        // ⚠️ 2026-12-09: 这一段**必须排在"回合在跑"那道分支之前** —— 中途补充也可以带图
+        //    （pi 的 `steer` 收同一个 images 数组，实测）。排在后面的话，补图会被静默丢掉。
         var attachments: [Attachment] = []
         var outgoing: [OutgoingImage] = []
         if !pendingImages.isEmpty {
@@ -2288,6 +2285,26 @@ final class ChatStore: ObservableObject {
                     outgoing.append(OutgoingImage(data: payload.data, mimeType: payload.mimeType))
                 }
             }
+        }
+        // 2026-12-09: 回合在跑 ⇒ **插一句**（pi `steer`），不再像以前那样直接丢掉。
+        // 语义: 这句排在"当前 assistant 这轮工具跑完"之后、下一次 LLM 调用之前。
+        // ⚠️ 它不是回合: 不进 `runningTurns`、不占并发名额、不改会话标题。
+        if runningTurns.contains(sid) {
+            Log.send("steer", ["chars": "\(trimmed.count)", "imgs": "\(outgoing.count)",
+                               "sid": String(sid.uuidString.prefix(8))])
+            queueSteer(sid: sid, text: trimmed, attachments: attachments, images: outgoing)
+            draft = ""
+            pendingImages = []
+            return
+        }
+        // P18: 发送前再算一次 —— 用户可能刚在设置里勾了「可操作」, 而会话的工具面是老早钉的。
+        refreshToolFaceDrift()
+        // P4.0.4: 并发上限 —— 拒绝 + 横幅提示 (v1 不排队)
+        if atTurnLimit {
+            draft = trimmed
+            setTurnLimitNotice(String(format: L("并发已达上限 (%lld), 请等待任务结束或在设置中调高"), maxConcurrentTurns))
+            Log.send("blocked", ["reason": "turn-limit", "max": "\(maxConcurrentTurns)"])
+            return
         }
         let msg = ChatMessage(role: .user, content: .text(trimmed),
                               attachments: attachments.isEmpty ? nil : attachments)
@@ -2686,6 +2703,164 @@ final class ChatStore: ObservableObject {
         guard let sid else { return false }
         return !runningTurns.contains(sid) && compactingSessions[sid] == nil
     }
+
+    // MARK: - 2026-12-09: 中途插话（pi steer）
+
+    /// 一条"已经发出去、还没被 pi 投递"的补充。
+    ///
+    /// `images` 留着是因为降级（回合已经结束、pi 永远不会取它）时要**原样重发**，
+    /// 而那一步不能回头去读磁盘上的附件 —— 用户在排队期间可能已经把文件删了。
+    struct PendingSteer: Equatable {
+        var messageID: UUID
+        var text: String
+        var images: [OutgoingImage]
+        var hasImages: Bool { !images.isEmpty }
+    }
+
+    /// 按会话记，**FIFO**。同一会话可以有多条排队（pi 默认 `one-at-a-time` 会一条一条送，
+    /// 实测两条都会被执行，只是各占一次 LLM 往返）。
+    @Published private(set) var pendingSteers: [UUID: [PendingSteer]] = [:]
+
+    /// `clear_queue` 的用途。pi 只有一个"清空并返回原文"的接口，三种意图共用它。
+    private enum SteerClearIntent {
+        /// 合并: 把队里旧的那条拿回来，和新的一句拼成一条重发
+        case merge(old: PendingSteer, newMessageID: UUID, newText: String)
+        /// 撤回: 拿回来确认在，然后从消息流与库里一起删掉
+        case retract(PendingSteer)
+        /// 竞态降级: 回合已经结束 ⇒ 拿回来当一次**正常发送**（否则 pi 会在下一次任意
+        /// prompt 时偷偷把它塞进去，顺序还是倒置的 —— 实测）
+        case downgrade(PendingSteer)
+    }
+    private var steerClearIntent: [UUID: SteerClearIntent] = [:]
+    private var steerWatchdogs: [UUID: Task<Void, Never>] = [:]
+    /// 竞态检查的等待时长（`#if SMOKE` 可调，理由同 `compactionWatchdogSeconds`）。
+    static var steerRaceCheckSeconds: Double {
+        #if SMOKE
+        if let v = steerRaceCheckOverrideForSmoke { return v }
+        #endif
+        return 1.5
+    }
+    #if SMOKE
+    static var steerRaceCheckOverrideForSmoke: Double?
+    #endif
+
+    /// 回合在跑时按下回车 → 走这里（`sendDraft` 的分支）。
+    ///
+    /// 三件事按顺序：① 气泡与库**立刻**落（用户要马上看见自己的话）② 判断能不能合并
+    /// ③ 发 `steer`。合并走 `clear_queue`（拿回旧文本再拼一条重发），因此是**异步**的 ——
+    /// 那一路此时**还没发出去**，等 `didClearSteerQueue` 回来才发。
+    func queueSteer(sid: UUID, text: String, attachments: [Attachment], images: [OutgoingImage]) {
+        let msg = ChatMessage(role: .user, content: .text(text),
+                              attachments: attachments.isEmpty ? nil : attachments,
+                              pendingDelivery: true)
+        messages.append(msg)
+        persistMessage(msg, sid: sid)
+        let entry = PendingSteer(messageID: msg.id, text: text, images: images)
+        var list = pendingSteers[sid] ?? []
+        // 合并的判据（boss 2026-12-09 拍）：同一批 = 旧那条**还没被投递**。
+        // ⚠️ 不是时间窗 —— 派生的窗口由"工具跑多久"决定，实测从 0.2s 到几分钟都见过。
+        // ⚠️ 带图的不合并：`clear_queue` 只返还文本，图片拿不回来（实测）。
+        if list.count == 1, let old = list.first, !old.hasImages, images.isEmpty {
+            steerClearIntent[sid] = .merge(old: old, newMessageID: msg.id, newText: text)
+            transportFor(sid).clearSteerQueue()
+            return
+        }
+        list.append(entry)
+        pendingSteers[sid] = list
+        transportFor(sid).steer(text: text, images: images)
+        startSteerRaceCheck(sid: sid)
+    }
+
+    /// 撤回一条还在排队、**尚未被投递**的补充。
+    ///
+    /// 判据是事实不是时间：pi 队列里还留着它（`clear_queue` 会把它原样还回来）才撤得掉。
+    /// ⚠️ 带附件的**不给撤**：`clear_queue` 不返还图片，撤了等于连图一起丢 —— 那种情况
+    ///    按钮在视图层就不显示（显示一个点了没反应的按钮比不显示坏得多）。
+    func retractQueuedSteer(_ messageID: UUID) {
+        guard let sid = pendingSteers.first(where: { $0.value.contains { $0.messageID == messageID } })?.key,
+              let entry = pendingSteers[sid]?.first(where: { $0.messageID == messageID }) else {
+            setExtensionNotice(L("这句已经送进去了，撤不回来"), isError: false)
+            return
+        }
+        guard !entry.hasImages else {
+            setExtensionNotice(L("这句带附件，撤回会把图一起丢掉 —— 所以不提供撤销"), isError: false)
+            return
+        }
+        steerClearIntent[sid] = .retract(entry)
+        transportFor(sid).clearSteerQueue()
+    }
+
+    /// 排队里的那句**被投递了**（`.userMessageDelivered`）—— 气泡转正、库里的标记清掉。
+    ///
+    /// 配对靠**原文**：pi 只回文本。重复文本（手抖连打两条"继续"）按 FIFO 认第一条，
+    /// 与 pi 自己按顺序送的行为一致。
+    private func markSteerDelivered(sid: UUID, text: String) {
+        guard var list = pendingSteers[sid], !list.isEmpty,
+              let idx = list.firstIndex(where: { $0.text == text }) else { return }
+        let entry = list.remove(at: idx)
+        pendingSteers[sid] = list.isEmpty ? nil : list
+        guard let i = messages.firstIndex(where: { $0.id == entry.messageID }) else { return }
+        messages[i].pendingDelivery = nil
+        let updated = messages[i]
+        persistOrNotify(L("消息落库")) { try persistence?.updateMessageEvent(sessionId: sid, updated) }
+    }
+
+    /// 回合已经结束、pi 永远不会来取的那些补充 ⇒ 当场降级成一次正常发送。
+    ///
+    /// 触发点两处：① 1.5s 竞态检查（用户按下回车那一刻回合正在收尾）
+    /// ② `.streamEnded`（回合跑完了但队列里还挂着 —— 比如被 abort）。
+    /// ⚠️ 顺序必须是 **clear_queue → 再发**：直接重发会让 pi 在下一次 prompt 时把旧的那条
+    ///    也抽走 ⇒ 同一句话执行两遍（实测确认过这个行为）。
+    private func downgradeOrphanedSteers(sid: UUID) {
+        guard let entry = pendingSteers[sid]?.first else { return }
+        guard steerClearIntent[sid] == nil else { return }   // 已有一条 clear 在途
+        Log.event("steer", ["sid": String(sid.uuidString.prefix(8)), "downgrade": "1"])
+        steerClearIntent[sid] = .downgrade(entry)
+        transportFor(sid).clearSteerQueue()
+    }
+
+    private func startSteerRaceCheck(sid: UUID) {
+        steerWatchdogs[sid]?.cancel()
+        let seconds = Self.steerRaceCheckSeconds
+        steerWatchdogs[sid] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            // 还在跑 ⇒ 排队正常，什么都不做（pi 会在工具跑完那个边界取走它）
+            guard self.pendingSteers[sid]?.isEmpty == false,
+                  !self.runningTurns.contains(sid) else { return }
+            self.downgradeOrphanedSteers(sid: sid)
+        }
+    }
+
+    /// 从消息流 + 库里一起抹掉一条还没进上下文的补充。
+    private func dropPendingMessage(_ id: UUID, sid: UUID) {
+        if let i = messages.firstIndex(where: { $0.id == id }) { messages.remove(at: i) }
+        persistOrNotify(L("消息落库")) { try persistence?.deleteMessageEvent(sessionId: sid, messageId: id) }
+    }
+
+    /// 这条消息现在是否"排在 pi 队列里"（视图判据）。
+    func isQueuedSteer(_ messageID: UUID) -> Bool {
+        pendingSteers.values.contains { $0.contains { $0.messageID == messageID } }
+    }
+
+    /// 这条消息能不能撤回（视图判据，与 `retractQueuedSteer` 的守卫**同源**）。
+    /// 带附件的**不给撤** —— `clear_queue` 不返还图片，撤了会把图一起丢掉。
+    func canRetractSteer(_ messageID: UUID) -> Bool {
+        pendingSteers.values.contains { list in
+            list.contains { $0.messageID == messageID && !$0.hasImages }
+        }
+    }
+
+    /// 审批卡上要显示的那句"排队中的补充"：**恰好一条**时才显示。
+    ///
+    /// 多条排队时卡上不写（写哪一条都是撒谎），用户去气泡那边看 —— 那边一条一个开关。
+    var queuedSupplement: PendingSteer? {
+        guard let sid = selectedConversationId, let list = pendingSteers[sid],
+              list.count == 1 else { return nil }
+        return list[0]
+    }
+
+    // MARK: - P4.2: 停止
 
     /// 停止指定会话的在途回合 (P4.2 迷你条 [■] 停止按钮也走这里):
     /// 先 abort, 再兜底收尾 (半截回复落库 + 回合状态清理)。
@@ -3526,6 +3701,11 @@ extension ChatStore: AgentTransportDelegate {
             // P6.0②: 扩展 fire-and-forget 通知 → 底栏横幅 (8s 自清; error/warning 用错误样式)。
             setExtensionNotice(message, isError: type == "error" || type == "warning")
 
+        case .userMessageDelivered(let text):
+            // 2026-12-09: pi 把一条 user 消息送进上下文了。开头的 prompt 也会走这里 ——
+            // 配不上任何"排队中的补充"就直接丢掉（`markSteerDelivered` 自己 guard）。
+            markSteerDelivered(sid: sid, text: text)
+
         case .contextCompacted(let before, let after, let reason, let firstKeptEntryID):
             // A: 常驻标记 —— 与一次性横幅**同时**存在, 一个管"此刻", 一个管"回看"。
             // 视图/后台同构处理 (后台会话写 liveTurns 镜像, 切回来时随迁移并入 messages)。
@@ -3593,6 +3773,9 @@ extension ChatStore: AgentTransportDelegate {
         case .streamEnded:
             runningTurns.remove(sid)
             approvalBlocked.remove(sid)   // P8-T26: 回合落定兜底清 (防审批泄漏常亮)
+            // 2026-12-09: 回合结束了，队列里还挂着的补充**没人会来取**（pi 只在"下一次
+            // LLM 调用前"取）。不处理的话，它会在下一次任意 prompt 时被偷偷塞进去（实测）。
+            downgradeOrphanedSteers(sid: sid)
             Log.event("ended", ["sid": String(sid.uuidString.prefix(8)),
                                 "msgs": "\(inView ? messages.count : (liveTurns[sid]?.count ?? 0))",
                                 "elapsed": turnStartAt[sid].map { String(format: "%.1f", Date().timeIntervalSince($0)) } ?? "nil"])
@@ -3986,6 +4169,84 @@ extension ChatStore: AgentTransportDelegate {
     func transport(_ transport: any AgentTransport, didFailCompaction text: String) {
         guard let sid = sessionOf(transport) else { return }
         clearCompacting(sid)
+        setExtensionNotice(text, isError: true)
+    }
+
+    /// 2026-12-09: `clear_queue` 的回执 —— **合并 / 撤回 / 降级**三条路共用。
+    ///
+    /// ⚠️ 关键纪律：不能假定"我调了清空所以队列就空了"。用户那句可能**刚刚**被 pi 取走
+    ///    （窗口只有一瞬），所以每条路都要拿返回的原文核对自己那条还在不在，
+    ///    核对不上就走各自的"来不及了"分支。
+    func transport(_ transport: any AgentTransport,
+                   didClearSteerQueue steering: [String], followUp: [String], ok: Bool) {
+        guard let sid = sessionOf(transport) else { return }
+        guard let intent = steerClearIntent.removeValue(forKey: sid) else { return }
+        switch intent {
+        case .merge(let old, let newMessageID, let newText):
+            guard ok, steering.contains(old.text) else {
+                // 旧的已经被取走（或清空失败）⇒ 不合并，新的单独排队
+                pendingSteers[sid]?.removeAll { $0.messageID == newMessageID }
+                let entry = PendingSteer(messageID: newMessageID, text: newText, images: [])
+                pendingSteers[sid, default: []].append(entry)
+                setExtensionNotice(L("上一条已经开始执行了，这句单独排在它后面"), isError: false)
+                transport.steer(text: newText, images: [])
+                startSteerRaceCheck(sid: sid)
+                return
+            }
+            let merged = old.text + "\n\n" + newText
+            // 本地也合成**一条**：否则库里两条、模型看到一条 —— 和"压缩后 DB 与真实上下文
+            // 不一致"是同一个坑换了个入口。
+            if let i = messages.firstIndex(where: { $0.id == old.messageID }) {
+                messages[i].content = .text(merged)
+                messages[i].pendingDelivery = true
+                let updated = messages[i]
+                persistOrNotify(L("消息落库")) { try persistence?.updateMessageEvent(sessionId: sid, updated) }
+            }
+            dropPendingMessage(newMessageID, sid: sid)
+            if var list = pendingSteers[sid],
+               let i = list.firstIndex(where: { $0.messageID == old.messageID }) {
+                list[i].text = merged
+                pendingSteers[sid] = list
+            }
+            Log.event("steer", ["sid": String(sid.uuidString.prefix(8)), "merge": "\(merged.count)"])
+            transport.steer(text: merged, images: [])
+            startSteerRaceCheck(sid: sid)
+
+        case .retract(let entry):
+            guard ok, steering.contains(entry.text) else {
+                // 已经投递出去了：气泡转正，别再说"已撤回"
+                markSteerDelivered(sid: sid, text: entry.text)
+                setExtensionNotice(L("这句已经送进去了，撤不回来"), isError: false)
+                return
+            }
+            pendingSteers[sid]?.removeAll { $0.messageID == entry.messageID }
+            if pendingSteers[sid]?.isEmpty == true { pendingSteers[sid] = nil }
+            dropPendingMessage(entry.messageID, sid: sid)
+            Log.event("steer", ["sid": String(sid.uuidString.prefix(8)), "retract": "1"])
+
+        case .downgrade(let entry):
+            guard ok, steering.contains(entry.text) else { return }   // 已被投递: 什么都不用做
+            pendingSteers[sid]?.removeAll { $0.messageID == entry.messageID }
+            if pendingSteers[sid]?.isEmpty == true { pendingSteers[sid] = nil }
+            if let i = messages.firstIndex(where: { $0.id == entry.messageID }) {
+                messages[i].pendingDelivery = nil
+                let updated = messages[i]
+                persistOrNotify(L("消息落库")) { try persistence?.updateMessageEvent(sessionId: sid, updated) }
+            }
+            // 走**正常发送**：这一轮已经结束了，那句得自己起一个回合
+            beginTurn(sid: sid, prompt: entry.text, ephemeral: false,
+                      cwd: activeProjectPath, unattended: false, images: entry.images)
+        }
+    }
+
+    /// 2026-12-09: `steer` 被引擎拒了 —— 气泡撤掉、草稿还回去（用户敲的字不能凭空消失）。
+    func transport(_ transport: any AgentTransport, didFailSteer text: String) {
+        guard let sid = sessionOf(transport) else { return }
+        if var list = pendingSteers[sid], let entry = list.popLast() {
+            pendingSteers[sid] = list.isEmpty ? nil : list
+            dropPendingMessage(entry.messageID, sid: sid)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = entry.text }
+        }
         setExtensionNotice(text, isError: true)
     }
 

@@ -34,6 +34,14 @@ enum AgentEvent {
     case usageTick(SessionStats)
     /// P6.1.2: 回合过程态 (agent_start/auto_retry/compaction/queue/summarization 驱动)。
     case phaseChanged(RuntimePhase)
+    /// 2026-12-09: pi 把一条 **user 消息真的送进了上下文**（`message_start` 且 `role == "user"`）。
+    ///
+    /// 这是"中途补充已投递"的**唯一权威判据**（实测 2026-12-09，`/tmp/pi-steer-test`）：
+    /// 顺序恒为 `queue_update` 清空 → 本事件 → 下一条 assistant。
+    /// ⚠️ 为什么不用 `queue_update.steering` 的条数/原文判断"我那句被取走了":
+    ///    用户可能连打两条一样的（"继续" / "继续"）⇒ 按原文比会把"取走一条"看成"还在"，
+    ///    按条数比又分不清是哪一条。只有这条回执是"一条一次"的。
+    case userMessageDelivered(text: String)
     /// 上下文压缩**成功** (pi `compaction_end` 带 result)。
     ///
     /// 与 `.extensionNotify` 那条一次性横幅**并存**, 两者管的是不同的事:
@@ -126,6 +134,24 @@ protocol AgentTransport: AnyObject {
     /// 事件自己会把常驻分界线、横幅、底栏百分比全部带出来。
     /// - Parameter customInstructions: v1 恒 nil（pi 支持一句"重点保留什么"，先留口子）。
     func compactContext(customInstructions: String?)
+    /// 2026-12-09: 回合进行中**插一句**（pi `steer`）。
+    ///
+    /// 语义（pi 1.7.0 `rpc-commands.md:46`）: 这句不在当前 LLM 调用里生效，而是等**当前
+    /// assistant 这轮的工具体跑完、下一次 LLM 调用之前**插进上下文。不 abort、不改写已发出的回复。
+    /// 实测（`/tmp/pi-steer-test`）: 回执 0.00s 返回 `disposition:"queued"`，随后立刻发
+    /// `queue_update`；真正投递时先清队列，再发 `message_start(role=user)`。
+    ///
+    /// ⚠️ 回合已经结束的竞态下 pi **照样回 success**，然后把它挂在队列里**永不执行**，
+    ///    并且会在**下一次任意 prompt 时**被一起抽走（顺序还会倒置）。调用方必须自己兜底
+    ///    （`ChatStore` 的 1.5s 检查 → `clearSteerQueue` → 正常发送）。
+    /// 失败经 `didFailSteer` 上报；成功什么都不发 —— 投递由 `.userMessageDelivered` 说话。
+    func steer(text: String, images: [OutgoingImage])
+    /// 2026-12-09: 清空 pi 侧的 steering / followUp 队列，**并把原文返回**（pi `clear_queue`）。
+    ///
+    /// 实测返回形状 `{"steering":["…"],"followUp":[]}` —— 纯文本，**图片不返还**。
+    /// 两个用途共用它: ① 撤回（把排在队里那句拿回来）② 合并（拿回旧的那句，拼上新的一句重发）。
+    /// 结果经 `didClearSteerQueue` 上报。
+    func clearSteerQueue()
     /// P6.3.1: 显式会话文件路径绑定 (优先于 UUID 派生路径; 侧问 fork 产物专用,
     /// 产物文件名 = <时间戳>_<uuid>.jsonl, 无法派生, 只能回读)。
     func updateSessionFilePath(_ path: String?)
@@ -268,6 +294,13 @@ protocol AgentTransportDelegate: AnyObject {
     /// text 已经过 `PiRpcTransport.compactionErrorText` 翻译（剥前缀 / 认得出的给中文 /
     /// 认不出的截断保留原样），UI 直接上屏，别再包一层"压缩失败："。
     func transport(_ transport: any AgentTransport, didFailCompaction text: String)
+    /// 2026-12-09: `steer` 被引擎拒了（`success == false`）。
+    func transport(_ transport: any AgentTransport, didFailSteer text: String)
+    /// 2026-12-09: `clear_queue` 的结果（撤回 / 合并两条路共用）。
+    /// **返回的是 pi 队列里真实剩下的原文** —— 调用方必须拿它核对自己那条在不在，
+    /// 不能假定"我调了清空所以就清掉了"（那句可能已经被投递出去了）。
+    func transport(_ transport: any AgentTransport,
+                   didClearSteerQueue steering: [String], followUp: [String], ok: Bool)
     /// P12.1a: 引擎启动失败 (spawn 后一直无上行, 或启动即退出)。
     /// **非会话归属** —— 引擎能不能起来是全局事实, 探测实例与池实例都会走这里;
     /// diagnosis 已拼好 (退出码 / stderr 尾部 / 找过的二进制路径), 供 UI 原样展示。
@@ -283,6 +316,11 @@ extension AgentTransportDelegate {
     func transport(_ transport: any AgentTransport, didFinishExportHTMLPath path: String?) {}
     /// 2026-12-09: 手动压缩失败（Mock 无进程 ⇒ 默认空实现）。
     func transport(_ transport: any AgentTransport, didFailCompaction text: String) {}
+    /// 2026-12-09: steer 失败（Mock 无队列 ⇒ 默认空实现）。
+    func transport(_ transport: any AgentTransport, didFailSteer text: String) {}
+    /// 2026-12-09: clear_queue 结果（Mock 无队列 ⇒ 默认空实现）。
+    func transport(_ transport: any AgentTransport,
+                   didClearSteerQueue steering: [String], followUp: [String], ok: Bool) {}
     func transport(_ transport: any AgentTransport, didReadSessionFile path: String?) {}
     func transport(_ transport: any AgentTransport, didFailEngineWithDiagnosis diagnosis: String) {}
 }
@@ -303,6 +341,10 @@ extension AgentTransport {
     func exportHTML(outputPath: String) {}
     /// 2026-12-09: 手动压缩 (Mock 无进程, 空实现; 冒烟用 MockTransport 覆盖并记录)。
     func compactContext(customInstructions: String?) {}
+    /// 2026-12-09: 中途插话 (Mock 无队列 ⇒ 默认空实现; MockTransport 覆盖并记录)。
+    func steer(text: String, images: [OutgoingImage]) {}
+    /// 2026-12-09: 清空 steering 队列 (Mock 无队列 ⇒ 默认空实现; MockTransport 覆盖并记录)。
+    func clearSteerQueue() {}
     /// P6.3.1: 显式会话文件绑定 (Mock 无进程, 空实现)。
     func updateSessionFilePath(_ path: String?) {}
     /// P6.3.1: fork 会话 (Mock 无进程, 空实现)。

@@ -3497,6 +3497,66 @@ final class PiRpcTransport: AgentTransport {
         sendCommand(cmd)
     }
 
+    /// 2026-12-09: 回合进行中**插一句**（pi `steer`）。
+    ///
+    /// ── 实测（2026-12-09，`/tmp/pi-steer-test/probe_steer.py`，pi 1.7.0）──
+    /// · 回执 **0.00s**：`{success:true, data:{disposition:"queued"}}`，同时立刻发 `queue_update`
+    /// · 投递时序：`tool_execution_end` → `message_start(toolResult)` → **`queue_update` 清空**
+    ///   → `message_start(role=user)` → 下一条 assistant —— 模型确实照补充改了命令
+    /// · **回合已结束时发**：照样 `success:true`，然后挂在队列里 **12s 内 `agent_start`=0**，
+    ///   且会在**下一次任意 prompt** 时被一起抽走（顺序还倒置）⇒ 兜底只能在调用方
+    ///
+    /// 这里**不发任何 UI 事件**：投递由 `message_start(role=user)` 认领（`.userMessageDelivered`），
+    /// 队列深度本来就由 `queue_update` 接管。失败才回 delegate —— 那是"用户刚按了回车"的一击，
+    /// 沉默等于坏了（与 `compact` 同一条纪律）。
+    func steer(text: String, images: [OutgoingImage]) {
+        ensureProcessForCwd()
+        guard process != nil else {
+            delegate?.transport(self, didFailSteer: L("引擎没起来，这句补充发不出去"))
+            return
+        }
+        var cmd: [String: Any] = ["id": "req-\(nextRequestId())", "type": "steer", "message": text]
+        if !images.isEmpty {
+            cmd["images"] = images.map { ["type": "image",
+                                          "data": $0.data.base64EncodedString(),
+                                          "mimeType": $0.mimeType] }
+        }
+        steerRequestId = cmd["id"] as? String
+        sendCommand(cmd)
+        Log.process("steer", ["chars": "\(text.count)", "imgs": "\(images.count)",
+                              "pid": "\(process?.processIdentifier ?? -1)"])
+    }
+
+    /// 2026-12-09: 清空 pi 的 steering 队列并**拿回原文**（`clear_queue`）。
+    ///
+    /// 撤回与合并共用这一条：两者都要求"先确认 pi 队列里确实还留着我们那句"。
+    /// ⚠️ 返回的只有文本 —— **图片不返还**（实测），所以带附件的排队消息不给合并/撤回。
+    /// ⚠️ 失败也要回 delegate（`ok:false`）：否则调用方会一直等一个不来的答复，
+    ///    而它等的那一秒里用户正盯着自己的气泡。
+    func clearSteerQueue() {
+        ensureProcessForCwd()
+        guard process != nil else {
+            delegate?.transport(self, didClearSteerQueue: [], followUp: [], ok: false)
+            return
+        }
+        let cmd: [String: Any] = ["id": "req-\(nextRequestId())", "type": "clear_queue"]
+        clearQueueRequestId = cmd["id"] as? String
+        sendCommand(cmd)
+    }
+
+    /// `steer` 失败的翻译点（纯函数，冒烟直接喂串）。
+    ///
+    /// 认不出的错误**原样带出**（剥 pi 前缀 + 截断 200 字），不统一成"发送失败" ——
+    /// 那句等于没说话，用户没法判断该重试还是该换条路。
+    nonisolated static func steerErrorText(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Steer failed: ", "Prompt failed: "] where s.hasPrefix(prefix) {
+            s.removeFirst(prefix.count)
+        }
+        if s.isEmpty { return L("这句补充没送进去 —— 再发一次试试") }
+        return String(s.prefix(200))
+    }
+
     /// 失败文案的**唯一翻译点** —— 纯函数，冒烟直接喂字符串断言（见 T-COMPACT）。
     ///
     /// 三种形态实测过（2026-12-09）：
@@ -3766,6 +3826,10 @@ final class PiRpcTransport: AgentTransport {
     /// 在途的手动压缩请求 id（见 `compactContext`）。成功不靠它收尾 —— 只用来把
     /// `response.success == false` 翻成人话；收到任何一条 response 就清掉。
     private var compactRequestId: String?
+    /// 在途的 `steer` / `clear_queue` 请求 id（见同名方法）。只为把 response 认领回来 ——
+    /// ⚠️ 不带 id 的话，`guard success` 那道"失败静默"会把用户的这一击吞掉。
+    private var steerRequestId: String?
+    private var clearQueueRequestId: String?
 
     /// pi export_html: 进程不活则临时拉起 (调用方需先下发会话绑定/cwd)。
     /// 响应或 15s 超时后经 didFinishExportHTMLPath 上报, 空闲态随手拆进程。
@@ -4454,6 +4518,15 @@ final class PiRpcTransport: AgentTransport {
                 // 挂到本边界落定的块上 (start 只滚边界, usage 传 nil)。
                 let usage = (dict["type"] as? String == "message_end") ? Self.parseUsage(msg) : nil
                 rollMessageBoundary(usage: usage)
+            } else if dict["type"] as? String == "message_start",
+                      let msg = dict["message"] as? [String: Any],
+                      msg["role"] as? String == "user",
+                      let text = Self.userEchoText(msg) {
+                // 2026-12-09: **中途补充已投递**的唯一权威判据（实测时序：
+                // queue_update 清空 → 本事件 → 下一条 assistant）。
+                // 开头的那个 prompt 也会走到这里 —— Store 侧只拿它比对"我排队的那几句"，
+                // 配不上就丢掉，所以这条**不区分**是不是补充。
+                emit(.userMessageDelivered(text: text))
             }
 
         case "message_update":
@@ -5010,6 +5083,19 @@ final class PiRpcTransport: AgentTransport {
         return usage.totalTokens > 0 ? usage : nil
     }
 
+    /// `message_start(role:"user")` 里的正文 —— 纯函数，冒烟直接喂字典断言。
+    ///
+    /// 形状实测（2026-12-09）: `content` 是 `[{"type":"text","text":"…"}]`；图片轮会多出
+    /// `image` 段（这里**只取文本** —— 判定"哪一句被投递了"靠的是文本，图片没有 id 可比）。
+    nonisolated static func userEchoText(_ msg: [String: Any]) -> String? {
+        if let s = msg["content"] as? String { return s.isEmpty ? nil : s }
+        guard let parts = msg["content"] as? [[String: Any]] else { return nil }
+        let texts = parts.filter { ($0["type"] as? String ?? "text") == "text" }
+                         .compactMap { $0["text"] as? String }
+        let joined = texts.joined()
+        return joined.isEmpty ? nil : joined
+    }
+
     // MARK: - 能力上报响应 (P3.5: type=response 行)
 
     /// pi 响应格式: {id, type:"response", command, success, data?/error?}
@@ -5033,6 +5119,32 @@ final class PiRpcTransport: AgentTransport {
                 let raw = dict["error"] as? String ?? ""
                 delegate?.transport(self, didFailCompaction: Self.compactionErrorText(raw))
             }
+            return
+        }
+        // 2026-12-09: 中途插话的两条回执，同样必须在"失败静默"之前认领。
+        // steer 的**成功**不在这里发声（投递由 `message_start(role=user)` 认领，
+        // 队列深度由 `queue_update` 管）—— 这里只接失败。
+        if command == "steer" {
+            steerRequestId = nil
+            if dict["success"] as? Bool != true {
+                let raw = dict["error"] as? String ?? ""
+                delegate?.transport(self, didFailSteer: Self.steerErrorText(raw))
+            }
+            return
+        }
+        if command == "clear_queue" {
+            clearQueueRequestId = nil
+            guard dict["success"] as? Bool == true else {
+                Log.event("steer", ["clear_queue": "failed"])
+                delegate?.transport(self, didClearSteerQueue: [], followUp: [], ok: false)
+                return
+            }
+            let d = dict["data"] as? [String: Any] ?? [:]
+            let steering = (d["steering"] as? [Any] ?? []).compactMap { $0 as? String }
+            let followUp = (d["followUp"] as? [Any] ?? []).compactMap { $0 as? String }
+            Log.event("steer", ["clear_queue": "ok", "steering": "\(steering.count)",
+                                "followUp": "\(followUp.count)"])
+            delegate?.transport(self, didClearSteerQueue: steering, followUp: followUp, ok: true)
             return
         }
         guard dict["success"] as? Bool == true else { return }   // 失败静默 (如模型不存在)

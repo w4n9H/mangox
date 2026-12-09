@@ -41,6 +41,14 @@ struct ToolCallCardView: View {
     ///    `interactive-mode.js` 里 `if (event.parentToolCallId) break;` —— 画在父行里面。
     var children: [Nested] = []
 
+    /// 2026-12-09: 这张卡等审批期间，用户补的那句话（还在 pi 的 steering 队列里）。
+    ///
+    /// 只有**恰好一条**排队时才传（`ChatStore.queuedSupplement`）：多条时写哪一句都是撒谎。
+    /// ⚠️ 它只能长在动作行**上面** —— 三键可能正在被点，任何位移都会变成误点。
+    var queuedSupplement: String? = nil
+    /// 「撤回」的回调（nil = 不可撤回：带附件的那种，`clear_queue` 不返还图片）。
+    var onRetractQueued: (() -> Void)? = nil
+
     /// 出图用：强行指定初始展开态（**产品里永远不传**，`nil` = 按相位走）。
     ///
     /// 存在的唯一理由：`expanded` 依赖 `@State userOverride`，而 `@State` 从外面设不了 ⇒
@@ -311,11 +319,63 @@ struct ToolCallCardView: View {
             // 三键在**决策后立刻退场**（哪怕 agent 还没回事件）——
             // 否则点了「允许」按钮还在原地，用户会怀疑自己没点到。
             if tool.phase == .awaitingApproval && !decided {
+                // 2026-12-09: 排队中的补充**长在动作行上面** —— 三键是手指的落点，
+                // 任何时候都必须停在原来的位置（移位 = 误点，而这里误点不可撤销）。
+                if let queuedSupplement {
+                    queuedSupplementBlock(queuedSupplement)
+                }
                 approvalRow
             }
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
+    }
+
+    /// 审批卡里的「你补了一句，排在它后面」区块（2026-12-09）。
+    ///
+    /// 三条信息按重要性排：**你说了什么**（最显眼，否则你记不住自己补了啥）→
+    /// **为什么还没生效**（跑完这个操作才送到，否则像卡住了）→ **想改主意点哪**。
+    /// 最后那句是本块存在的核心理由：点「拒绝」= 立刻放弃这个操作、而且补充会在下一次
+    /// LLM 调用前接上 —— 比先「允许」再等它跑完快一步。所以**不新增第四个按钮**，
+    /// 只把这条因果写出来。
+    ///
+    /// 配色借 `thinking`（琥珀 = 进行中/等待）: 不新造色，也与输入卡那块压缩态同族。
+    private func queuedSupplementBlock(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(CodexTheme.thinking)
+                    .frame(width: 5, height: 5)
+                Text(L("你补充了一句，排在它后面"))
+                    .font(CodexTheme.fontSmall)
+                    .foregroundStyle(CodexTheme.thinking)
+                Spacer(minLength: 0)
+                if let onRetractQueued {
+                    Button(action: onRetractQueued) {
+                        Text(L("撤回"))
+                            .font(CodexTheme.fontTiny)
+                            .foregroundStyle(CodexTheme.textTertiary)
+                            .underline()
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text("「\(text)」")
+                .font(CodexTheme.fontSmall)
+                .foregroundStyle(CodexTheme.textPrimary)
+                .lineLimit(2)
+                .truncationMode(.tail)
+            Text(L("点「拒绝」，它就会带着这句接着做 —— 比「允许」快一步"))
+                .font(CodexTheme.fontTiny)
+                .foregroundStyle(CodexTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CodexTheme.thinking.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     /// 审批三键**压成一行、就在行内**（P16 形态）—— 收起来的审批入口 = 没有入口。

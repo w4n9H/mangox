@@ -158,6 +158,19 @@ final class MockTransport: AgentTransport {
         compactCalls.append(customInstructions)
     }
 
+    /// 2026-12-09 中途插话: mock 没有队列, 只记录。
+    /// 门禁要验的是"按下回车真的走 steer 这条路"，所以**必须记下文本**（只记次数
+    /// 分不出"合并后重发的是拼好的那句"还是"又发了一条新的"）。
+    private(set) var steerCalls: [(text: String, imageCount: Int)] = []
+    func steer(text: String, images: [OutgoingImage]) {
+        steerCalls.append((text, images.count))
+    }
+    /// `clear_queue` 的调用次数。mock 不会自己回执 —— 冒烟直接调 store 的 delegate 模拟。
+    private(set) var clearQueueCalls = 0
+    func clearSteerQueue() {
+        clearQueueCalls += 1
+    }
+
     func updateApprovalPolicy(askApproval: Bool) {
         // mock 无审批策略概念 (审批卡行为固定); 记录最近一次下发供 smoke 断言 (P8-T27)
         lastAskApproval = askApproval

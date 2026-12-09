@@ -311,6 +311,37 @@ if [ -z "$TITLE_BUSY_LINE" ] || [ -z "$TITLE_GATE_LINE" ] || [ "$TITLE_BUSY_LINE
     exit 1
 fi
 
+# ③k 中途插话（steer, 2026-12-09）的四条结构判据。同 ③j: 破了照样编译，症状是
+#     "回车被静默吞掉" / "同一句话执行两遍" / "带图的那句把图撤丢了"。
+# ① 回合在跑时**必须走 steer**，不许再像以前那样 `return` 丢掉（`sendDraft` 里那条
+#    turn-in-flight 守卫已改成分支 —— 它曾是"漏一句话只能关掉对话"的根因）。
+SEND_SEG="$(sed -n '/func sendDraft(/,/^    func /p' mangox/State/ChatStore.swift)"
+if ! echo "$SEND_SEG" | awk '!/^[ \t]*\/\//' | grep -cE 'queueSteer\(sid: sid' >/dev/null; then
+    echo "FAIL - sendDraft 在回合在跑时没有走 steer（用户补的那句话会被静默丢掉）" >&2
+    exit 1
+fi
+# ② 合并必须先 `clear_queue` 再发 —— 直接发新的一句，pi 下一次 prompt 会**把旧的那条
+#    也抽走**（实测顺序还倒置）⇒ 同一句话执行两遍。
+QSEG="$(sed -n '/func queueSteer(/,/^    func /p' mangox/State/ChatStore.swift)"
+if ! echo "$QSEG" | awk '!/^[ \t]*\/\//' | grep -cE 'clearSteerQueue\(\)' >/dev/null; then
+    echo "FAIL - queueSteer 没有合并分支 (clear_queue)：同批两条会分两次 LLM 往返各自执行" >&2
+    exit 1
+fi
+# ③ 撤回必须挡掉带附件的那种 —— `clear_queue` 只返还文本，撤了等于连图一起丢。
+RSEG="$(sed -n '/func retractQueuedSteer(/,/^    func /p' mangox/State/ChatStore.swift)"
+if ! echo "$RSEG" | awk '!/^[ \t]*\/\//' | grep -cE 'hasImages' >/dev/null; then
+    echo "FAIL - retractQueuedSteer 没挡带附件的（clear_queue 不返还图片 ⇒ 撤一次丢一张图）" >&2
+    exit 1
+fi
+# ④ 回合落定时必须把**没人来取**的排队补充降级掉 —— pi 只在"下一次 LLM 调用前"取，
+#    这一轮结束了就永远不取；不降级它会在下一次任意 prompt 时被偷偷塞进去。
+#    ⚠️ 判据是"在 streamEnded 那一段里调了"，不是"全文件出现过"：漏接=那句"发了没反应"。
+ENDED_SEG="$(sed -n '/case \.streamEnded:/,+10p' mangox/State/ChatStore.swift)"
+if ! echo "$ENDED_SEG" | awk '!/^[ \t]*\/\//' | grep -cE 'downgradeOrphanedSteers\(' >/dev/null; then
+    echo "FAIL - 回合落定没有降级孤立的排队补充 (steer 会永挂, 下次 prompt 才偷偷执行)" >&2
+    exit 1
+fi
+
 # ③f 流式期的锚点必须是**懒栈的孩子**（流式指示器），不能是末尾哨兵。
 #     哨兵 `tailAnchor` 是 `LazyVStack` 的**兄弟** ⇒ `scrollTo` 只能吃"整条懒栈的总高估算"；
 #     指示器在懒栈**里面** ⇒ `scrollTo` 会为它把前面的行实例化出来，落点用的是**量出来的**高度。

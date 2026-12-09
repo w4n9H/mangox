@@ -86,6 +86,17 @@ struct ChatMessage: Identifiable, Hashable, Codable {
     var usage: MessageUsage?
     /// P7-M6: 用户消息图片附件 (路径+尺寸+mime, 磁盘存原图; nil = 无/旧数据)。
     var attachments: [Attachment]?
+    /// 2026-12-09: 这条用户消息**还在 pi 的 steering 队列里**，尚未被投递进上下文。
+    ///
+    /// 只有 `true` 有含义（`nil` = 正常消息 / 老数据）。**刻意用可选**：0.4.12 及更早写下的
+    /// 库里没有这个键，合成 Codable 会把它解成 nil ⇒ 老库照常打开（同 `firstKeptEntryID` 那族，
+    /// 冒烟 `T-COMPACT ④` 是同一个先例）。
+    ///
+    /// 它必须**落库**，不能只活在内存里：排队窗口最长能到"当前这轮工具跑完"（实测几分钟），
+    /// 期间用户完全可能切走再切回、或者 App 崩掉。不落库就会出现两种谎：
+    /// ① 切回来那句凭空消失（而 pi 里还挂着，过一会儿突然贴上来）；
+    /// ② 崩溃后重放看不出"这句可能没送到"，跟真送出去的正文长得一模一样。
+    var pendingDelivery: Bool?
 
     init(id: UUID = UUID(),
          role: MessageRole,
@@ -93,7 +104,8 @@ struct ChatMessage: Identifiable, Hashable, Codable {
          timestamp: Date = .now,
          isStreaming: Bool = false,
          usage: MessageUsage? = nil,
-         attachments: [Attachment]? = nil) {
+         attachments: [Attachment]? = nil,
+         pendingDelivery: Bool? = nil) {
         self.id = id
         self.role = role
         self.content = content
@@ -101,5 +113,6 @@ struct ChatMessage: Identifiable, Hashable, Codable {
         self.isStreaming = isStreaming
         self.usage = usage
         self.attachments = attachments
+        self.pendingDelivery = pendingDelivery
     }
 }

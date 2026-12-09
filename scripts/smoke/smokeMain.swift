@@ -246,14 +246,18 @@ struct SmokeMain {
             check(last.role == .assistant && !last.isStreaming && !s.isEmpty, "T1 助手回复收尾无光标")
         } else { check(false, "T1 助手回复收尾无光标") }
 
-        // ---- T2 在途防重发 ----
+        // ---- T2 在途补一句（2026-12-09 语义变更：从"拒收"改成 steer） ----
         store.draft = "第二条"
         store.sendDraft()
         check(store.runningTurns == [sidA], "T2 第二回合启动")
-        store.draft = "在途中不该发出去"
-        let cnt2 = store.messages.count
+        store.draft = "在途中补一句"
         store.sendDraft()
-        check(store.messages.count == cnt2 && store.draft == "在途中不该发出去", "T2 在途重发被拒 (draft 保留)")
+        // 原来这里断言"被拒 + 草稿留着"（防双流竞争）。现在改成**插话**: 不建新回合，
+        // 但那句话真的发出去了 —— 竞争防护从"拒收"变成"不新增回合名额"。
+        check(store.runningTurns == [sidA], "T2 在途中补一句 → 不新建回合 (防双流竞争的那一半仍然成立)")
+        check(store.draft.isEmpty, "T2 补的那句真发出去了 (旧行为是静默丢掉, boss 2026-12-09 改)")
+        // 投递回执: 排队态收干净，别让它影响后面的用例
+        store.transport(mock, didEmit: .userMessageDelivered(text: "在途中补一句"))
         check(await waitUntil { store.runningTurns.isEmpty }, "T2 回合结束")
 
         // ---- T3 切走镜像: 后台回合产出不进他者视图, 切回完整 ----

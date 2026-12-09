@@ -74,6 +74,7 @@ extension SmokeMain {
             caseImageGen,
             caseImageCard,
             caseCompactContext,
+            caseSteer,
         ]
     }
 

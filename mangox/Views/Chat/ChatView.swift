@@ -1803,7 +1803,10 @@ struct MessageBlockView: View {
                                      onApprove: { store.approveTool(c.id) },
                                      onDeny: { store.denyTool(c.id) },
                                      onAlwaysAllow: { store.alwaysAllowTool(c.id) })
-                             })
+                             },
+                             // 2026-12-09: 等审批期间用户补的那句（恰好一条时才给）
+                             queuedSupplement: store.queuedSupplement?.text,
+                             onRetractQueued: retractQueuedCallback(store.queuedSupplement))
         case .plan(let q):
             PlanQuestionCardView(question: q)
         case .compaction(let before, let after, let reason, _):
@@ -2002,17 +2005,62 @@ struct MessageBlockView: View {
     /// ⚠️ 作者小标（回合首行 `You` / `MangoX`）**不住在这里** —— 它画在 `messageBlocks` 的回合
     /// 首行，因为那是「**回合**」的概念；用户消息只是恰好常常是回合首行（P16 §03 改动六）。
     private func userBubble(_ s: String, attachments atts: [Attachment]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let pending = message.pendingDelivery == true
+        return VStack(alignment: .leading, spacing: 10) {
             if !atts.isEmpty {
                 attachmentRow(atts)
             }
             userBody(s)
+            if pending {
+                pendingSteerFooter
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CodexTheme.userBubbleFill)
         .clipShape(RoundedRectangle(cornerRadius: CodexTheme.radiusLg))
+        // 2026-12-09: 排队中的补充画成**虚线框** —— 它还没进上下文，长得不能跟"已送出"
+        // 一样；实心框会让人以为模型已经看见了。
+        .overlay(
+            RoundedRectangle(cornerRadius: CodexTheme.radiusLg)
+                .strokeBorder(pending ? CodexTheme.thinking.opacity(0.55) : .clear,
+                              style: StrokeStyle(lineWidth: 1, dash: pending ? [3, 3] : []))
+        )
+    }
+
+    /// 排队中 / 没确认送到 —— 两种"这句话还没进上下文"的说明，外加撤回入口。
+    ///
+    /// ⚠️ 判据分两层：`pendingDelivery` 是**落库的事实**（重启后还在），`isQueuedSteer`
+    /// 是**此刻还排在 pi 队列里**。两者都有 = 排队中；只有前者 = 排队期间 App 崩过，
+    /// 那句可能既没送出去也没了 —— 必须说实话，不能画成正常消息。
+    @ViewBuilder
+    private var pendingSteerFooter: some View {
+        let queued = store.isQueuedSteer(message.id)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(queued ? CodexTheme.thinking : CodexTheme.textMuted)
+                .frame(width: 5, height: 5)
+            Text(queued ? L("等待插入 · 这个操作跑完才送到") : L("没确认送到 · 重启前的排队消息"))
+                .font(CodexTheme.fontTiny)
+                .foregroundStyle(CodexTheme.textTertiary)
+            if queued, store.canRetractSteer(message.id) {
+                Button(action: { store.retractQueuedSteer(message.id) }) {
+                    Text(L("撤回"))
+                        .font(CodexTheme.fontTiny)
+                        .foregroundStyle(CodexTheme.textTertiary)
+                        .underline()
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// 审批卡上「撤回」的回调：带附件的**不给**（`clear_queue` 不返还图片）。
+    private func retractQueuedCallback(_ entry: ChatStore.PendingSteer?) -> (() -> Void)? {
+        guard let entry, !entry.hasImages else { return nil }
+        return { store.retractQueuedSteer(entry.messageID) }
     }
 
     /// 用户消息正文。短文本就是一条 `Text`; 长文本走折叠 —— 判据与切分在 `UserMessageFold`,
