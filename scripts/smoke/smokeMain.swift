@@ -368,7 +368,12 @@ struct SmokeMain {
         // 判据是「**没变**」而不是硬编码 1 —— 断言的是"跳过不计数"这件事本身,
         // 不依赖 T5 那边跑过几次（原写法在预置任务插进来之后会测到 dream 的计数 = 假绿）。
         check(store.scheduledTasks[t9i].runCount == t9RunsBefore, "T9 超限 fire 不计数")
-        check(await waitUntil { store.runningTurns.isEmpty }, "T9 占用回合结束")
+        // 判据收窄到**这一场**（`contains(sidC)`）: 这条要的是"我占的那一场收尾了"。
+        // 原来等的是 `isEmpty`（全场空闲）—— 别处一场慢回合也能把它判红。2026-12-09 CI 就是这样
+        // 红的: 这一条超时之后 T10 / T18 跟着假红三条（它们的共同前提只是"世界安静"）。
+        // 60s 预算: 这条回合本机 3.3s，CI runner 实测整体比本机慢 2.5x ⇒ 留足余量，
+        // 真超了也是**这一场**的事，不再牵连别人。
+        check(await waitUntil({ !store.runningTurns.contains(sidC) }, timeout: 60), "T9 占用回合结束")
         store.selectConversation(logId1)
         check(await waitUntil { hasText(store.messages, "并发已满 (1)") }, "T9 日志会话落痕跳过原因")
         if let last = store.messages.last, case .text(let s) = last.content {
@@ -388,8 +393,12 @@ struct SmokeMain {
         store.draft = "跑起来再定点停"
         store.sendDraft()
         try? await Task.sleep(nanoseconds: 700_000_000)
+        // 停之前先留一份"它真在跑"。⚠️ 否则这条断言在"发送被并发上限挡掉"时会**恒真**
+        // （什么都没停, `isEmpty` 当然成立 ⇒ 假绿）。两个事实同源（停之前 / 停之后同一场），
+        // 按"同源事实并进一条 check"并在这里；判据也收窄成本场，不等全世界安静。
+        let t10WasRunning = store.runningTurns.contains(sidA)
         store.stopTurn(sidA)   // 迷你条 [■] 路径: 指定会话停止
-        check(store.runningTurns.isEmpty, "T10 stopTurn(sid) 清在途")
+        check(t10WasRunning && !store.runningTurns.contains(sidA), "T10 stopTurn(sid) 清在途")
         check(!(store.messages.last?.isStreaming ?? true), "T10 半截回复光标摘除")
         let store3 = ChatStore(transport: MockTransport(),
                                dbPath: dir + "/smoke.db",
@@ -1125,6 +1134,12 @@ struct SmokeMain {
             }
 
             // ④ 回读成功: session_file 落库 + 绑定切显式文件
+            // ⚠️ 回读前必须**没有在途回合**: 冒烟只有一个注入 transport, `sessionOf` 优先取
+            //    `injectedTurnSid`（在途回合的会话）—— 有回合在跑时，这条 delegate 会落到**它**
+            //    头上，而不是选中的侧问会话 ⇒ 绑定判据假红，⑤ 还会删错会话（2026-12-09 CI 实测）。
+            //    本机够快时"前面那几条同步断言"恰好磨掉了这段窗口，所以一直没露出来 —— 显式等。
+            check(await waitUntil({ store.runningTurns.isEmpty }, timeout: 60),
+                  "T18 回读前没有在途回合 (注入 transport 的 sessionOf 优先取在途回合)")
             store.transport(mock, didReadSessionFile: dir + "/fork-product.jsonl")
             check(store.sideChatBinding(for: sideId)
                   == .explicitFile(path: dir + "/fork-product.jsonl"),
