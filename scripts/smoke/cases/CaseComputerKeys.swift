@@ -301,14 +301,17 @@ extension SmokeMain {
 
         // MARK: ⑭ env 键与作用域管道（它是**第六个**独立的一档）
         //  ⚠️ 与 `type` / `tap` 各是一个键: 合成一个等于让"允许打字"顺带授权了"全选 + 删除"。
-        let sOff = ComputerHost.Scope(read: ["com.apple.Safari"], act: [], keys: false)
-        let sOn = ComputerHost.Scope(read: ["com.apple.Safari"], act: [], keys: true)
-        check(ComputerKeysRule.envKey == "MANGOX_COMPUTE_KEYS"
-              && ComputerKeysRule.envKey != ComputerTypeRule.envKey
-              && ComputerKeysRule.envKey != ComputerTapRule.envKey
-              && sOff != sOn,
-              "T-KEYS env 键与前两档分开, 且档位参与 Scope 比较 "
-              + "(共用键 = 老值改义; 不进 Scope = 开了不生效, 而设置页是开着的)")
+        let sOff = ComputerSessionScope(read: ["com.apple.Safari"], act: [], keys: false)
+        let sOn = ComputerSessionScope(read: ["com.apple.Safari"], act: [], keys: true)
+        check(sOff != sOn,
+              "T-KEYS 档位必须参与会话作用域比较 "
+              + "(不进作用域 = 开了不生效, 而设置页是开着的)")
+        // P1: 它与 `type` / `tap` 仍然是**三个独立的开关** —— 只是从三个 env 键搬到了
+        // 同一个作用域里的三个字段。合成一个字段 = 让人点一次同时授权三件不同的事。
+        let sTypeOnly = ComputerSessionScope(read: [], act: [], type: true)
+        let sKeysOnly = ComputerSessionScope(read: [], act: [], keys: true)
+        check(sTypeOnly != sKeysOnly,
+              "T-KEYS 与 T-TYPE 仍是两个字段 (合成一个 = 授权一件事顺带授权另一件)")
 
         // MARK: ⑮ 设置项: 缺省关 + 落库往返 + 反解只认自己
         let fresh = ComputerSettings()

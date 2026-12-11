@@ -206,10 +206,44 @@ extension SmokeMain {
         check(!wideText.contains("让我滚动") && !wideText.contains("滚动再看")
               && !wideText.contains("滚也滚不到"),
               "T-COMPUTER 截断提示不许承诺「滚动/展开就能看到被截的项」 (两轮踩过: 空头承诺 + 描述病)")
-        check(wideText.contains("渲染上限 120 项") && wideText.contains("重读也一样"),
-              "T-COMPUTER 截断提示要说清「上限是常数、重读没用」 (否则模型唯一的反应就是再读一遍)")
+        // ⚠️ 第 ③ 轮的判据（"上限是常数、重读也没用"）**P2 起作废了**：现在有一条真能走的
+        //    下一步 —— `read(from: N)`。所以改成断言"它把那个参数原样给出来了"。
+        //    仍然不许说的还是那两句空头承诺（滚动/展开），见上一条。
+        check(wideText.contains("每页 120 项") && wideText.contains("read(from: 121)"),
+              "T-COMPUTER 截断提示必须给出下一页的**字面参数** (只说'还有 N 项'的话模型只会再读一遍, 拿到的还是同一页)")
         check(!wideText.contains("[121]"),
               "T-COMPUTER 上限外的不许渲染出来 (上界是硬上界, 不是'大概')")
+
+        // MARK: P2 —— 长读分页（2026-12-11）
+        //
+        // 三件事各一条判据，而且**都是静默失效**:
+        //   ① 翻页不许重排编号（重排了模型会照着第 1 页的编号去打第 2 页的格子）;
+        //   ② 两页之间既不许重叠也不许漏（漏了 = 有内容永远看不到, 而回执照样说"已到末尾"）;
+        //   ③ 越界要给话说（给空文本 = 模型以为"这个窗口什么都没有"）。
+        let page2 = wideSnap.rendered(from: 121)
+        let page2Lines = page2.components(separatedBy: "\n").filter { $0.contains("第") && $0.contains("条") }
+        check(page2.contains("[121] statictext") && !wideText.contains("[121]"),
+              "T-COMPUTER 第 2 页从 #121 起 (编号不许按页重排: 重排 = 模型照旧编号打新格子, 零报错)")
+        check(page2Lines.count == 80,
+              "T-COMPUTER 第 2 页给满剩下的 80 项 (实际 \(page2Lines.count) 行)")
+        check(page2.contains("已到末尾"),
+              "T-COMPUTER 末页要说「已到末尾」 (不说 ⇒ 模型一直翻下去)")
+        let page3 = wideSnap.rendered(from: 201)
+        check(page3.contains("超出了这份快照的项数") && page3.contains("共 200 项"),
+              "T-COMPUTER from 越界要说清「这一页是空的」+ 总项数 (给空文本 = 模型以为窗口没内容)")
+        // ①+② 的合判据: 两页拼起来 = 前 200 项，一个不重一个不漏。
+        func rowNumbers(_ s: String) -> [Int] {
+            s.split(separator: "\n").compactMap { line -> Int? in
+                let t = line.trimmingCharacters(in: .whitespaces)
+                guard t.hasPrefix("["), let close = t.firstIndex(of: "]") else { return nil }
+                return Int(t[t.index(after: t.startIndex)..<close])
+            }
+        }
+        let numbersInP1 = rowNumbers(wideText)
+        let numbersInP2 = rowNumbers(page2)
+        check(numbersInP1 + numbersInP2 == Array(1...200),
+              "T-COMPUTER 第 1 页 + 第 2 页恰好铺满 1...200, 不重不漏"
+              + " (实际 \(numbersInP1.count) + \(numbersInP2.count) 行)")
 
         // MARK: AX 树 —— 批 2l: 截断不许吃掉固定区
         //
@@ -246,6 +280,10 @@ extension SmokeMain {
               "T-COMPUTER 捞回固定区之后总行数仍是上限 120 (上界是硬上界) 实际:\(shownRowCount(toolText))")
         check(toolText.contains("中间 83 项未显示"),
               "T-COMPUTER 缺口要写在**断掉的位置**并说清它换来了什么 (尾部那句'还有 N 项'不成立)")
+        // P2: 中间那截也必须给出翻页参数。**这条最容易被漏**: 收尾注记只覆盖"尾巴",
+        //     而工具栏被优先保住时缺口卡在中间 —— 只改尾巴的话, 那 83 项没有任何出路。
+        check(toolText.contains("`read(from: 118)` 从这里接着看"),
+              "T-COMPUTER 中间缺口要给出翻页的**字面参数** (1–117 显示 / 118–200 是缺口 / 201–203 工具栏)")
 
         // 窗口没报坐标 ⇒ 没有判据, 退回纯遍历序 —— 别猜。
         let noFrameText = toolbarSnap(windowFrame: nil).rendered()
@@ -392,27 +430,35 @@ extension SmokeMain {
               "T-COMPUTER socket 落在 ~/.mangox 下且带实例 id (固定名会让同时开着的第二个实例"
               + " bind 失败, 而先起的那个还握着权限 ⇒ 静默读到老的一份)")
 
-        // MARK: env 接管 —— 四个键要么都设、要么都删
+        // MARK: env 接管 —— P1 起只剩**两个**键（socket 路径 + 会话令牌）
 
         let me = ProcessInfo.processInfo.processIdentifier
         let e1 = ComputerHost.environment(existing: nil,
                                           socketPath: "/tmp/a.sock",
-                                          allowedBundles: ["com.apple.Safari", "com.apple.mail"],
+                                          session: "s-abc",
                                           peerPid: me,
                                           inherited: ["PATH": "/usr/bin"])
         check(e1?[ComputerHost.sockEnvKey] == "/tmp/a.sock",
               "T-COMPUTER 启用时把 socket 路径给子进程 (没有它 ⇒ 工具每次回'未启用')")
-        check(e1?[ComputerHost.allowedBundlesEnvKey] == "com.apple.Safari,com.apple.mail",
-              "T-COMPUTER 作用域逐字下发 (helper 侧名单为空 ⇒ 一律拒)")
+        check(e1?[ComputerHost.sessionEnvKey] == "s-abc",
+              "T-COMPUTER 会话令牌逐字下发 (没有它 ⇒ helper 一律拒, 而模型看到的是'没开')")
         check(e1?[ComputerHost.peerPidEnvKey] == String(me),
               "T-COMPUTER peer pid 用 App 自己的 pid (pi 是 App 的子进程 ⇒ 一条判据盖两代)")
         check(e1?[ComputerHost.parentPidEnvKey] == String(me),
               "T-COMPUTER 探活 pid 一起下发 (否则 App 崩了会留下一个握着辅助功能权限的孤儿)")
         check(e1?["PATH"] == "/usr/bin",
               "T-COMPUTER 接管 env 时不能把父环境连根拔掉 (existing 为空 ⇒ 以 inherited 为底)")
+        // ⚠️ 作用域那七个键**不许**再出现（P1）。这个断言看着像"少写了什么"的反面，
+        //    实际钉的是"别哪天又把它加回来"：加回来后 helper 也不读它 ⇒ 配了等于没配。
+        check(e1?["MANGOX_COMPUTE_ALLOWED_BUNDLES"] == nil
+              && e1?["MANGOX_COMPUTE_ACT_BUNDLES"] == nil
+              && e1?["MANGOX_COMPUTE_IMAGE_BUNDLES"] == nil
+              && e1?["MANGOX_COMPUTE_TAP"] == nil && e1?["MANGOX_COMPUTE_TYPE"] == nil
+              && e1?["MANGOX_COMPUTE_KEYS"] == nil && e1?["MANGOX_COMPUTE_TAKEOVER"] == nil,
+              "T-COMPUTER 作用域七个 env 键全部撤掉 (P1: 作用域随令牌走, 留着 = 假线索)")
 
         let e2 = ComputerHost.environment(existing: nil, socketPath: nil,
-                                          allowedBundles: [], peerPid: me,
+                                          session: nil, peerPid: me,
                                           inherited: ["PATH": "/usr/bin"])
         check(e2 == nil,
               "T-COMPUTER 没启用时不要碰 p.environment (凭空造字典 = 把父环境整体复制进去)")
@@ -421,20 +467,20 @@ extension SmokeMain {
         // 扩展却真的连上了一条 socket。标记不许比事实说得多 —— 所以必须删。
         var dirty = ["PATH": "/usr/bin"]
         dirty[ComputerHost.sockEnvKey] = "/tmp/别人的.sock"
-        dirty[ComputerHost.allowedBundlesEnvKey] = "*"
+        dirty[ComputerHost.sessionEnvKey] = "s-别人的"
         let e3 = ComputerHost.environment(existing: nil, socketPath: nil,
-                                          allowedBundles: [], peerPid: me, inherited: dirty)
+                                          session: nil, peerPid: me, inherited: dirty)
         check(e3 != nil,
               "T-COMPUTER 父进程有残留时必须接管 (返回非 nil), 否则那条残留会漏进子进程")
         check(e3?[ComputerHost.sockEnvKey] == nil,
               "T-COMPUTER 没启用时把残留的 socket 路径删掉")
-        check(e3?[ComputerHost.allowedBundlesEnvKey] == nil,
-              "T-COMPUTER 没启用时把残留的作用域删掉 ('*' 漏下去 = 全开)")
+        check(e3?[ComputerHost.sessionEnvKey] == nil,
+              "T-COMPUTER 没启用时把残留的令牌删掉 (带着别人的令牌 = 拿别人的授权)")
         check(e3?["PATH"] == "/usr/bin",
               "T-COMPUTER 删的是自己那几个键, 不是整份环境")
 
         let e4 = ComputerHost.environment(existing: ["A": "1"], socketPath: "/tmp/b.sock",
-                                          allowedBundles: ["x"], peerPid: me, inherited: [:])
+                                          session: "s-x", peerPid: me, inherited: [:])
         check(e4?["A"] == "1" && e4?[ComputerHost.sockEnvKey] == "/tmp/b.sock",
               "T-COMPUTER 已有环境字典时在它上面补键 (不能覆盖掉别人刚写进去的东西)")
 
@@ -448,26 +494,67 @@ extension SmokeMain {
               "T-COMPUTER 定时任务 / 远程驱动两档不装 —— 装了会让无人值守的任务在有人路过"
               + "碰一下鼠标时莫名停住, 而人以为它还在跑")
 
-        let e5 = ComputerHost.environment(existing: nil, socketPath: "/tmp/c.sock",
-                                          allowedBundles: ["x"], takeover: true,
-                                          peerPid: me, inherited: [:])
-        check(e5?[ComputerHost.takeoverEnvKey] == "1",
-              "T-COMPUTER 有人在的档位把接管开关下发给 helper")
-        let e6 = ComputerHost.environment(existing: nil, socketPath: "/tmp/c.sock",
-                                          allowedBundles: ["x"], takeover: false,
-                                          peerPid: me, inherited: [:])
-        check(e6?[ComputerHost.takeoverEnvKey] == nil,
-              "T-COMPUTER 没人在的档位必须**删掉**这个键 (父进程残留会让它看起来装了监听)")
-        let e7 = ComputerHost.environment(existing: nil, socketPath: nil,
-                                          allowedBundles: [], takeover: true, peerPid: me,
-                                          inherited: [ComputerHost.takeoverEnvKey: "1"])
-        check(e7?[ComputerHost.takeoverEnvKey] == nil,
-              "T-COMPUTER 没挂扩展时连这个键一起清 (没人用的 env 是下次排查的假线索)")
+        // ①b P1（2026-12-12）: 接管开关**不再进 env** —— 它进了会话作用域。
+        //    这一条钉的是"它还在一处能被 helper 看到的地方"，而不是"env 里有它"。
+        check(ComputerSessionScope(read: ["a"], act: [], takeover: true).takeover,
+              "T-COMPUTER 接管开关在会话作用域里 (不在服务面里 = 设了档位也不装监听)")
+        check(ComputerSessionScope(read: ["a"], act: [], takeover: false)
+                != ComputerSessionScope(read: ["a"], act: [], takeover: true),
+              "T-COMPUTER 接管开关算作用域的一部分 (少了字段 ⇒ 换档位不生效, 而设置页是开着的)")
 
-        // ② 换档位必须重启 helper —— 它同样只在启动时读一次 env。
-        check(ComputerHost.Scope(read: ["a"], act: [], takeover: false)
-                != ComputerHost.Scope(read: ["a"], act: [], takeover: true),
-              "T-COMPUTER 接管开关算作用域的一部分 (换档位不重启 ⇒ 监听还是老那一份)")
+        // ② 作用域与令牌的**线上形状** —— 两处各写一次就会漂，漂了不会编译报错。
+        let openLine = ComputerHost.sessionOpenLine(
+            token: "s-tok",
+            scope: ComputerSessionScope(read: ["com.apple.Safari"], act: ["com.apple.Safari"],
+                                        image: ["com.apple.Safari"], takeover: true,
+                                        tap: true, type: false, keys: false)) ?? ""
+        check(openLine.contains("\"op\":\"session_open\"")
+              && openLine.contains("\"session\":\"s-tok\"")
+              && openLine.contains("\"takeover\":true")
+              && openLine.contains("\"read\":[\"com.apple.Safari\"]"),
+              "T-COMPUTER session_open 的线上键名与 helper 解码侧对上 (漂了 = 整条被拒, 零红灯)")
+        check(ComputerHost.sessionCloseLine(token: "s-tok").contains("\"op\":\"session_close\""),
+              "T-COMPUTER session_close 的 op 名 (名字漂了 ⇒ 令牌永远撤不掉)")
+
+        // ②b P1（2026-12-12）**信封两端在同一个进程里对着测**。
+        //    上面那条只能验"App 写出来的行里有没有这几个子串"—— 真正的解码器在
+        //    `mangox-compute/` 里，而它**不在冒烟编译的 `SRC` 里**（依赖 AppKit / Accessibility）。
+        //    P1 起只把 `ComputerProtocol.swift`（只 import Foundation）并进来，判据就从
+        //    "看起来像"变成"真解码器认不认": 键名漂了、少个字段, 在这里红, 而不是在真机上
+        //    表现为"每条请求都被按「未登记」拒，而模型读成「工具没开」"。
+        let wireScope = ComputerSessionScope(read: ["com.apple.Safari"],
+                                             act: ["com.apple.Safari"],
+                                             image: ["com.apple.Safari"],
+                                             takeover: true, tap: true, type: false, keys: false)
+        if let line = ComputerHost.sessionOpenLine(token: "s-tok", scope: wireScope),
+           let env = ComputerFraming.decode(line) {
+            check(env.session == "s-tok",
+                  "T-COMPUTER 令牌能被 helper 的真解码器从信封里解出来 (解不出 ⇒ 每条请求都按「未登记」拒)")
+            if case let .sessionOpen(got) = env.request {
+                check(got == wireScope,
+                      "T-COMPUTER 作用域整段往返不失真 (漏一个字段 = 那一项永远按最严的算, 且零红灯)")
+            } else {
+                check(false, "T-COMPUTER session_open 解回来不是 .sessionOpen(scope:)")
+            }
+        } else {
+            check(false, "T-COMPUTER session_open 那一行解不开 (App 写的与 helper 读的不是同一套)")
+        }
+        if let env = ComputerFraming.decode(ComputerHost.sessionCloseLine(token: "s-tok")) {
+            if case .sessionClose = env.request {
+                check(env.session == "s-tok",
+                      "T-COMPUTER session_close 也带令牌 (不带 ⇒ 那条授权撤不掉, 活到 App 退出)")
+            } else {
+                check(false, "T-COMPUTER session_close 解回来不是 .sessionClose")
+            }
+        } else {
+            check(false, "T-COMPUTER session_close 那一行解不开")
+        }
+        check(ComputerFraming.decode("{\"op\":\"ping\"}")?.session == "",
+              "T-COMPUTER 没带令牌就是空串 (给默认会话 = 给「忘带」开一条静默后门)")
+        check(ComputerFraming.decode("{\"session\":\"s-tok\",\"op\":\"session_open\"}") == nil,
+              "T-COMPUTER session_open 缺 scope 在解码层就炸 (静默成空作用域 ⇒ 症状一样, 归因全错)")
+        check(ComputerFraming.decode("not json") == nil,
+              "T-COMPUTER 坏行不当成「没带令牌的 ping」(当成 ping 的话坏帧静默通过)")
 
         // ③ "让路"的判据: 人一动就停, 但**会自己过期** —— 过期的反面是"永久罢工"。
         //    ⚠️ 反例: 把 `quiet < quietSeconds` 改成"只要有人动过就一直拒" ⇒ 下面第 2 条
@@ -678,24 +765,14 @@ extension SmokeMain {
         // ⑦ 下发: 这个键**恒设**, 空串 = 一张都不拍 —— 与 `takeover` 的"不要就删"不同。
         //    区别在于 `takeover` 缺键只影响"要不要监听", 而这里缺键会让 helper 以为
         //    "这一版 App 根本没有图像功能", 于是把用户明确关掉的事说成"不支持"。
-        let eImg = ComputerHost.environment(existing: nil, socketPath: "/tmp/c.sock",
-                                            allowedBundles: ["x"], imageBundles: [],
-                                            takeover: false, peerPid: me, inherited: [:])
-        check(eImg?[ComputerHost.imageBundlesEnvKey] == "",
-              "T-COMPUTER 勾选为空也下发空串 (缺键 ≠ 用户关了, 回执会说错)")
-        // ⚠️ 这里传**已排序**的 ["a", "b"]: `environment` 只 `joined`, 不重排(同 allowedBundles)。
-        //    排序责任在 `activeImageBundles` —— 上面第 ③ 条守的就是它, 别在这里重复断言。
-        let eImg2 = ComputerHost.environment(existing: nil, socketPath: "/tmp/c.sock",
-                                             allowedBundles: ["x"], imageBundles: ["a", "b"],
-                                             takeover: false, peerPid: me, inherited: [:])
-        check(eImg2?[ComputerHost.imageBundlesEnvKey] == "a,b",
-              "T-COMPUTER 图像面原样拼进 env (排序已在投影层做过, 这一层不重排)")
-        let eImg3 = ComputerHost.environment(existing: nil, socketPath: nil,
-                                             allowedBundles: [], imageBundles: ["x"],
-                                             takeover: false, peerPid: me,
-                                             inherited: [ComputerHost.imageBundlesEnvKey: "x"])
-        check(eImg3?[ComputerHost.imageBundlesEnvKey] == nil,
-              "T-COMPUTER 没挂扩展时连图像键一起清 (否则下次启动读到一条假授权)")
+        // 图像面的**下发口径**（P1 起走作用域，不再是 env 里的一个名单）：
+        // ⚠️ 空名单与"没有这个字段"是两件事 —— 前者是"用户一张都不拍"，后者是"协议漂了"。
+        //    所以这里断言的是"空数组原样活到 helper"，而不是"env 里有个空串"。
+        let scopeNoImage = ComputerSessionScope(read: ["x"], act: [], image: [])
+        check(scopeNoImage.imageRaw == "",
+              "T-COMPUTER 图像面为空 ⇒ 原始串是空串 (缺省 = 一张都不拍, 不是全拍)")
+        check(ComputerSessionScope(read: ["x"], act: [], image: ["b", "a"]).imageRaw == "a,b",
+              "T-COMPUTER 图像面排序后拼接 (同一批勾选换个顺序 = 同一个作用域)")
 
         // MARK: 图像面的判据 (批 3c) —— 只判"能不能拍、拍多大", **不判涂哪儿**
 
@@ -780,24 +857,25 @@ extension SmokeMain {
         check(round.enabled && round.bundles == ["com.apple.mail", "com.apple.Safari"],
               "T-COMPUTER 编码 → 反解回到同一个集合")
 
-        // MARK: helper 的作用域复用判据 —— 2026-10-29 boss「我明明加了」
+        // MARK: 作用域的**相等性** —— 2026-10-29 boss「我明明加了」，P1 换了判据
         //
-        // helper 的作用域是**启动那一刻读 env 定死的**, 进程一起就再也不看 env。
-        // 而 `start` 原来只问"进程还在跑吗"，不问"名单还是不是那一批" ⇒ 改了设置之后
-        // 助手照旧按旧名单拒，**拒绝信息里列的也是旧那批 App**。症状只有一句"我明明勾了"。
+        // 当年这条防的是"复用了一份按旧名单办的进程"：作用域定死在 env 里，`start` 只问
+        // "进程还在跑吗"。P1 之后进程全 App 一份、作用域随令牌走，那个坑结构上消失了 ——
+        // 但相等性本身仍然要守：它是"**同一批勾选 = 同一个作用域**"的定义，而线上比较、
+        // 以及"要不要重新登记"都靠它。排序责任在这一层（`init` 里 sorted）。
 
-        let permA = ComputerHost.Scope(read: ["com.b", "com.a"], act: [])
-        let permB = ComputerHost.Scope(read: ["com.a", "com.b"], act: [])
+        let permA = ComputerSessionScope(read: ["com.b", "com.a"], act: [])
+        let permB = ComputerSessionScope(read: ["com.a", "com.b"], act: [])
         check(permA == permB,
-              "T-COMPUTER 作用域比较必须**忽略勾选顺序** —— 否则用户点一下顺序就重启一次助手")
+              "T-COMPUTER 作用域比较必须**忽略勾选顺序** —— 否则用户点一下顺序就多登记一次")
 
-        let onlyA = ComputerHost.Scope(read: ["com.a"], act: [])
+        let onlyA = ComputerSessionScope(read: ["com.a"], act: [])
         check(permA != onlyA,
-              "T-COMPUTER 名单变了就**不许复用** —— 复用了助手还按旧名单拒, 而设置页是勾着的")
+              "T-COMPUTER 名单变了就是**另一个作用域** —— 相等的话重新登记会被当成没必要")
 
-        let withAct = ComputerHost.Scope(read: ["com.a", "com.b"], act: ["com.a"])
+        let withAct = ComputerSessionScope(read: ["com.a", "com.b"], act: ["com.a"])
         check(permA != withAct,
-              "T-COMPUTER 操作面单独变了也不许复用 (读面相同 ≠ 同一个作用域; "
+              "T-COMPUTER 操作面单独变了也算新作用域 (读面相同 ≠ 同一个作用域; "
               + "只比读面 = 新勾的「可操作」永远不生效)")
 
         // MARK: 「窗口是空的」还是「这个 App 不暴露界面」—— 2026-10-28 实测微信后加的判据

@@ -52,14 +52,6 @@ enum ComputerShotRule {
         }
     }
 
-    /// 允许截图的 App 名单。⚠️ 与 App 侧 `ComputerHost.imageBundlesEnvKey` **必须是同一个
-    /// 字符串**(跨 target 契约, `run.sh` ③t 扫着)。
-    ///
-    /// **空串 / 缺键 = 一张都不拍** —— 与 `MANGOX_COMPUTE_TAKEOVER` 的"要就写 1"不同:
-    /// 这里键**恒设**, 只是值可能为空。区别在于缺键会让 helper 以为"这一版 App 根本没有
-    /// 图像功能", 于是把用户明确关掉的事说成"不支持"。
-    static let envKey = "MANGOX_COMPUTE_IMAGE_BUNDLES"
-
     /// 截图失败的原因 —— **人话**, 由调用方原样回给模型。
     ///
     /// ⚠️ 单独一个类型而不是直接 `Result<_, String>`: `Result` 的 Failure 必须符合 `Error`,

@@ -22,15 +22,26 @@ import Foundation
 @MainActor
 final class ComputerHost {
 
+    /// **全 App 一份**（P1, 2026-12-12）。
+    ///
+    /// ⚠️ 这里原来是"一个会话一份"（`PiRpcTransport` 各持一个实例）。改成单例要同时成立三件事，
+    ///    少一件就会退化成"更糟的每会话一份"：
+    ///     ① **作用域随令牌走**（不是进程属性）—— 否则共享一份进程就得为不同作用域反复重启；
+    ///     ② **连接并发**（helper 侧）—— 否则一次慢读把所有会话堵在 `accept` 上；
+    ///     ③ **收会话只撤令牌**（不是收进程）—— 否则关一个窗口就把别人的助手也关了。
+    ///    三条都落在 P1 里了（见 `mangox-compute/ComputerServer.swift` 的 `SessionTable`）。
+    static let shared = ComputerHost()
+
     // MARK: - 契约 token
 
-    /// ⚠️ 这四个串是**契约**: 逐字进子进程/helper 的 env, 改一个字母两边就得一起改,
+    /// ⚠️ 这几个串是**契约**: 逐字进子进程的 env, 改一个字母两边就得一起改,
     ///    而且**不会编译报错**(只会静默读到 nil)。`run.sh` 有门把它们钉在两侧。
     static let sockEnvKey = "MANGOX_COMPUTE_SOCK"
-    static let allowedBundlesEnvKey = "MANGOX_COMPUTE_ALLOWED_BUNDLES"
-    /// 操作面(批 2b): 允许**动**的 bundle id。⚠️ 与读面分开一档, 空 = 一律不许动。
-    /// 与 `ComputerServer.actBundlesEnvKey` 是同一个串(`run.sh` ③l 钉着)。
-    static let actBundlesEnvKey = "MANGOX_COMPUTE_ACT_BUNDLES"
+    /// 会话令牌（P1, 2026-12-12）：pi 里那个扩展拿它换作用域。
+    ///
+    /// ⚠️ 作用域**不再走 env**（那七个键全撤了）：env 是进程启动那一刻定死的，而 helper
+    ///    常驻之后"启动那一刻"早就不等于"这条请求"。令牌 + `session_open` 才是能改的那种。
+    static let sessionEnvKey = "MANGOX_COMPUTE_SESSION"
     /// helper 用它做**进程树校验**: 只有 MangoX 自己(以及它的子孙, 也就是 pi)能连上来。
     ///
     /// ⚠️ 值是 **App 自己的 pid**, 不是 pi 的: helper 由 App 起, pi 也由 App 起 ⇒
@@ -39,15 +50,12 @@ final class ComputerHost {
     static let peerPidEnvKey = "MANGOX_COMPUTE_PEER_PID"
     /// helper 探活用(父进程没了就自杀, 免得留一个握着辅助功能权限的孤儿)。
     static let parentPidEnvKey = "MANGOX_COMPUTE_PARENT_PID"
-    /// 人类接管(批 3b): "这一档有人在键鼠旁边" ⇒ helper 装那条只看不注入的事件监听。
-    /// 值只写 `"1"` 或删掉 —— 缺省 = **不装**(无人值守档要有这个缺省, 不是反过来)。
-    /// ⚠️ 与 helper 侧 `HumanInputTap.envKey` 是同一个串(`run.sh` ③j 钉着)。
-    static let takeoverEnvKey = "MANGOX_COMPUTE_TAKEOVER"
-    /// 图像面(批 3c): 允许**截图**的 bundle id。空 = 一张都不拍(不是"都能拍")。
-    /// ⚠️ 第三档权限, 与读面/操作面各占一个键 —— 它多一个代价(像素绕过文本遮蔽),
-    ///    所以必须能被人**单独关掉**, 而不是"跟着读面一起开"。
-    static let imageBundlesEnvKey = "MANGOX_COMPUTE_IMAGE_BUNDLES"
 
+    /// 人类接管(批 3b → P1 改成**逐会话**): "这一档有人在键鼠旁边" ⇒ 装那条只看不注入的事件监听。
+    ///
+    /// ⚠️ P1 起它不再是 env 键：helper 常驻，而"这一档有没有人在"是按会话档位判的
+    ///    （`ApprovalMode.expectsHumanAtKeyboard`），所以它随 `session_open` 的
+    ///    `scope.takeover` 一起下发。**装上是单向的**（事件监听没有干净的"卸掉"路径）。
     static let helperExecutableName = "mangox-compute"
 
     // MARK: - 两条会**静默失效**的路径 (提成纯函数, 好让冒烟能断言)
@@ -128,106 +136,68 @@ final class ComputerHost {
 
     // MARK: - 状态
 
-    /// ⚠️ **一个会话一份**(2026-11-12 boss 拍板), 不是全局单例。
+    /// ⚠️ **全 App 只有这一份进程**（P1, 2026-12-12），不再是"一个会话一份"。
     ///
-    ///    前情: 这里原来就长这样, 但**从来没有人停过它们** —— 每开一个会话 spawn 一个 helper
-    ///    (每个都握着「辅助功能 + 屏幕录制」两份 TCC), `shutdown()` 只 terminate pi,
-    ///    helper 一个都不收(实测: 两个 helper 同时在跑, 其中一个已运行 1 小时 33 分;
-    ///    `~/.mangox/compute-*.sock` 越攒越多)。修过错法的那一版先试过"全局共享一份",
-    ///    结论是**不行**:
+    ///    前情（为什么当年是每会话一份，以及那套为什么现在不成立）：
+    ///    2026-11-12 定的是"每个会话 spawn 一个 helper"，理由是 `takeover` 取自会话档位
+    ///    （`approvalMode.expectsHumanAtKeyboard`）⇒ 两个会话作用域不同 ⇒ 共享的那一份会被
+    ///    反复重启，而 socket 路径每次 spawn 都换 UUID ⇒ 先起的会话拿着旧路径**永远连不上**。
+    ///    ⇒ 当时选了"隔离优先"，代价是 N 份进程、N 次 TCC、所有会话排队在同一个串行 `accept` 上。
     ///
-    ///    `Scope` 里有一项是**每会话**的 —— `takeover` 取自 `approvalMode.expectsHumanAtKeyboard`。
-    ///    两个会话档位不同(「每步确认」/「全自动」) ⇒ 作用域不同 ⇒ 共享的那一份被反复重启;
-    ///    而 socket 路径每次 spawn 都换 UUID ⇒ 先起的那个会话的 pi 拿着旧路径**永远连不上**
-    ///    (症状就是 `ECONNREFUSED`)。共享一份还逼着所有会话排队在同一个串行 `accept` 上。
-    ///    ⇒ 隔离优先: 会话之间**不许**互相影响, 哪怕代价是 N 份进程。实测 2~3 份可接受
-    ///      (而且 `start` 在名单为空时根本不起进程, 没开这一档的会话零成本)。
+    ///    🔺 2026-12-12 boss 报了三件事，把那笔账翻了过来：
+    ///       ① 团队模式动不动起 3~4 个 helper；② 每个都握着两份 TCC；
+    ///       ③ "启动慢"导致只看一眼屏幕的验证任务失败（实测不是启动慢，是 `start` 在主线程上
+    ///          等就绪 × N，见 P0 那段）。
+    ///    翻过来的前提是两条**结构性**改动，不是"合并一下试试"：
+    ///      ① 作用域改成**随令牌走**（`ComputerSessionScope` + `session_open`）⇒ 不再有
+    ///         "作用域变了就得重启进程"这件事，`takeover` 也不例外；
+    ///      ② helper 的连接改成**并发** ⇒ 一个慢读不再堵住别的会话。
+    ///    少任何一条，共享一份都会退化成"更糟的每会话一份"。
     ///
-    ///    ⚠️ 所以本类的**唯一**生命周期责任是: 会话收 ⇒ `stop()` 必须真把进程和 socket 收掉。
-    ///       `PiRpcTransport.shutdown()` 负责调它(见那边的注释), 门在 `T-HOST` + `run.sh` ③v。
+    ///    ⚠️ 所以本类的生命周期责任变成两条：**会话收 ⇒ 撤令牌**（`unregister`），
+    ///       **App 退 / 进程崩 ⇒ 收进程**（`stop`）。`PiRpcTransport.shutdown()` 负责前者，
+    ///       门在 `T-HOST` + `run.sh` ③v。
 
     private var process: Process?
     private(set) var socketPath: String?
-    /// 起 socket 那次**实际下发**的作用域。复用前拿它跟这次要的比 —— 见 `Scope` 的注释。
-    private var runningScope: Scope?
-
-    /// 一次下发给 helper 的作用域。**排序后比较** —— 勾选顺序变了不算"变了"。
+    /// 这个 App 实例的 socket 名后缀（一次运行一个，不再每会话换）。
+    private var socketId: String?
+    /// 在册的会话令牌 → 作用域。**收会话只撤这一条**（P1）。
     ///
-    /// ⚠️ 为什么需要一个类型来做这件事（2026-10-29 boss「我明明加了」）：
-    ///    helper 的作用域是**启动那一刻读 env 定死的**，进程一起就再也不看 env 了。
-    ///    而 `start` 原来只问"进程还在跑吗"，不问"名单是不是还是那一批" ⇒ 改了设置之后
-    ///    助手照旧按旧名单拒，而**拒绝信息里列的也是旧那批 App**。
-    ///    症状只有一句"我明明勾了"，值对、日志对、零红灯。
-    struct Scope: Equatable {
-        var read: [String]
-        var act: [String]
-        /// 批 3c: 允许截图的 App。**也算作用域** —— 同 `read/act`, 只在启动时读一次 env。
-        var image: [String]
-        /// 批 3b: 这一档要不要"人在动键鼠就让路"。**也算作用域的一部分** ——
-        /// 它同样只在 helper 启动时读一次 env ⇒ 换了档位不重启就等于没换(同 `read/act` 那条教训)。
-        var takeover: Bool
-        /// 第四档(2026-11-10): 允许"认不出元素时按坐标点"。同族 —— 只在启动时读一次 env。
-        ///
-        /// ⚠️ 少了这一项, 用户打开那个开关之后**下一次会话才生效**, 而设置页已经是开着的;
-        ///    症状是"我明明开了, 它还是说没开"(与 `read/act` 那次踩过的坑同形)。
-        var tap: Bool
-        /// 第五档(2026-11-10): 允许"往当前焦点里写一段字"。同族 —— 只在启动时读一次 env。
-        ///
-        /// ⚠️ 与 `tap` **分开两个字段**: 它们各自一个 env 键、各自一个开关。少一个字段的后果
-        ///    与 `tap` 那次一模一样 —— 用户开了开关、设置页是开着的, 助手还按旧的办。
-        var type: Bool
-        /// 第六档(2026-11-19): 允许"发导航键与修饰键组合"。同族 —— 只在启动时读一次 env。
-        ///
-        /// ⚠️ 与前五档**必须分开**: 它比 `tap`/`type` 都更危险 —— 键盘是**没有作用域**的,
-        ///    `Cmd+A` 之后接一个 `delete` 就清掉了整篇正文(2026-11-19 在 WPS 上真发生过)。
-        ///    所以它自己一个键、一个开关, 不许跟"打字"绑在一起升。
-        var keys: Bool
+    /// ⚠️ 这份账本是 App 侧的唯一依据："这个会话还开着吗"。它与 helper 里的表**不共享内存**，
+    ///    所以两处都要维护：这里丢了 ⇒ 收尾时撤不掉（helper 里那条法令活到 App 退出）；
+    ///    helper 里丢了 ⇒ 那条会话的所有请求都被拒。`unregister` 两处都动。
+    private var registered: [String: ComputerSessionScope] = [:]
 
-        init(read: [String], act: [String], image: [String] = [], takeover: Bool = false,
-             tap: Bool = false, type: Bool = false, keys: Bool = false) {
-            self.read = read.sorted()
-            self.act = act.sorted()
-            self.image = image.sorted()
-            self.takeover = takeover
-            self.tap = tap
-            self.type = type
-            self.keys = keys
-        }
-    }
+    /// 后台就绪确认的令牌（2026-12-11）。
+    ///
+    /// ⚠️ 必须按**令牌**认领，不能按"进程还活着"：确认回来的时候，`stop()` 或新一次
+    ///    `start()` 可能已经换过一个进程了；旧回调若无条件动手，会 terminate 掉**新**的那个
+    ///    —— 典型的"过期回调杀掉新对象"，而且症状是"助手莫名其妙没了"。
+    private var readinessToken: UUID?
 
     /// 起 helper, 返回 socket 路径。**`nil` = 没起来 ⇒ 调用方不要挂扩展、也不要给 env**
     /// （只挂不给 env ⇒ 工具每次都回"未启用"; 那还不如不挂, 免得模型白试）。
     ///
-    /// ⚠️ **空作用域 ⇒ 连进程都不起**: 空不是"全都行", 空是"没开放"。
-    ///    起了进程但名单为空 ⇒ helper 什么都会拒, 白占一条辅助功能授权。
+    /// ⚠️ **幂等**（P1）：进程在跑就直接返回同一条路径，作用域不再参与判断 ——
+    ///    它现在随令牌走（`register`），而"进程按旧名单办"那个坑**结构上消失了**
+    ///    （helper 里根本没有一份"进程级名单"可旧）。
+    /// ⚠️ **空作用域不再由这里判断**：这里不知道任何会话的作用域。那道门的判据挪到了
+    ///    调用方（`PiRpcTransport.spawnProcess` 只在 `!computerBundles.isEmpty` 时才调本函数），
+    ///    以及 helper 侧（未登记令牌 ⇒ 一律拒）。两处合起来仍然等于"没开这一档就零成本"。
     func start(home: String = NSHomeDirectory(),
-               allowedBundles: [String],
-               actBundles: [String] = [],
-               imageBundles: [String] = [],
-               takeover: Bool = false,
-               tap: Bool = false,
-               type: Bool = false,
-               keys: Bool = false,
                peerPid: pid_t = ProcessInfo.processInfo.processIdentifier,
                bundlePath: String = Bundle.main.bundlePath) -> String? {
-        // ⚠️ 空名单 = 没开放 ⇒ 不起进程(也没开这一档的会话零成本: 不 spawn、不占 TCC)。
-        if allowedBundles.isEmpty { return nil }
-        // ⚠️ **复用之前先比名单**：helper 只在启动时读一次 env，进程活着不等于名单还是那一批。
-        //    见 `Scope` 上那段（boss 报「我明明加了」就是这个）。
-        let wanted = Self.Scope(read: allowedBundles, act: actBundles,
-                                image: imageBundles, takeover: takeover, tap: tap, type: type,
-                                keys: keys)
-        if let socketPath, process?.isRunning == true, runningScope == wanted {
-            return socketPath
-        }
-        // 名单变了（或进程不在）⇒ 旧的必须收掉：留着一个按旧名单办的助手，
-        // 模型会一直拿到"不在范围内"，而人看到的设置页是勾着的。
-        if process?.isRunning == true { stop() }
+        if let socketPath, process?.isRunning == true { return socketPath }
+        // 进程不在（从没起过 / 崩了 / 被系统杀了）⇒ 旧的必须收干净再起新的。
+        if process != nil || socketPath != nil { stop() }
 
         // 起新的之前先把历代残留清掉（只清**没人在听**的, 见 `sweepDeadSockets`）。
         Self.sweepDeadSockets(home: home)
 
-        let sock = Self.socketPath(home: home, id: UUID().uuidString)
+        let id = socketId ?? UUID().uuidString
+        socketId = id
+        let sock = Self.socketPath(home: home, id: id)
         let exe = Self.helperPath(bundlePath: bundlePath)
         guard FileManager.default.isExecutableFile(atPath: exe) else { return nil }
 
@@ -235,24 +205,10 @@ final class ComputerHost {
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = [sock]
         var env = ProcessInfo.processInfo.environment
-        env[Self.allowedBundlesEnvKey] = allowedBundles.joined(separator: ",")
-        // ⚠️ 操作面**恒设**, 空串也设: helper 把空当"不许动"。不设的话它读到 nil,
-        //    虽然结论一样(都拒), 但"这次 spawn 到底有没有下发操作面"就看不出来了。
-        env[Self.actBundlesEnvKey] = actBundles.joined(separator: ",")
-        // ⚠️ 图像面同款: **恒设**, 空串也设 —— "空"对 helper 是"一张都不拍"。
-        env[Self.imageBundlesEnvKey] = imageBundles.joined(separator: ",")
+        // ⚠️ 作用域**一个都不下发**（P1）：这七个键从协议里撤掉了。留一个写在这儿，
+        //    helper 也读不到（它已经不读 env 了）—— 那是"看起来在配、其实没人看"的假线索。
         env[Self.peerPidEnvKey] = String(peerPid)
         env[Self.parentPidEnvKey] = String(peerPid)
-        // ⚠️ 批 3b: **要就写 "1", 不要就删掉** —— 不能只写"要"的那支:
-        //    用户在终端 export 过它再从那个 shell 起 App, 就变成"档位是无人值守, 却在装监听",
-        //    而界面上没有任何地方说得清这件事。
-        env[Self.takeoverEnvKey] = takeover ? "1" : nil
-        // 第四档同款: **要就写 "1", 不要就删掉**。键名取自判据文件(两个 target 共用一个常量)。
-        env[ComputerTapRule.envKey] = tap ? "1" : nil
-        // 第五档同款, 但**另一个键**: 两档两件事(点错看得见 / 打进去的字可能被回车发出去)。
-        env[ComputerTypeRule.envKey] = type ? "1" : nil
-        // 第六档同款, 又一个键: 键盘**没有作用域**, 与"打字"混在一档就等于默认放开了清空正文。
-        env[ComputerKeysRule.envKey] = keys ? "1" : nil
         p.environment = env
 
         // ⚠️ **退出原因必须留一条记录**（2026-11-13 现场）: 老板报"12 秒读完之后 compute 进程
@@ -262,15 +218,7 @@ final class ComputerHost {
         //      `.unhandledSignal`  = 被信号打死(SIGKILL / 崩在信号上), 那才是"无故消失"
         //    ⇒ 下次再发生, `~/.mangox/log` 里就有死因, 不用再猜。
         //    ⚠️ 必须在 `run()` **之前**装上: 装晚了, 死得早的那个一条都记不下来。
-        func watch(_ proc: Process) {
-            proc.terminationHandler = { done in
-                Log.process("compute-exit", [
-                    "status": "\(done.terminationStatus)",
-                    "reason": done.terminationReason == .uncaughtSignal ? "signal" : "exit",
-                ])
-            }
-        }
-        watch(p)
+        Self.watchProcess(p)
 
         do {
             try p.run()
@@ -281,52 +229,303 @@ final class ComputerHost {
         }
         process = p
 
-        // ⚠️ 等**真的有人在听**再返回, 不是"等文件出现"。两者的差别就是 2026-11-13 那个
-        //    `ECONNREFUSED`: 文件在、人不在(绑过又没了), 而 App 照常把路径发下去。
-        //    ⚠️ **这里是主线程**（本类整体 `@MainActor`）⇒ 等待必须短。600ms 一次是实测够用的
-        //    （旧代码等 500ms 一直没出过"太慢"的问题, helper 起监听在毫秒级）。
-        //    ⚠️ 重试**一次**才认输 —— 起不来多半是瞬时的(刚停机、目录刚建),
-        //      但也不许无限重试: 上层靠 `nil` 决定"这一轮别挂扩展"。
-        //      两个上限相乘 = 最坏阻塞 1.2 秒, 这是这一版愿意付的上界。
-        var listening = false
-        for attempt in 0..<2 where !listening {
-            if attempt > 0 {
-                p.terminate()
-                unlink(sock)
-                let again = Process()
-                again.executableURL = p.executableURL
-                again.arguments = p.arguments
-                again.environment = p.environment
-                watch(again)
-                do { try again.run() } catch { break }
-                process = again
-            }
-            for _ in 0..<6 {
-                if Self.socketIsListening(sock) { listening = true; break }
-                usleep(100_000)
-            }
-        }
-        guard listening else {
-            // 起不来就**如实说**: 给一条连不上的路径, 换来的是整轮每一次读都 `ECONNREFUSED`,
-            // 而模型会把它读成"界面上什么都没有"。
-            process?.terminate()
-            process = nil
-            unlink(sock)
-            return nil
-        }
+        // ⚠️ 2026-12-11（P0）: **这里不等就绪**，起完就返回，确认挪到后台（`confirmReady`）。
+        //
+        //    根因（boss 报「团队模式动不动起 3~4 个助手、每次启动花数秒，导致只看一眼屏幕的
+        //    验证任务失败」）**不是单次启动慢** —— 实测冷启 488ms、暖启 20~28ms，读本身
+        //    35~854ms（`~/.mangox/computer/health/*.json` 11 份里没有一次上秒）。慢的是
+        //    **每一次 `start` 都在主线程上等就绪**：本类整体 `@MainActor`，单次最坏
+        //    2×6×100ms = 1.2s，而调用点在**会话 spawn 期**（`PiRpcTransport.swift:4003`）
+        //    ⇒ N 个会话把这 1.2s 串成 N 倍，整 App 冻住，那几秒里验证轮既发不出去也回不来。
+        //
+        //    🔺 契约随之改变（**两侧同改**）: 返回的路径是"已预约"，**不保证**这一刻有人在听。
+        //    ⇒ `mangox-computer.ts` 的 `ask()` 自带短重连（见那边的常量）：连接被拒不等于
+        //    没起来，等半秒就好。否则第一次工具调用会撞在"刚起、还没 bind"上。
+        //    确认失败仍然照旧**回收进程 + 清 nil**（下一次 spawn 重来）—— 绝不把一条
+        //    "文件在、人不在"的路径发给扩展，那正是 2026-11-13 `ECONNREFUSED` 那一族。
         socketPath = sock
-        runningScope = wanted
+        // ⚠️ 进程换了一茬 ⇒ 上一代在册的令牌全部作废（helper 那本表已经没了）。
+        //    不清的话，`unregister` 会对一个新进程发一条注销一个不存在令牌的请求 ——
+        //    无害但会让"谁还开着"这份账本从第一秒起就是假的。
+        registered.removeAll()
+        confirmReady(socket: sock)
         return sock
     }
 
-    /// 收: 结束进程 + 删 socket 文件。**会话结束必须调它**。
+    // MARK: - 会话令牌（P1, 2026-12-12）
+
+    /// 进程此刻在跑吗（`start` 之后、`stop` 之前为真）。
+    ///
+    /// ⚠️ 判据只认 `process.isRunning`，不认 `socketPath != nil`：后者在"起过又崩了"的时候
+    ///    仍然是那一条路径（`terminationHandler` 只记日志、不改字段），拿它当"在跑"就是
+    ///    又一次"文件在、人不在"。
+    var isRunning: Bool { process?.isRunning == true }
+
+    /// 把一个会话的令牌与作用域推给 helper。**异步、失败留痕、不堵调用方**。
+    ///
+    /// ⚠️ 为什么在后台发而不是同步等回执：本类整体 `@MainActor`，而调用点在会话 spawn 期
+    ///    （`PiRpcTransport.spawnProcess`）—— 在这里同步等一次 socket 往返，就是 P0 那场
+    ///    "N 个会话把主线程串成 N 倍"的重演。
+    /// ⚠️ 顺序问题（"扩展先发请求、登记还没到"）由 helper 侧的 `SessionTable.registrationGraceMs`
+    ///    兜住：它会在令牌未登记时**有界地**等一次登记，然后才拒。两侧各兜一半。
+    func register(session: String, scope: ComputerSessionScope) {
+        // ⚠️ **先记账，再判能不能发**（2026-12-11 review 修的那条）:
+        //    `registered` 记的是"这个会话**该有**什么"，不是"哪几条发成功了"。
+        //    反过来的写法（先 guard 后记账）会让"进程刚好没在跑"的那一次把**意图整个丢掉**
+        //    —— 而就绪确认成功后的 `repushRegisteredScopes` 只能补账上有的，账上有空 = 补不到，
+        //    于是这一整个会话每次都回「未登记」。这正是补发那套机制存在的理由，别把它架空。
+        registered[session] = scope
+        guard let sock = socketPath, isRunning else { return }
+        let line = Self.sessionOpenLine(token: session, scope: scope) ?? ""
+        Task.detached(priority: .utility) {
+            // ⚠️ 失败**必须留痕**：不发出去的话，这一整轮每一次工具调用都会回"这个会话没登记"，
+            //    而模型会把它读成"工具没开"—— 与"启动慢"长得一模一样。
+            if Self.ask(socket: sock, line: line) == nil {
+                Log.process("compute-session-open-failed",
+                            ["session": String(session.prefix(8))])
+            }
+        }
+    }
+
+    /// 撤掉一个会话的令牌。**收会话只做这一件事**（P1）：进程留着给下一个会话用。
+    func unregister(session: String) {
+        registered.removeValue(forKey: session)
+        guard let sock = socketPath, isRunning else { return }
+        let line = Self.sessionCloseLine(token: session)
+        Task.detached(priority: .utility) {
+            _ = Self.ask(socket: sock, line: line)
+        }
+    }
+
+    /// 就绪之后**把在册令牌重新下发一遍**（2026-12-12 P1）。
+    ///
+    /// ⚠️ 为什么非有这一手不可：`register` 是在 `Task.detached` 里发的，而 `start` **不等**
+    ///    就绪（P0 的全部意义）。冷启实测 488ms、`ask` 的连接预算 800ms —— 看着够，但那是
+    ///    平均: 首次启动叠上磁盘忙 / 系统在做别的事，第一次下发就可能撞在 `bind` 之前，
+    ///    `ask` 预算烧完 ⇒ 只留一条日志。而之后**没有任何人再发一次**，于是这一整个会话
+    ///    每一次工具调用都回「未登记」，模型读成「工具没开」—— 正是 P1 要消灭的那个症状,
+    ///    而且它长得和"没启用"一模一样（零红灯）。
+    ///    令牌本来就在 `registered` 里（那是"该有的"，不是"发成功的"），所以补发幂等:
+    ///    helper 侧同一令牌再登记 = 更新（`ComputerSessionRegistry.open`）。
+    private func repushRegisteredScopes() {
+        guard let sock = socketPath, isRunning, !registered.isEmpty else { return }
+        let snapshot = registered
+        Task.detached(priority: .utility) {
+            for (token, scope) in snapshot {
+                guard let line = Self.sessionOpenLine(token: token, scope: scope) else { continue }
+                if Self.ask(socket: sock, line: line) == nil {
+                    // 仍是空 —— 留痕, 别让它变成"查不到任何痕迹"的一次静默失败。
+                    Log.process("compute-session-repush-failed",
+                                ["session": String(token.prefix(8))])
+                }
+            }
+        }
+    }
+
+    /// `session_open` 那一条 JSON。**纯函数**（冒烟能断言线上键名）。
+    ///
+    /// ⚠️ 键名必须与 `mangox-compute/ComputerProtocol.swift` 逐字对上：`op` / `session` /
+    ///    `scope`，而 `scope` 里的七个键由 `ComputerSessionScope` 的 `Codable` 合成决定
+    ///    （`read` / `act` / `image` / `takeover` / `tap` / `type` / `keys`）。
+    ///    两处各写一次 ⇒ 漂了不会编译报错，只会被 helper 判成"缺 scope"整条拒掉。
+    nonisolated static func sessionOpenLine(token: String,
+                                            scope: ComputerSessionScope) -> String? {
+        let scopeObj: [String: Any] = ["read": scope.read, "act": scope.act,
+                                       "image": scope.image, "takeover": scope.takeover,
+                                       "tap": scope.tap, "type": scope.type, "keys": scope.keys]
+        let obj: [String: Any] = ["op": "session_open", "session": token, "scope": scopeObj]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+        else { return nil }
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    nonisolated static func sessionCloseLine(token: String) -> String {
+        let obj: [String: Any] = ["op": "session_close", "session": token]
+        guard let d = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
+        else { return "" }
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    /// 一问一答（阻塞）。**只许在后台调**。
+    ///
+    /// ⚠️ 自带连接重连预算：`start` 起完就返回（P0），所以这条路径可能撞在"刚起、还没 bind"上。
+    ///    预算与扩展侧 `CONNECT_RETRIES × CONNECT_RETRY_MS` 同量级（0.8s ≈ 0.64s）。
+    /// ⚠️ 返回 `nil` 有两种：连不上（预算用完）与读不到完整行。两种都当"没发出去" ——
+    ///    调用方只会在日志里留一条，不会重试（登记发晚一点由 helper 的宽限兜）。
+    nonisolated static func ask(socket path: String, line: String,
+                                connectBudgetMs: Int = 800) -> String? {
+        var waited = 0
+        while true {
+            guard let fd = connectSocket(path) else {
+                if waited >= connectBudgetMs { return nil }
+                usleep(useconds_t(readinessStepMs * 1000))
+                waited += readinessStepMs
+                continue
+            }
+            let reply = roundTrip(fd: fd, line: line)
+            close(fd)
+            return reply
+        }
+    }
+
+    /// 连一次 socket。**只管连**（不做请求）—— 失败返回 `nil`，由调用方决定要不要再来一次。
+    nonisolated private static func connectSocket(_ path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            let bytes = path.utf8
+            let n = min(bytes.count, buf.count - 1)
+            buf.copyBytes(from: Array(bytes.prefix(n)))
+        }
+        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let ok = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, size) == 0
+            }
+        }
+        guard ok else { close(fd); return nil }
+        return fd
+    }
+
+    /// 写一行、读一行。读侧**攒字节再解码**（同扩展那条注释：chunk 边界与字符边界无关）。
+    nonisolated private static func roundTrip(fd: Int32, line: String) -> String? {
+        let bytes = Array((line + "\n").utf8)
+        var offset = 0
+        while offset < bytes.count {
+            let n = bytes.withUnsafeBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return send(fd, base.advanced(by: offset), bytes.count - offset, 0)
+            }
+            if n <= 0 { return nil }
+            offset += n
+        }
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+            if n <= 0 { return nil }
+            buffer.append(contentsOf: chunk.prefix(n))
+            if let idx = buffer.firstIndex(of: 0x0A) {
+                return String(decoding: buffer.prefix(upTo: idx), as: UTF8.self)
+            }
+        }
+    }
+
+    // MARK: - 就绪确认（后台跑，不占主线程）
+
+    /// 单次就绪确认的等待预算。实测冷启 488ms、暖启 20~28ms ⇒ 800ms 够；超了当"这次没起来"，
+    /// 由 `readinessAttempts` 决定要不要重来一次（旧行为也是重试一次，只是那次堵在主线程上）。
+    nonisolated static let readinessBudgetMs = 800
+    nonisolated static let readinessStepMs = 40
+    /// 尝试次数（含首次）。
+    nonisolated static let readinessAttempts = 2
+
+    /// 死亡原因留痕（`terminationHandler`）。挂到**新起的那个**进程上也必须能挂 ⇒ 抽成静态。
+    nonisolated static func watchProcess(_ proc: Process) {
+        proc.terminationHandler = { done in
+            Log.process("compute-exit", [
+                "status": "\(done.terminationStatus)",
+                "reason": done.terminationReason == .uncaughtSignal ? "signal" : "exit",
+            ])
+        }
+    }
+
+    /// 等这条路径上**真的有人在听**（不是"文件在不在"，见 `socketIsListening` 上那段）。
+    ///
+    /// ⚠️ `nonisolated` + 纯等待 ⇒ 可以在后台线程跑。这正是 P0 的全部要害：
+    ///    同样的 800ms，堵在主线程是"N 个会话卡 N 倍"，放在后台线程是零感知。
+    nonisolated static func waitListening(_ path: String,
+                                          budgetMs: Int = readinessBudgetMs) -> Bool {
+        var waited = 0
+        while waited < budgetMs {
+            if socketIsListening(path) { return true }
+            usleep(useconds_t(readinessStepMs * 1000))
+            waited += readinessStepMs
+        }
+        // 边界上刚好起来不算失败 —— 多试一次，别把"最后一刻就绪"报成没起来。
+        return socketIsListening(path)
+    }
+
+    /// 起完后**在后台**确认有人在听。`stop()` / 下一次 `start()` 会用令牌把它作废。
+    private func confirmReady(socket: String, attempt: Int = 0) {
+        let token = UUID()
+        readinessToken = token
+        let started = Date()
+        // ⚠️ `Task.detached` 而不是 `Task`: 后者继承当前的 `@MainActor` ⇒ 又回到"在主线程上等"，
+        //    等于什么都没改（而且编译过、日志也对，只有卡顿照旧）。
+        Task.detached(priority: .utility) {
+            let ok = Self.waitListening(socket)
+            await MainActor.run {
+                self.readinessVerdict(token: token, socket: socket, ok: ok,
+                                      started: started, attempt: attempt)
+            }
+        }
+    }
+
+    /// 后台确认的落点（主线程）。令牌对不上 ⇒ 这条已经过期，一个字都别动。
+    private func readinessVerdict(token: UUID, socket: String, ok: Bool,
+                                  started: Date, attempt: Int) {
+        guard readinessToken == token, socketPath == socket else { return }
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        if ok {
+            readinessToken = nil
+            // 埋点: "启动到底多慢"的真账。团队模式下数一下就知道是不是还在叠加。
+            Log.process("compute-ready", ["ms": "\(ms)", "attempt": "\(attempt + 1)"])
+            // ⚠️ 补发在册令牌 —— 冷启那次 `session_open` 可能已经撞在 `bind` 之前丢了。
+            //    只在这一处补: 它本来就是"确认有人在听"之后的第一次可靠时机。
+            repushRegisteredScopes()
+            return
+        }
+        // 重试一次（旧行为保留，但**不再堵主线程**）：起不来多半是瞬时的（刚停机、目录刚建）。
+        if attempt + 1 < Self.readinessAttempts, let p = process, p.isRunning {
+            let exe = p.executableURL
+            let args = p.arguments ?? []
+            let env = p.environment
+            p.terminate()
+            unlink(socket)
+            let again = Process()
+            again.executableURL = exe
+            again.arguments = args
+            again.environment = env
+            Self.watchProcess(again)
+            do { try again.run() } catch {
+                giveUpReady(socket: socket, ms: ms, attempt: attempt)
+                return
+            }
+            process = again
+            confirmReady(socket: socket, attempt: attempt + 1)
+            return
+        }
+        giveUpReady(socket: socket, ms: ms, attempt: attempt)
+    }
+
+    /// 确认失败：如实收掉。给一条连不上的路径，换来的是整轮每一次读都 `ECONNREFUSED`，
+    /// 而模型会把它读成"界面上什么都没有" —— 比"这一轮没有电脑操作工具"坏得多。
+    private func giveUpReady(socket: String, ms: Int, attempt: Int) {
+        readinessToken = nil
+        process?.terminate()
+        process = nil
+        socketPath = nil
+        // 进程没了 ⇒ 在册的令牌全部作废（那本表随进程一起没了）。
+        registered.removeAll()
+        unlink(socket)
+        Log.process("compute-not-ready", ["ms": "\(ms)", "attempt": "\(attempt + 1)"])
+    }
+
+    /// 收: 结束进程 + 删 socket 文件。
+    ///
+    /// ⚠️ **P1 起它不再是"会话结束"的意思**：会话结束只撤令牌（`unregister`）。
+    ///    调它的只有三种场合：App 退出、进程崩了要重起、以及就绪确认失败。
+    ///    进程因此可以只留一份 —— 这是 P1 换来的那一半收益。
     ///
     /// App 侧 `terminate()` 之后 helper 自己也会因为探活失败退出(双保险, 不是靠一层)。
     /// 幂等 —— 没起过、已经收过, 都是空操作。
     ///
     /// ⚠️ 两步都**不能省**:
-    ///    ① `terminate()` —— 原来 `shutdown()` 只拆 pi, helper 一个都不停, 于是每开一个会话
-    ///       就多一个握着「辅助功能 + 屏幕录制」的子进程(实测有一个跑了 1 小时 33 分)。
+    ///    ① `terminate()` —— 2026-11-12 之前 `shutdown()` 只拆 pi, helper 一个都不停, 于是每开
+    ///       一个会话就多一个握着「辅助功能 + 屏幕录制」的子进程(实测有一个跑了 1 小时 33 分)。
     ///    ② `unlink(socket)` —— 2026-11-13 之前 helper 的 SIGTERM 处理器只 `exit(0)`、
     ///       **不删文件**, 全指望这里补刀; 现在它自己也删了(见 `installTerminationCleanup`),
     ///       但这一步**仍然不能省**: 谁来发信号不归我们管(系统 / `killall` / 调试时手敲),
@@ -335,15 +534,16 @@ final class ComputerHost {
     ///       **根本没人在听的路径**, 而这正是"读不到界面"最像的那种现场(2026-11-11 实测攒了两个,
     ///       2026-11-13 攒到四个)。
     func stop() {
+        // ⚠️ 先作废在途的就绪确认（2026-12-11）: 否则它回来时会对着**已经收掉的**这一份做判定，
+        //    最坏把下一次 spawn 的进程 terminate 掉（令牌拦的就是这个）。
+        readinessToken = nil
         process?.terminate()
         process = nil
         // ⚠️ 顺序: 先记下路径再清字段 —— 清完再读 `socketPath` 永远是 nil,
         //    那一步 unlink 就成了**永远不执行**的代码(看着有, 实际没跑)。实测踩过。
         let dying = socketPath
         socketPath = nil
-        // ⚠️ 作用域标记必须跟着清: 留着它, 下次 `start` 会以为"这个名单已经下发过了",
-        //    而实际上进程已经没了 —— 那正好是这条判据要防的反面。
-        runningScope = nil
+        registered.removeAll()
         if let path = dying { unlink(path) }
     }
 
@@ -352,44 +552,30 @@ final class ComputerHost {
     /// 与 `webSearchEnvironment` 同款: 返回 `nil` = **不要碰 `p.environment`**
     /// (谁也不提这几个变量时不该凭空造一份环境字典, 那会把父进程的整个环境复制进去)。
     ///
-    /// ⚠️ 四个键必须**全部接管** —— 有值设进去, 没值**删掉**。只写"有值就设"是不够的:
+    /// ⚠️ 这几个键必须**全部接管** —— 有值设进去, 没值**删掉**。只写"有值就设"是不够的:
     /// 用户在终端 `export MANGOX_COMPUTE_SOCK=…` 之后从这个 shell 起 App ⇒ 子进程继承它,
     /// 于是「面板显示未启用」与「扩展其实连上了一条 socket」**同时为真**, 而且零红灯。
     /// 标记不许比事实说得多 —— 所以这几个键由我们完全接管。
+    ///
+    /// ⚠️ **P1 之后只剩两个键**（`SOCK` 与 `SESSION`）：作用域那七个全部改走 `session_open`。
+    ///    撤键与加键同样要紧 —— 留着它们，下一个读代码的人会以为"作用域还在 env 里定"，而
+    ///    实际没有任何人在读（那正是最难查的一种：值写对了，行为不归它管）。
     static func environment(existing: [String: String]?,
                             socketPath: String?,
-                            allowedBundles: [String],
-                            actBundles: [String] = [],
-                            imageBundles: [String] = [],
-                            takeover: Bool = false,
-                            tap: Bool = false,
-                            type: Bool = false,
-                            keys: Bool = false,
+                            session: String? = nil,
                             peerPid: pid_t,
                             inherited: [String: String]) -> [String: String]? {
-        // ⚠️ 名字不叫 `keys`: 上面那个参数已经占了。这份清单的责任是"由我们**完全接管**的键",
-        //    少一个的后果与少写一行 env 一样 —— 用户 export 过的值会从父进程漏进来,
-        //    于是"面板说没开"与"helper 其实开着"同时为真。
-        let managedKeys = [sockEnvKey, allowedBundlesEnvKey, actBundlesEnvKey, imageBundlesEnvKey,
-                           peerPidEnvKey, parentPidEnvKey, takeoverEnvKey, ComputerTapRule.envKey,
-                           ComputerTypeRule.envKey, ComputerKeysRule.envKey]
+        // 这份清单的责任是"由我们**完全接管**的键"，少一个的后果与少写一行 env 一样 ——
+        // 用户 export 过的值会从父进程漏进来，于是"面板说没开"与"扩展其实连上了"同时为真。
+        let managedKeys = [sockEnvKey, sessionEnvKey, peerPidEnvKey, parentPidEnvKey]
         if socketPath == nil, managedKeys.allSatisfy({ inherited[$0] == nil }) { return nil }
         var env = existing ?? inherited
         env[sockEnvKey] = socketPath
-        env[allowedBundlesEnvKey] = socketPath == nil ? nil : allowedBundles.joined(separator: ",")
-        env[actBundlesEnvKey] = socketPath == nil ? nil : actBundles.joined(separator: ",")
-        env[imageBundlesEnvKey] = socketPath == nil ? nil : imageBundles.joined(separator: ",")
+        // ⚠️ 路径与令牌**同生同死**: 没有 socket 就没有会话，令牌留着的唯一作用是在下一次
+        //    排查时假装"这一轮登记过"。
+        env[sessionEnvKey] = socketPath == nil ? nil : session
         env[peerPidEnvKey] = socketPath == nil ? nil : String(peerPid)
         env[parentPidEnvKey] = env[peerPidEnvKey]
-        // 批 3b: 没 socket(不挂扩展) ⇒ 连这个键一起清掉。"没人用的 env 留着"就是下次
-        // 排查时的一条假线索(它会看起来像"这一档装了监听")。
-        env[takeoverEnvKey] = (socketPath != nil && takeover) ? "1" : nil
-        // 第四档同款: 没 socket 就一起清掉(同一理由: 留着的 env 会变成排查时的假线索)。
-        env[ComputerTapRule.envKey] = (socketPath != nil && tap) ? "1" : nil
-        // 第五档同款, 同样的清理口径(没 socket 就一起清掉)。
-        env[ComputerTypeRule.envKey] = (socketPath != nil && type) ? "1" : nil
-        // 第六档同款: 同一口径。
-        env[ComputerKeysRule.envKey] = (socketPath != nil && keys) ? "1" : nil
         return env
     }
 }

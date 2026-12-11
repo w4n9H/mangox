@@ -449,9 +449,17 @@ if ! has_code mangox-compute/ComputerServer.swift 'chmod\(path, 0o600\)'; then
     echo "FAIL - socket 文件的权限没有显式设成 0600 (目录 0700 之外的另一半)" >&2
     exit 1
 fi
-# 作用域名单为空时必须**拒**, 而不是"全都行" —— 空 = 没下发, 不是开放。
-if ! has_code mangox-compute/ComputerServer.swift 'guard !allowedBundles\.isEmpty else \{ return false \}'; then
-    echo "FAIL - helper 的作用域判据在名单为空时放行了 (空名单 = 没下发, 不是全部允许)" >&2
+# 作用域名单为空时必须**拒**, 而不是"全都行" —— 空 = 没开放, 不是开放。
+# ⚠️ P1（2026-12-12）: 判据的输入从"进程级名单"换成了"会话的读面"（`session.read`）。
+#    它仍然是**进程里唯一那道**"空即拒"的门 —— `candidatesInScope` / `isInScope` 都先看它。
+if ! has_code mangox-compute/ComputerServer.swift 'guard !session\.read\.isEmpty else \{ return false \}'; then
+    echo "FAIL - helper 的作用域判据在会话读面为空时放行了 (空 = 没开放, 不是全部允许)" >&2
+    exit 1
+fi
+# 🔺 P1 的另一半: **未登记的令牌一律拒**, 而且不许回落到某个全局作用域。
+#    这条是共享一份进程之后的安全边界 —— "谁在跟它说话"已经推不出"它该看到什么"。
+if ! has_code mangox-compute/ComputerServer.swift 'sessions\.scope\(token: envelope\.session\)'; then
+    echo "FAIL - helper 不再按令牌取作用域 (常驻进程里只剩一个全局作用域 = 所有会话共用一份授权)" >&2
     exit 1
 fi
 
@@ -459,7 +467,11 @@ fi
 #     必须逐字相同。⚠️ 这两个 target **各自编译**, 改一边不会有任何编译错误, 也不会有断言变红
 #     —— 只是子进程读到 nil, 现象是"工具每次都回未启用"。同 `MANGOX_BOCHA_KEY` 那条纪律:
 #     契约 token 只能靠门钉住, 不能靠类型系统。
-for KEY in MANGOX_COMPUTE_ALLOWED_BUNDLES MANGOX_COMPUTE_ACT_BUNDLES MANGOX_COMPUTE_PEER_PID MANGOX_COMPUTE_PARENT_PID; do
+# 🔺 P1（2026-12-12）: 作用域那七个 env 键**全部撤掉**了（改走 `session_open` 的信封）。
+#    所以这一组只剩"进程自己是谁"与"连哪条 socket"这几条；再加一条**新的**契约 token：
+#    `MANGOX_COMPUTE_SESSION` —— 它由 App 写进 pi 的 env、由扩展读出并盖在每条请求上，
+#    而 helper 侧不看 env（看的是信封里的 `session` 字段），所以只能钉在这两处。
+for KEY in MANGOX_COMPUTE_PEER_PID MANGOX_COMPUTE_PARENT_PID; do
     # ⚠️ 模式**必须带引号**: 只子串匹配的话, 把 key 改名成 `..._PIDX` 依然含 `..._PID`
     #    ⇒ 门对着已然对不上的两个名字点头(2026-10-28 反例实测: 注入后 RC=0)。
     if ! has_code mangox/Agent/ComputerHost.swift "\"$KEY\""; then
@@ -472,6 +484,16 @@ for KEY in MANGOX_COMPUTE_ALLOWED_BUNDLES MANGOX_COMPUTE_ACT_BUNDLES MANGOX_COMP
         exit 1
     fi
 done
+# 会话令牌: App 写的键名 == 扩展读的键名（两处都在 App 的源码里，一个是 Swift 常量、
+# 一个是内嵌 TS 字符串) —— 改了任何一边，扩展就永远读不到令牌 ⇒ 每个工具都回"未启用"。
+if ! has_code mangox/Agent/ComputerHost.swift '"MANGOX_COMPUTE_SESSION"'; then
+    echo "FAIL - App 侧不再定义会话令牌的 env 名 (扩展拿不到令牌 ⇒ helper 一律拒, 而模型读成\"工具没开\")" >&2
+    exit 1
+fi
+if ! has_code mangox/Agent/PiRpcTransport.swift '"MANGOX_COMPUTE_SESSION"'; then
+    echo "FAIL - 内嵌扩展不再读会话令牌 env (两侧各写一次, 漂了不会编译报错)" >&2
+    exit 1
+fi
 
 # ③k helper 里有两个**决定模型能看见什么**的数, 而它们没有任何断言拦得住(真 AX 调用测不了):
 #    ① 名字只从 `AXTitle` 取 ⇒ 实测 Safari 的工具栏按钮 title 是空的、名字只在 `AXDescription`
@@ -768,11 +790,30 @@ if ! has_code mangox-compute/HumanInputTap.swift 'getIntegerValueField\(\.eventS
     exit 1
 fi
 INVALIDATE_N="$(count_code mangox-compute/ComputerServer.swift 'invalidateSnapshot\(')"
-if [ "$INVALIDATE_N" != "4" ]; then
-    echo "FAIL - invalidateSnapshot 出现 ${INVALIDATE_N} 次 (定义 + 点按 + 写字 + 按键应为 4)" >&2
+if [ "$INVALIDATE_N" != "5" ]; then
+    echo "FAIL - invalidateSnapshot 出现 ${INVALIDATE_N} 次 (定义 + 点按 + 写字 + 按键 + 收尾'窗口没了'应为 5)" >&2
     echo "       动过界面不作废旧快照 ⇒ 模型能拿旧编号接着 act, 而 UI 已经变了" >&2
     exit 1
 fi
+# 条数只是**绊线**（改了就得停下来看一眼），真正的判据是**逐条路径**:
+#   三个真正动手的函数 + 收尾各要自己作废旧快照 —— 只看条数的话, 少一条可以从别处借到计数。
+#   `finishAct` 的"窗口没了"分支是 P1 追加的第四条。
+#   ⚠️ 取函数体不能用 `/^    }$/` 收尾: 函数体里有 4 空格缩进的嵌套 `}`，范围会**提前截断**
+#      ——实测 handleTap 只取到前 62 行, 而那句 `invalidateSnapshot` 在 `hidClick` 里, 于是
+#      正例直接判红。改成"到下一个 4 空格缩进的成员声明为止"。
+member_body() {
+    awk -v n="$2" '
+        $0 ~ "func " n "\\(" { on = 1 }
+        on && $0 ~ "^    (private |static |nonisolated )*func " && $0 !~ "func " n "\\(" { exit }
+        on { print }
+    ' "$1"
+}
+for _fn in hidClick hidType hidKeys finishAct; do
+    if ! member_body mangox-compute/ComputerServer.swift "$_fn" | grep -cF 'invalidateSnapshot(bundle:' >/dev/null; then
+        echo "FAIL - ${_fn} 里没有作废旧快照 (这条路径动完界面, seq 却照样放行 ⇒ 模型按到语义已变的那一格)" >&2
+        exit 1
+    fi
+done
 # 焦点那一条只活在 helper 侧(取事实), 判据在 `ComputerTypeRule`(冒烟里钉着)。
 # 这里守的是"取事实那一步还在": 没人问过焦点, 上面那条闸就永远拿不到输入。
 if ! has_code mangox-compute/ComputerServer.swift 'AXAdapter\.focusedRole\(pid:'; then
@@ -888,20 +929,24 @@ if ! has_code mangox-compute/HumanInputTap.swift 'tapDisabledByTimeout'; then
     echo "FAIL - 监听被系统踢掉之后不再自检重装 (接管会静默消失, 零红灯)" >&2
     exit 1
 fi
-if ! has_code mangox-compute/ComputerServer.swift 'env\[HumanInputTap\.envKey\] == "1"'; then
-    echo "FAIL - helper 不再按 env 决定装不装监听 (缺省必须是'不装')" >&2
+# 🔺 P1（2026-12-12）: 装不装监听不再看 env —— 它是**逐会话**的（`scope.takeover`），
+#    随 `session_open` 下来。判据换成"登记时按 scope 决定、而且只装不卸"。
+if ! has_code mangox-compute/ComputerServer.swift 'if scope\.takeover \{'; then
+    echo "FAIL - helper 不再按会话档位决定装不装监听 (缺省必须是'不装', 而且是逐会话的)" >&2
+    exit 1
+fi
+if ! has_code mangox-compute/ComputerServer.swift 'sessions\.open\(token: envelope\.session'; then
+    echo "FAIL - helper 没有 session_open 的落点 (令牌登记不进去 ⇒ 每条请求都被拒)" >&2
     exit 1
 fi
 if ! has_code mangox-compute/ComputerServer.swift 'if let why = takeoverRefusal\(\)'; then
     echo "FAIL - act 不再先问'刚才有人动键鼠吗' (接管那道门没人调)" >&2
     exit 1
 fi
-if ! has_code mangox/Agent/ComputerHost.swift '"MANGOX_COMPUTE_TAKEOVER"'; then
-    echo "FAIL - App 侧不再下发接管开关 (helper 永远收不到 ⇒ 这条能力静默不存在)" >&2
-    exit 1
-fi
-if ! has_code mangox-compute/HumanInputTap.swift '"MANGOX_COMPUTE_TAKEOVER"'; then
-    echo "FAIL - helper 侧的接管 env 名不见了 (两侧必须逐字相同, 编译不会报错)" >&2
+# 🔺 P1: 接管开关随 `session_open` 的 `scope` 走，不再有 env 名 —— 所以这条门改成钉
+#    "App 侧确实把它算进了作用域"（少了它 = 用户选了每步确认，助手却不装监听）。
+if ! has_code mangox/Agent/PiRpcTransport.swift 'takeover: computerTakeover'; then
+    echo "FAIL - App 侧不再把接管开关放进会话作用域 (helper 永远收不到 ⇒ 这条能力静默不存在)" >&2
     exit 1
 fi
 
@@ -979,10 +1024,6 @@ if [ -z "$SHOT_EDGE" ] || [ "$SHOT_EDGE" != "$SEND_EDGE" ]; then
     echo "       用户发的图和截图进同一个上下文 ⇒ 这个上限只能有一个数" >&2
     exit 1
 fi
-if ! has_code mangox/Models/ComputerShotRule.swift '"MANGOX_COMPUTE_IMAGE_BUNDLES"'; then
-    echo "FAIL - 判据侧的图像名单 env 名不见了" >&2
-    exit 1
-fi
 # ⚠️ 回执里的"1:1"必须**按图自己的像素尺寸**算, 不许写成常量: 0.2.11 起大窗长边封顶 1536
 #    ⇒ 图会被等比缩小, 而写死的 1:1 会让模型拿图内像素当屏幕偏移用 —— 点得下去, 点在别处,
 #    且零报错。图尺寸只能来自 `CGImage.width/height`(`ComputerShot.Shot`)。
@@ -998,8 +1039,9 @@ if ! has_code mangox-compute/ComputerShot.swift 'Shot\(png: \$0, width: image\.w
     echo "FAIL - 图尺寸不再取自 CGImage 自己 (改回窗口框 ⇒ 大窗被缩时报的尺寸是错的)" >&2
     exit 1
 fi
-if ! has_code mangox/Agent/ComputerHost.swift '"MANGOX_COMPUTE_IMAGE_BUNDLES"'; then
-    echo "FAIL - App 侧不再下发图像名单 (helper 永远收不到 ⇒ 勾了也没用)" >&2
+# 🔺 P1: 图像名单不再走 env，而是作用域里的 `image`。钉"它确实被放进作用域"。
+if ! has_code mangox/Agent/PiRpcTransport.swift 'image: ComputerSettings\.shared\.activeImageBundles'; then
+    echo "FAIL - App 侧不再把图像名单放进会话作用域 (helper 永远收不到 ⇒ 勾了也没用)" >&2
     exit 1
 fi
 # ④ 像素面不涂黑 —— 判据是"**结构上没有这个能力**", 不是"这个能力输出为空":
@@ -1566,18 +1608,27 @@ if [ "$CONFIRM_ROLE_LINE" -ge "$CONFIRM_ACT_LINE" ]; then
     exit 1
 fi
 
-# ③o helper 的作用域**变了就得重启** (2026-10-29 boss「我明明加了」)。
-#     helper 的作用域是**启动那一刻读 env 定死的**, 进程一起就再也不看 env。而 `start` 原来
-#     只问"进程还在跑吗", 不问"名单还是不是那一批" ⇒ 把 Safari 改成 Calculator 之后, 助手
-#     照旧按 Safari 拒, **拒绝信息里列的也是 Safari** —— 而设置页明明勾着计算器。
-#     ⚠️ 这一处零红灯: 设置对、env 对、作用域判据也对, 唯一错的是"哪一份名单算数"。
-if ! has_code mangox/Agent/ComputerHost.swift 'runningScope == wanted'; then
-    echo "FAIL - ComputerHost.start 复用 socket 时不再比作用域" >&2
-    echo "       助手只在启动时读一次 env ⇒ 改了设置它还是按旧名单拒" >&2
-    exit 1
-fi
-if ! has_code mangox/Agent/ComputerHost.swift 'runningScope = nil'; then
-    echo "FAIL - stop() 不再清 runningScope (留着它, 下次 start 会以为名单已经下发过了)" >&2
+# ③o（P1 改写）**"改了设置, 助手还按旧名单拒"这条风险换了地方**。
+#
+#   历史: 2026-10-29 boss 报「我明明加了」。当时作用域是**启动那一刻读 env 定死的**，
+#     而 `start` 只问"进程还在跑吗"、不问"名单还是不是那批" ⇒ 把 Safari 改成 Calculator 之后
+#     助手照旧按 Safari 拒（拒绝信息里列的也是 Safari），而设置页明明勾着计算器。零红灯。
+#     ⇒ 那版判据是 `runningScope == wanted`（名单变了必须重启进程）。
+#
+#   P1 把作用域改成**会话属性**（`session_open` 随令牌走）⇒ **进程复用是对的**，
+#     拿掉 `runningScope` 是结论不是偷懒: 两份真源（进程一份、令牌一份）比一份更坏。
+#     风险没消失, 搬到了「每次 spawn 有没有把**当轮**的设置报上去」——
+#     那条线的判据是同段的 `register(session: token` + `takeover: computerTakeover` /
+#     `image: ComputerSettings.shared.activeImageBundles`（现场取词），
+#     以及"同一令牌再登记 = 更新"（T-COMPUTER ④b）。
+#
+#   ⇒ 这里守的是**旧的进程级比较必须已经拆干净**。留着它 = 一半作用域还归进程:
+#     改了设置会去重启一个**不必重启**的进程(把别人的会话一起打断), 而真正该改的那份
+#     （令牌里的）反而没人更新 —— 症状和 2026-10-29 那次一模一样。
+if find mangox mangox-compute -name "*.swift" | sort | xargs awk '!/^[ \t]*\/\//' \
+   | grep -cF 'runningScope' >/dev/null; then
+    echo "FAIL - 进程级作用域比较 (runningScope) 又回来了 (P1: 作用域随令牌走, 两份真源比一份更坏)" >&2
+    echo "       留着它 = 改设置会重启一个不必重启的进程, 而令牌里那份没人更新" >&2
     exit 1
 fi
 
@@ -1674,41 +1725,63 @@ if ! has_code scripts/diag/scenario_cleanup.swift '!inMenuBar\(\$0\)'; then
     exit 1
 fi
 
-# ③v 电脑操作助手: **一个会话一份, 且会话收它就得收** (2026-11-12)。
+# ③v 电脑操作助手: **全 App 一份进程, 会话收只撤令牌**（2026-12-12, P1）。
 #
-#   现场(boss 报「一个会话 computer_read 过微信之后, 另一个会话就读不了了」):
-#     每开一个会话 spawn 一个 `mangox-compute`(各握一条 socket、各执一份「辅助功能 + 屏幕录制」),
-#     而 `shutdown()` 只 terminate pi, **从不 terminate helper** ⇒ 两个 helper 同时在跑
-#     (其中一个已跑 1 小时 33 分), `~/.mangox/compute-*.sock` 越攒越多
-#     (helper 的 SIGTERM 只 exit(0), 不 unlink)。
+#   历史（两段，都别再来一遍）:
+#     ① 最初每会话一份、而且**从来没人收** —— 两个 helper 同时在跑(一个跑了 1h33m)、
+#        `~/.mangox/compute-*.sock` 越攒越多。
+#     ② 2026-11-12 修成"每会话一份且收会话就收进程"，理由写得很硬：`Scope.takeover` 取每会话
+#        档位 ⇒ 共享一份会被反复重启，而 socket 路径每次 spawn 换 UUID ⇒ 先起的会话永远连不上。
+#     🔺 2026-12-12 boss 报「团队模式动不动起 3~4 个助手 / 每个都握两份 TCC / 启动慢到验证任务
+#        失败」⇒ 反过来做，但**前提先补上**：作用域改随令牌走（`ComputerSessionScope` +
+#        `session_open`）、helper 的连接改成并发。少了这两条，共享一份必然退化成②的翻版。
 #
-#   ⚠️ 中途试过"全局共享一份", **不行**(2026-11-12 当天否掉): `Scope` 里 `takeover` 取自
-#      **每会话**的 `approvalMode` ⇒ 两个会话档位不同就互相把对方的 helper 重启掉, 而 socket
-#      路径每次 spawn 换 UUID ⇒ 先起的那个会话永远连不上(`ECONNREFUSED`)。
-#      boss 拍板: 每会话独立, 2~3 份可接受。⇒ 下面这几条**不许**再推回"共享一份"。
-#
-#   ⚠️ 这一段只能扫源码事实: T-HOST 测的是 `ComputerHost` 自己的行为,
-#      而"transport 有没有在会话结束时收掉它"是**调用方**的错 —— 实测造反例
-#      (把 `shutdown()` 里那句 `stop()` 删掉)时, **T-HOST 一条都不红**。
-if has_code mangox/Agent/ComputerHost.swift 'static let shared = ComputerHost\(\)'; then
-    echo "FAIL - ComputerHost 又变回全局单例 (Scope.takeover 每会话不同 ⇒ 两个会话互相踢, 后起的那个把先起的连不上)" >&2
-    echo "       boss 2026-11-12 拍板: 每会话一份, 隔离优先" >&2
+#   ⚠️ 这一段只能扫源码事实: T-HOST 测的是 `ComputerHost` 自己的行为，而"transport 有没有在
+#      会话结束时撤令牌"是**调用方**的错 —— 删掉那句 `unregister`，T-HOST 一条都不红。
+if ! has_code mangox/Agent/ComputerHost.swift 'static let shared = ComputerHost\(\)'; then
+    echo "FAIL - 助手进程不再是全 App 一份 (团队模式会退回到「N 个会话 N 份进程、N 次 TCC」)" >&2
     exit 1
 fi
-if ! has_code mangox/Agent/PiRpcTransport.swift 'private let computerHost = ComputerHost\(\)'; then
-    echo "FAIL - transport 不再各自持一份助手 (每会话一份是拍板结果, 见 ComputerHost 上那段)" >&2
+if has_code mangox/Agent/PiRpcTransport.swift 'private let computerHost = ComputerHost\(\)'; then
+    echo "FAIL - transport 又各自持一份助手 (共享一份的前提是「作用域随令牌走」+「连接并发」, 两条都在)" >&2
     exit 1
 fi
-# 会话结束必须**真的收**: 只 terminate pi 不收助手, 就是那个跑了 1 小时 33 分的进程。
-if ! awk '/func shutdown\(\)/,/^    }/' mangox/Agent/PiRpcTransport.swift | grep -c 'computerHost\.stop\(\)' >/dev/null; then
-    echo "FAIL - shutdown() 不再收助手 (只 terminate pi ⇒ helper 留在后台, 每开一个会话多一个)" >&2
+# 会话收 ⇒ **撤令牌**（不是收进程: 收进程等于关一个窗口把别人的助手也关了）。
+# ⚠️ 用 `grep -cF`（固定串）不是 `grep -c '...\(session: token\)'` —— 那是 **BRE**:
+#    `\(...\)` 是**分组**、不是字面括号 ⇒ 模式其实要求 `unregistersession: token` 连在一起,
+#    真代码 `unregister(session: token)` 永远匹配不上 ⇒ 这道门自写进来就**只能红**（实测踩到）。
+if ! awk '/func shutdown\(\)/,/^    }/' mangox/Agent/PiRpcTransport.swift | grep -cF 'unregister(session: token)' >/dev/null; then
+    echo "FAIL - shutdown() 不再撤会话令牌 (helper 里那条作用域会活到 App 退出, 而它是授权)" >&2
     exit 1
 fi
-if ! has_code mangox/Agent/PiRpcTransport.swift 'computerHost\.stop\(\)'; then
-    echo "FAIL - transport 里没有真的 stop() (助手永远不会被收)" >&2
+if awk '/func shutdown\(\)/,/^    }/' mangox/Agent/PiRpcTransport.swift | grep -cF 'computerHost.stop()' >/dev/null; then
+    echo "FAIL - shutdown() 又在收进程 (全 App 一份: 收它 = 关一个窗口把别人的助手一起关了)" >&2
     exit 1
 fi
-# 收的时候要把 socket 文件也删掉: helper 自己只 exit(0), **不 unlink**。
+# 令牌必须**真的发出去**: 只记在 App 的内存里不发，helper 那本表永远是空的 ⇒ 每条请求都被拒。
+if ! has_code mangox/Agent/PiRpcTransport.swift 'ComputerHost\.shared\.register\(session: token'; then
+    echo "FAIL - spawn 期不再登记会话令牌 (helper 一律拒, 而模型看到的是'工具没开')" >&2
+    exit 1
+fi
+# ③v-2（2026-12-11 P0）: **`start` 不许在主线程上等就绪**。
+#    boss 报「团队模式动不动起 3~4 个助手、每次启动花数秒，只看一眼屏幕的验证任务失败」。
+#    实测根因不是启动慢（冷 488ms / 暖 20ms；`health/*.json` 11 份里读没有一次上秒），
+#    是每一次 `start` 都在 `@MainActor` 上等到有人在听（单次最坏 1.2s），而调用点在会话
+#    spawn 期 ⇒ N 个会话把等待串成 N 倍，整 App 冻住。
+#    ⇒ 判据: `start` 里只能**发起**确认（`confirmReady`），不许出现等待/睡眠；
+#      等待住 `waitListening`（`nonisolated`，后台跑）。
+#    ⚠️ 光看 `confirmReady` 存在不够: 把 `usleep` 塞回 `start` 里同样能编译、能跑、
+#      T-HOST 全绿（那几条是进程内造的，不经 `start`）。
+if ! awk '/func start\(home: String/,/^    }$/' mangox/Agent/ComputerHost.swift | grep -cF 'confirmReady(socket: sock)' >/dev/null; then
+    echo "FAIL - start 起完进程不再发起后台就绪确认 (没人确认 ⇒ 起失败也照发路径 = 整轮 ECONNREFUSED)" >&2
+    exit 1
+fi
+if awk '/func start\(home: String/,/^    }$/' mangox/Agent/ComputerHost.swift | grep -cF 'usleep(' >/dev/null; then
+    echo "FAIL - start 里又出现了等待 (usleep): 那就是「N 个会话在主线程上串着等 1.2s」的原样回来" >&2
+    echo "       等待只许住 waitListening / ask（nonisolated，后台跑）" >&2
+    exit 1
+fi
+# 收进程时要把 socket 文件也删掉: helper 自己只 exit(0) 的那一代**不 unlink**。
 if ! has_code mangox/Agent/ComputerHost.swift 'unlink\(path\)'; then
     echo "FAIL - 收助手时不再 unlink socket 文件 (helper 的 SIGTERM 只 exit, 不清就在 ~/.mangox 攒死 socket)" >&2
     exit 1
@@ -1719,6 +1792,124 @@ if ! has_code mangox/Agent/ComputerHost.swift 'let dying = socketPath'; then
     echo "FAIL - unlink 又拿 socketPath 直接用了 (先清字段后读 = 那句 unlink 永不执行)" >&2
     exit 1
 fi
+# ③v-3（P1）: 作用域不许再回 env。七个键一旦被"顺手加回来"，helper 也不读它 ——
+#    值配对了、行为不归它管，那是最难查的一种。
+#    ⚠️ 扫**全仓**而不是点名文件: 这七个键归谁管是 P1 的结论, 不是"ComputerHost 的事" ——
+#       只看一个文件的话, 谁在 Settings / 协议文件里加回来都逃得掉。
+#    ⚠️ 模式裸写 `|`（`has_code` = `grep -cE`）: 写成 `\|` 是字面竖线 ⇒ 门恒绿。
+if find mangox mangox-compute -name "*.swift" | sort | xargs awk '!/^[ \t]*\/\//' \
+   | grep -cE -- '(MANGOX_COMPUTE_ALLOWED_BUNDLES|MANGOX_COMPUTE_ACT_BUNDLES|MANGOX_COMPUTE_TAKEOVER|MANGOX_COMPUTE_IMAGE_BUNDLES|MANGOX_COMPUTE_TAP|MANGOX_COMPUTE_TYPE|MANGOX_COMPUTE_KEYS)' >/dev/null; then
+    echo "FAIL - 作用域 env 键又回来了 (P1 起作用域随令牌走; 留着 = 配置看着有、没人读它)" >&2
+    exit 1
+fi
+# ③v-4（P1）: 未登记的令牌必须**有界**地等一次登记，然后如实拒。
+#    侧边那条: 不等 ⇒ 第一次 tool call 可能撞在"令牌还没登记"上，而模型把它读成"工具没开"。
+#    有界那条: 无限等 = 把"启动慢"换成"卡死"。
+if ! has_code mangox-compute/ComputerServer.swift 'static let registrationGraceMs = 1500'; then
+    echo "FAIL - helper 对未登记令牌不再有界等待 (登记还没到时第一次读会被判成'工具没开')" >&2
+    exit 1
+fi
+if ! has_code mangox-compute/ComputerServer.swift 'cond\.wait\(until: deadline\)'; then
+    echo "FAIL - helper 的等待没有截止时刻 (无限等 = 一条连接永远挂着)" >&2
+    exit 1
+fi
+# ③v-5（P1）**进程只剩一份的两个前提**，各要一条判据。少了任何一条，"共享一份"就退化成
+#    "更糟的每会话一份"—— 症状都对得上，而两道门看起来都在。
+#    ① **一条连接一条线程**: 同步 `handleConnection(fd)` ⇒ 一次 12 秒慢读把所有会话堵在
+#       `accept` 上（A 在读企业微信，B 连"点一下按钮"都要排队）。
+#    ② **同一 App 串行、不同 App 并行**: 一连接一线程之后, 两条连同一 App 的连接会同时
+#       drive AX ⇒ 快照编号互踩, 模型拿到的是另一条连线的中间态（且零报错）。
+#       ⚠️ 这类判据只能扫源码: 真起两个连接要 App 侧的进程树 + TCC, 冒烟到不了。
+if ! member_body mangox-compute/ComputerServer.swift serve | grep -cF 'let worker = Thread {' >/dev/null; then
+    echo "FAIL - accept 之后不再每条连接起一条线程 (同步处理 ⇒ 一次慢读把所有会话堵在 accept)" >&2
+    exit 1
+fi
+if ! member_body mangox-compute/ComputerServer.swift serve | grep -cF 'worker.start()' >/dev/null; then
+    echo "FAIL - 连接线程建了没 start (那这条连接永远没人处理, 而 accept 已经把它收下了)" >&2
+    exit 1
+fi
+# 五个动界面的出口各要自己拿 bundle 锁: 少一条就从别处借到"看着有锁"——
+# 而那一条路上的两条连接会同时 drive AX。
+for _fn in handle handleTap handleType handleKeys performAct; do
+    if ! member_body mangox-compute/ComputerServer.swift "$_fn" | grep -cF 'lock(for:' >/dev/null; then
+        echo "FAIL - ${_fn} 没拿 per-App 锁 (同 App 两条连接会同时 drive AX ⇒ 快照编号互踩, 零报错)" >&2
+        exit 1
+    fi
+done
+# ③v-6（P1）**冷启那次 `session_open` 可能丢 ⇒ 就绪之后补发一遍**。
+#    `register` 在 `Task.detached` 里发、`start` 不等就绪（P0 的全部意义）, 第一次下发完全可以
+#    撞在 helper 的 `bind` 之前; `ask` 预算烧完只留一条日志, 之后**没人再发** ⇒ 这整个会话
+#    每次都回「未登记」, 而模型读成「工具没开」。删掉补发这一步照样编译、T-HOST 全绿
+#    （那条路要真进程）, 所以判据只能是源码事实: 函数在, **调用点**也在。
+if ! has_code mangox/Agent/ComputerHost.swift 'private func repushRegisteredScopes\(\)'; then
+    echo "FAIL - 就绪后的令牌补发没了 (冷启丢一次 session_open = 整会话'工具没开', 且零红灯)" >&2
+    exit 1
+fi
+if ! member_body mangox/Agent/ComputerHost.swift readinessVerdict | grep -cF 'repushRegisteredScopes()' >/dev/null; then
+    echo "FAIL - 补发函数还在, 但就绪确认那条路上不再调它 (等于没有补发)" >&2
+    exit 1
+fi
+
+# ③w P2（2026-12-11）**长读分页**：这条链有三段，断哪一段都是"模型看不到后面那些"，
+#    而且三段各自的失败都不响 —— 所以每段一条源码事实门。
+#    ① 扩展侧 schema 收 `from`（不收 ⇒ 模型根本没有这个参数可填）;
+#    ② 扩展侧真的把它放进请求（收了不填 = 永远第一页）;
+#    ③ helper 侧解析出它并真的按它切片（解析了不切片 = 同一条"永远第一页"）。
+#    ⚠️ 文案那条（回执里带 `read(from: N)`）单独一条: 分页做对了但回执不说怎么翻,
+#       模型的行为和 P2 之前**一模一样**（再读一遍拿同一页）。
+if ! has_code mangox/Agent/PiRpcTransport.swift 'from: Type\.Optional\(Type\.Number'; then
+    echo "FAIL - computer_read 的 schema 不再收 from (模型没有'翻页'这个参数可填)" >&2
+    exit 1
+fi
+if ! has_code mangox/Agent/PiRpcTransport.swift 'from: params\.from === undefined'; then
+    echo "FAIL - schema 收了 from 却没放进请求 (填了也永远是第一页)" >&2
+    exit 1
+fi
+if ! has_code mangox-compute/ComputerProtocol.swift 'forKey: \.from'; then
+    echo "FAIL - 协议不再解析 from (扩展发了, helper 当没看见 ⇒ 分页整条断)" >&2
+    exit 1
+fi
+if ! has_code mangox-compute/ComputerServer.swift 'snap\.rendered\(from: from, limit: lineLimit\)'; then
+    echo "FAIL - 读路径不再把 from 交给渲染 (解析出参数却仍渲染第一页)" >&2
+    exit 1
+fi
+if ! awk '!/^[ \t]*\/\//' mangox/Models/AXSnapshot.swift | grep -cF '`read(from: \(end + 1))`' >/dev/null; then
+    echo "FAIL - 回执不再给出下一页的**字面参数** (只说'还有 N 项'的话模型只会再读一遍, 拿到同一页)" >&2
+    exit 1
+fi
+
+# ③x（2026-12-11 review）**作用域只能由 App 自己签发**。
+#    `PeerCheck` 只判"自己人"（App 或它的子孙）—— 而子孙手里有 `MANGOX_COMPUTE_SOCK`:
+#    模型跑一行 `nc -U …` 就能给自己签一份用户从没勾过的全权作用域（读密码管理器、
+#    拍它的像素、按它的按钮），绕开设置页和审批卡。P1 之前不可能（作用域在 env 里，后代只能读不能改）。
+#    ⚠️ 这条**没有算例可写**（要两个真实进程 + TCC），所以只能是源码事实门 —— 三处都要在:
+#      ① 连接上判出来源；② 签发那条 guard；③ 撤销那条 guard。少任何一处都等于没做。
+if ! has_code mangox-compute/ComputerServer.swift 'signerIsApp: Bool'; then
+    echo "FAIL - dispatch 不再区分「App 本体 / 后代」 (后代给自己签作用域 = 绕开设置页直接拿到全权)" >&2
+    exit 1
+fi
+if ! has_code mangox-compute/ComputerServer.swift 'PeerCheck\.peerPid\(of: fd\) == allowedAncestorPid'; then
+    echo "FAIL - 连接上不再判来源 (拿不到'这是不是 App 本身'，上面那条 guard 就无从谈起)" >&2
+    exit 1
+fi
+SIGNER_GUARDS="$(count_code mangox-compute/ComputerServer.swift 'guard signerIsApp else')"
+if [ "$SIGNER_GUARDS" != "2" ]; then
+    echo "FAIL - 签发/撤销两条路各要一道 guard, 实际 ${SIGNER_GUARDS} 道 (少一条 = 后代能签发或能撤别人的令牌)" >&2
+    exit 1
+fi
+# ⚠️ 读面**不许**收窄成 `activeBundles`（纯可读）: 只勾视觉的 App 靠这一档建快照去 tap。
+#    这条防的是"review 一遍之后顺手改成'更准确的'那个名字"。
+if ! has_code mangox/Agent/PiRpcTransport.swift 'read: computerBundles,' \
+   || ! has_code mangox/Agent/PiRpcTransport.swift 'let computerBundles = ComputerSettings\.shared\.activeAllowedBundles'; then
+    echo "FAIL - 作用域的碰面改成了纯读面 (只勾视觉的 App 从此连快照都建不起来 ⇒ tap 全废)" >&2
+    exit 1
+fi
+# `readableOrVisible` 是"碰面"这个名字的落点: 一处都不用 = 死代码 + 判据又回到裸 readSet。
+if ! has_code mangox-compute/ComputerServer.swift 'session\.readableOrVisible\.sorted\(\)'; then
+    echo "FAIL - open 的候选表不再用 readableOrVisible (碰面/可读两档又合成一个裸 readSet)" >&2
+    exit 1
+fi
+
 # ③m P20 P5（2026-12-04）**职责说明必须真的传到工人那一轮**。
 #    boss 的原话是「助理自己那一轮其实只需要带职责说明」—— 而这个功能的全部意义就在
 #    "那一轮看得见它"。风险点不在 `dutyDetailBlock`（纯函数，㊽ 直接断言），而在**调用点**:
@@ -1759,6 +1950,18 @@ SMOKE_SRC=$(find "$SMOKE_DIR" -name "*.swift" | sort)
 
 SRC=$(find mangox -name "*.swift" ! -name "mangoxApp.swift" | sort)
 
+# ⚠️ helper 侧的**协议文件**单独并进冒烟编译（2026-12-12 P1）。
+#    线上形状原来是"两端各手写一次"（App 的 `sessionOpenLine` / helper 的
+#    `ComputerFraming.decode`），而 helper 不在冒烟编译里 ⇒ 键名漂了两边都绿。
+#    只挑这一个文件: 它 `import Foundation` 就够（门在下面，别的 import 进来立刻红）;
+#    其余 `mangox-compute/*.swift` 依赖 AppKit / Accessibility, **不进**冒烟。
+HELPER_PROTO_SRC="mangox-compute/ComputerProtocol.swift"
+PROTO_IMPORTS="$(awk '!/^[ \t]*\/\// && /^import /' "$HELPER_PROTO_SRC" | tr -d '[:space:]' | grep -cvE '^importFoundation$' || true)"
+if [ "$PROTO_IMPORTS" != "0" ]; then
+    echo "FAIL - $HELPER_PROTO_SRC 多了 Foundation 以外的 import (它还进冒烟编译, 依赖一涨整条冒烟编译就挂)" >&2
+    exit 1
+fi
+
 # ⚠️ `-swift-version 5` 是**钉住的**(2026-10-30 review): 不写它, 语言模式取的是工具链默认值 ——
 #    Xcode 大版本一跳(或 CI 镜像一换), 同一份源码会从 Swift 5 模式变成别的默认,
 #    于是"本地过、CI 挂", 而挂的原因和改的代码毫无关系。本项目按 Swift 5 模式开发, 写死它。
@@ -1775,7 +1978,8 @@ if ! DEVELOPER_DIR="$DEV" xcrun swiftc \
         -D SMOKE \
         -o "$OUT/smoke" \
         $SMOKE_SRC \
-        $SRC 2> "$BUILD_LOG"; then
+        $SRC \
+        "$HELPER_PROTO_SRC" 2> "$BUILD_LOG"; then
     cat "$BUILD_LOG" >&2
     echo "FAIL - 全量编译失败 (见上)" >&2
     exit 1

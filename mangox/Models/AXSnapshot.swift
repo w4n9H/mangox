@@ -542,23 +542,96 @@ struct AXSnapshot: Equatable {
     /// ⚠️ 生产端**不要**用这里的默认值, 传 `renderLineLimit(for:)` —— 那个按 App 给
     ///    （Safari 3000 / 其余 120）。默认值只是给冒烟与诊断留一个稳定的基准。
     func rendered(limit: Int = 120) -> String {
+        rendered(from: 1, limit: limit)
+    }
+
+    /// 从第 `from` 项（1 起，**就是编号**）开始渲染一页。
+    ///
+    /// P2（2026-12-11）: 长窗口不再只有"截断"一条路。原来那句 `gapNote` 只能告诉模型
+    /// "还有 70 项, 重读也一样" —— 它读到这句的唯一反应就是再读一遍, 而再读一遍拿到的
+    /// 还是同一页。
+    ///
+    /// ⚠️ **分页不改编号**（这条是整件事成立的前提）: `from` 是**序号**, 而序号就是
+    ///    `Row.number`（`rows[i].number == i + 1`, 因为只有 element 行进 `rows`）。
+    ///    所以第 2 页第一行的编号仍然是可以拿去 `act` 的那个数 —— 不会"这一页从 #1 重排"。
+    ///    反过来: 一旦这里给编号加了偏移, 模型按第 1 页的编号去动就会**打到别的格子上**,
+    ///    而且回执里一个错字都没有。
+    ///
+    /// ⚠️ 固定区（工具栏）只在**第 1 页**做补偿: 它的意义是"别让工具栏被内容挤出去",
+    ///    而翻页的人已经明确要看后面了, 再插一段工具栏只会把这一页搅乱。
+    func rendered(from: Int, limit: Int = 120) -> String {
         var lines: [String] = []
-        lines.append("# 快照 · 前台:\(appName) · 窗口:\(windowTitle)")
+        let total = rows.count
+        // ⚠️ 下界夹到 1，上界**不夹** —— 夹了的话 `from: 201`（总数 200）会被悄悄当成第 200 项，
+        //    回执变成"这是最后一页"，而模型问的是"再往后一页"。越界必须如实说越界。
+        let first = max(1, from)
+        var header = "# 快照 · 前台:\(appName) · 窗口:\(windowTitle)"
+        if total > limit || first > 1 {
+            header += " · 共 \(total) 项"
+        }
+        lines.append(header)
+
+        if first > 1 {
+            if first > total {
+                // 越界**不许给一段空文本**: 空 = 模型以为"这个窗口什么都没有"。
+                lines.append(Self.pastEndNote(total: total, from: first))
+                return lines.joined(separator: "\n")
+            }
+            // 翻页: 从那一项起按顺序给, 不绕固定区（工具栏只在第 1 页补偿）。
+            let end = min(total, first - 1 + max(0, limit))
+            for i in (first - 1)..<end { lines.append(Self.line(rows[i])) }
+            lines.append(Self.pageNote(first: first, end: end, total: total,
+                                       limit: limit, paged: true))
+            return lines.joined(separator: "\n")
+        }
+
         let kept = keepIndices(limit: limit)
         var cursor = 0
         for i in kept {
             if i > cursor {
                 // 缺口后面紧跟固定区行 ⇒ 这个缺口是**为了让工具栏进来**才有的。
                 let makesRoom = i < rows.count && isFixedRegion(rows[i])
-                lines.append(Self.gapNote(count: i - cursor, limit: limit, makesRoom: makesRoom))
+                lines.append(Self.gapNote(count: i - cursor, start: cursor + 1,
+                                           limit: limit, makesRoom: makesRoom))
             }
             lines.append(Self.line(rows[i]))
             cursor = i + 1
         }
-        if cursor < rows.count {
-            lines.append(Self.gapNote(count: rows.count - cursor, limit: limit, makesRoom: false))
+        // ⚠️ `cursor` 是"已经覆盖到第几项"，**不是** `min(total, limit)`: 固定区被捞回来之后
+        //    覆盖的范围会伸到后面（访达实测 1–224），拿 limit 算就会把"还剩 16 项"报成"还有 120 项"
+        //    —— 数字错了不会有人发现，而模型会照着错的那个数去翻页。
+        if cursor < total {
+            lines.append(Self.pageNote(first: 1, end: cursor, total: total,
+                                       limit: limit, paged: false))
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// 这一页的收尾: **必须同时说清"还剩多少"和"怎么看到"**。
+    ///
+    /// ⚠️ 只说"还有 N 项"是不够的（P1 之前那句就是这么写的, 而模型的反应是再读一遍拿同一页）。
+    ///    P2 起这里直接给出下一条 `read(from:)` 的**字面参数**, 模型照抄就行。
+    /// ⚠️ 末页不说"还有" —— 让人以为后面还有, 它就会一直翻。
+    /// ⚠️ `end` 是"覆盖到的最后一项"而不是"渲染了几行": 两者在有缺口时**不相等**（见上）。
+    static func pageNote(first: Int, end: Int, total: Int, limit: Int, paged: Bool) -> String {
+        let rest = total - end
+        if rest <= 0 {
+            return paged ? "… 第 \(first)–\(end) 项 (共 \(total) 项, 已到末尾)" : ""
+        }
+        let next = "`read(from: \(end + 1))`"
+        // 第 1 页不写区段: 有固定区补偿时"第 1–224 项"会被读成"渲染了 224 行"，而实际只有 120 行。
+        //    页码那几句只在**第 2 页起**才有意义（那时渲染顺序就是连续的）。
+        let head = paged ? "… 第 \(first)–\(end) 项 / 共 \(total) 项, " : "… "
+        return "\(head)还有 \(rest) 项未显示 (每页 \(limit) 项) → \(next) 看下一页"
+    }
+
+    /// `from` 超过总项数时的那句话。
+    ///
+    /// ⚠️ 与"窗口是空的"必须分得开: 前者是**你要的那一页不存在**, 后者是**真的没有内容**。
+    ///    两者都给一段空文本的话, 模型会去换 App 或者干脆放弃。
+    static func pastEndNote(total: Int, from: Int) -> String {
+        "… `from: \(from)` 超出了这份快照的项数 (共 \(total) 项) —— 这一页是空的。"
+            + " 要看后面的内容: `read(from: 1)` 从头读, 或者先 `act` 让界面滚动再 `read`"
     }
 
     /// 截断时插在**缺口位置**的那句话。
@@ -576,11 +649,18 @@ struct AXSnapshot: Equatable {
     ///    那是**在描述病**, 不是在说规则。批 2l 之后工具栏根本不会被截, 这句话要么不成立
     ///    (工具栏已经在) 要么把内容行说成"滚也滚不到"(它们本来就在可滚区里)。改成说清
     ///    **上限是常数、重读没有用**: 模型上一版读到"还有 N 项"的唯一反应就是再读一遍。
-    static func gapNote(count: Int, limit: Int, makesRoom: Bool) -> String {
+    ///
+    /// 🔺 P2（2026-12-11）: "重读没有用"这句现在也**不完整**了 —— 有用了, 但要带参数。
+    ///    两种缺口都改成给出**字面参数** `read(from: start)`（`start` = 缺口第一项的编号）。
+    ///    ⚠️ 这段最容易漏: `rendered(from:)` 的收尾注记只覆盖"尾巴"; 而工具栏被优先保住时,
+    ///    剩下一截内容会**卡在中间**（第 1 页实测: 1–119 显示 / 120–200 是缺口 / 201 是工具栏,
+    ///    那时收尾注记一句都不发 —— 只改尾巴的话, 中间那截照样没有任何出路）。
+    static func gapNote(count: Int, start: Int, limit: Int, makesRoom: Bool) -> String {
+        let next = "`read(from: \(start))` 从这里接着看"
         if makesRoom {
-            return "… 中间 \(count) 项未显示 (渲染上限 \(limit) 项: 顶部固定区/工具栏已优先保住, 其余仍受这个上限约束 —— 重读也一样)"
+            return "… 中间 \(count) 项未显示 (渲染上限 \(limit) 项: 顶部固定区/工具栏已优先保住, 其余仍受这个上限约束) → \(next)"
         }
-        return "… 还有 \(count) 项未显示 (渲染上限 \(limit) 项: 我一直只能给出 \(limit) 行, 重读也一样 —— 要看到后面那些, 先按编号把占地方的那块收起来)"
+        return "… 还有 \(count) 项未显示 (渲染上限 \(limit) 项) → \(next)"
     }
 
     static func line(_ row: Row) -> String {

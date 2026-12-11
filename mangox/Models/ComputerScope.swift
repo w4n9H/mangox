@@ -84,6 +84,133 @@ enum ComputerScope {
     static func allowsAct(_ face: ComputerFace) -> Bool { face == .act }
 }
 
+// MARK: - 会话作用域（P1, 2026-12-12）
+
+/// 一次会话的**全部**授权面：读 / 操作 / 图像三条名单 + 四个开关。
+///
+/// ⚠️ 为什么它得是一个值、而不是 helper 启动时读死的七个字段（P1 的根因）：
+///    helper 从"每会话一份进程"改成**全 App 一份常驻**之后，作用域就不再是"进程的属性"了
+///    —— N 个会话共用一条 socket，各自的作用域只能**随请求带过来**（令牌 → 作用域）。
+///    当年"每会话一份"正是为了让作用域能按会话不同（`takeover` 取档位），
+///    而代价是 N 份进程、N 次 TCC、每改一次设置重启一次。令牌把这两件事拆开了。
+///
+/// ⚠️ 字段名就是**线上键名**（`Codable` 自动合成）：`session_open` 的 JSON 里写的是
+///    `{"read":[…],"act":[…],"image":[…],"takeover":false,…}`。改字段名 = 两端一起改。
+struct ComputerSessionScope: Codable, Equatable, Sendable {
+    /// **碰面**：允许碰的 bundle id —— 也就是"这个 App 我能不能碰"。
+    ///
+    /// ⚠️ 名字叫 `read` 是历史（它原来是 `MANGOX_COMPUTE_BUNDLES` 那个 env 键），而它的值
+    ///    是 **可读 ∪ 视觉**（App 侧传 `ComputerSettings.activeAllowedBundles`），**不是**
+    ///    纯"可读"那一档（`activeBundles`）。为什么不能收窄成纯读面 —— 有硬理由：
+    ///      · `open` 查的就是这一档（"打开一个 App" 不动 App 里的东西，只勾视觉的人也该能开）;
+    ///      · 只勾视觉的 App（微信 AX 恒空）要能 `tap`：tap 的前提是**有一份快照**，
+    ///        而快照只能由 `read` 建立 ⇒ 收窄了它连"点一下"都做不到。
+    ///    ⇒ 所以别再叫它"读面"（2026-12-11 review 更名）: 判据上的区别是
+    ///      **能不能碰**（这一档）与 **能不能动**（`act`）。
+    ///    ⚠️ 空 = 一个都不碰（**不是"都碰"**）。
+    var read: [String]
+    /// 操作面：允许动的 bundle id。空 = 一个都不动。
+    var act: [String]
+    /// 图像面：允许截图的 bundle id。
+    ///
+    /// ⚠️ 与 helper 旧口径一致：判据只走 `ComputerShotRule.allowed(bundle:raw:)`，
+    ///    而那个函数收的是**原始串**（逗号分隔）—— 这里存数组，拼接在
+    ///    `imageRaw` 里现算，两处解析仍然只有一处（见 `ComputerShotRule.allowed`）。
+    var image: [String]
+    /// "人在动键鼠就让路"。⚠️ 它现在只是"**要就装**"：装上的事件监听不能卸，
+    ///    所以是单向的（详见 helper 侧 `session_open` 那段）。
+    var takeover: Bool
+    /// 允许"认不出元素时按坐标点"。
+    var tap: Bool
+    /// 允许"往当前焦点写一段字"。
+    var type: Bool
+    /// 允许"按一串键"。⚠️ 与 `type` 分开，理由见 `ComputerKeysRule` 文件头。
+    var keys: Bool
+
+    init(read: [String], act: [String], image: [String] = [], takeover: Bool = false,
+         tap: Bool = false, type: Bool = false, keys: Bool = false) {
+        // 排序后存 ⇒ 同一批勾选换个顺序就是**同一个作用域**（比较不会假红）。
+        self.read = read.sorted()
+        self.act = act.sorted()
+        self.image = image.sorted()
+        self.takeover = takeover
+        self.tap = tap
+        self.type = type
+        self.keys = keys
+    }
+
+    /// 空作用域：什么都没开放。**不是"全都行"** —— 与 `read` 的缺省语义同一条纪律。
+    static let empty = ComputerSessionScope(read: [], act: [])
+
+    var readSet: Set<String> { Set(read) }
+    var actSet: Set<String> { Set(act) }
+    /// 图像面的**原始串**（helper 那边 `ComputerShotRule.allowed` 认这个形状）。
+    var imageRaw: String { image.joined(separator: ",") }
+
+    /// 碰面 ∪ 图像面 —— 最宽的"能碰"。
+    ///
+    /// ⚠️ 今天它与 `readSet` **相等**（App 侧传进来的 `read` 已经是并集），所以它是"冗余"的
+    ///    —— 但留着它是有意的: 它把"哪一档算碰"这件事写成了**一个可读的名字**，
+    ///    将来真要收窄 `read`（只装纯可读），`open` / 候选表这两处**不用跟着改**。
+    ///    ⚠️ 反过来说: 谁要用它做"读 AX 文本"的判据，先想清楚 —— 它比 `readSet` 宽。
+    var readableOrVisible: Set<String> { readSet.union(image) }
+}
+
+/// 令牌 → 作用域 的登记表。**纯数据 + 纯判据**：helper 持一份（外面加锁），冒烟能一条条断言。
+///
+/// ⚠️ 为什么要这一层而不是 helper 里一个 `[String: Scope]`: 判据（未登记就拒 / 空令牌就拒 /
+///    上限到了就拒）是**安全边界**，它们必须能在冒烟里造出反例 —— 而 `ComputerServer`
+///    整个文件不参与冒烟编译（见 `run.sh` 的 `SRC`）。
+struct ComputerSessionRegistry {
+    /// 同时在册的会话上限。
+    ///
+    /// ⚠️ 有上限而不是无限长：helper 现在是**常驻**的（App 退出才收），而会话令牌是
+    ///    App 每 spawn 一次生成一个。漏一个 `close` 就会攒一条到 App 退出 —— 那时
+    ///    这份表就成了"一堆已经没人用的旧作用域"，而它是**授权**表，留着比丢了危险。
+    ///    满了**拒新的**，不挤掉旧的：挤掉一个还在跑的会话，等于它下一次调用突然全拒。
+    static let maxSessions = 24
+
+    private(set) var scopes: [String: ComputerSessionScope] = [:]
+
+    var count: Int { scopes.count }
+
+    /// 登记（或**更新**）一个令牌的作用域。`false` = 拒（空令牌 / 表满）。
+    ///
+    /// ⚠️ 同一令牌再登记 = **更新**，不是"新增一个"。这正是"改设置不必重启 helper"的落点：
+    ///    作用域不再是进程启动时定死的，换一份就是一次 `session_open`。
+    @discardableResult
+    mutating func open(token: String, scope: ComputerSessionScope) -> Bool {
+        let t = key(token)
+        guard !t.isEmpty else { return false }
+        if scopes[t] == nil, scopes.count >= Self.maxSessions { return false }
+        scopes[t] = scope
+        return true
+    }
+
+    /// 注销。幂等 —— 没登记过也算成功（会话收尾时不该还要先问"我在不在册"）。
+    mutating func close(token: String) {
+        scopes.removeValue(forKey: key(token))
+    }
+
+    /// 取作用域。**`nil` = 这个令牌没登记过 ⇒ 调用方一律拒**（永不回落到"某个全局作用域"）。
+    ///
+    /// ⚠️ 这条 `nil` 是 P1 的安全边界：helper 常驻之后，"哪个进程在跟它说话"不再能推出
+    ///    "它该看到什么"。唯一的答案就在这张表里，取不到就没有授权。
+    func scope(for token: String) -> ComputerSessionScope? {
+        scopes[key(token)]
+    }
+
+    /// 令牌的**唯一**归一化口子。
+    ///
+    /// ⚠️ 三处必须走同一个（2026-12-11 review）: 只归一化 `open` 的话，一条带空白/换行的
+    ///    令牌会呈现出"登记进去了、取不到（fail closed，安全）、**也撤不掉**"——
+    ///    最后那条会往 `maxSessions` 里漏一条到 App 退出，而它是授权表。
+    ///    今天令牌是 `s-<UUID>`，撞不上；但这属于"结构上必然漏一个"，不该靠运气。
+    private func key(_ token: String) -> String {
+        token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 /// `computer_read(app: …)` 里那个"app"怎么落到**某个进程**上 —— 纯函数, 候选表由调用方给
 /// (helper 侧传"作用域内正在跑的那些", 所以选不中的那一半根本不出现在表里)。
 ///

@@ -415,14 +415,6 @@ enum ComputerPointRule {
 ///    数据在 `.workbuddy/memory/2026-11-10.md`(第五节)。谁要改回 pid 投递, 先复现那一组。
 enum ComputerTapRule {
 
-    /// 全局档的 env 键。**要就写 "1", 不要就删掉**(同 `MANGOX_COMPUTE_TAKEOVER`)。
-    ///
-    /// ⚠️ 键名住在**判据文件**里而不是各写一份: 本文件同时编进 App 与 helper 两个 target
-    ///    (`mangox-compute` 的 Sources 里有它), 所以两边引用的是**同一个常量**。
-    ///    抄成两个字面量的话, 改名那天不会编译报错, 只会**静默变成"档永远关着"** ——
-    ///    而界面上那个开关是开着的(`run.sh` ③ 那种跨 target 契约扫描就是这么来的)。
-    static let envKey = "MANGOX_COMPUTE_TAP"
-
     /// 人最后一次动键鼠之后, 至少消停这么久才允许点。
     ///
     /// ⚠️ **不能复用 `ComputerTakeover.quietSeconds`(6 秒)**: 那条的语义是"这一轮让人,
@@ -605,9 +597,6 @@ enum ComputerTapRule {
 ///    开关的语义必须与它管的那件事同一个(见 `ComputerPermission` 那次教训), 合成一个就等于
 ///    让用户点一次同时授权两件不同的事。
 enum ComputerTypeRule {
-
-    /// 这一档的 env 键。**要就写 "1", 不要就删掉**(同 `MANGOX_COMPUTE_TAP` / `MANGOX_COMPUTE_TAKEOVER`)。
-    static let envKey = "MANGOX_COMPUTE_TYPE"
 
     /// 人最后一次动键鼠之后, 至少消停这么久才允许写。
     ///
@@ -877,12 +866,6 @@ struct ComputerKeyStroke: Equatable {
 ///       因为 `type` 最坏写错一行字，而 `Delete` 最坏删掉选中的东西。
 ///    ② 量：`type` 限 2000 字；这里限**按键次数**（一次 24 下足够"跳若干格再选一段"）。
 enum ComputerKeysRule {
-
-    /// 这一档的 env 键。**要就写 "1"，不要就删掉**（同 `MANGOX_COMPUTE_TAP` / `_TYPE`）。
-    ///
-    /// ⚠️ 单独一个键、单独一个开关：它管的事（按导航/编辑键）与 `type`（写字）不是一件事，
-    ///    与 `tap`（点坐标）也不是。开关的语义必须与它管的那件事同粒度。
-    static let envKey = "MANGOX_COMPUTE_KEYS"
 
     /// 人最后一次动键鼠之后，至少消停这么久才允许按。
     ///

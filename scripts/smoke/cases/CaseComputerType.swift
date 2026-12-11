@@ -153,13 +153,15 @@ extension SmokeMain {
 
         // MARK: ⑬ env 键与作用域管道（同一个事实: 它是独立的一档）
         //  ⚠️ 与 `tap` **必须是两个键**: 合成一个等于让"允许点一下"顺带授权了"打字 + 回车"。
-        let sOff = ComputerHost.Scope(read: ["com.apple.Safari"], act: [], type: false)
-        let sOn = ComputerHost.Scope(read: ["com.apple.Safari"], act: [], type: true)
-        check(ComputerTypeRule.envKey == "MANGOX_COMPUTE_TYPE"
-              && ComputerTypeRule.envKey != ComputerTapRule.envKey
-              && sOff != sOn,
-              "T-TYPE env 键与 tap 分开, 且档位参与 Scope 比较 "
-              + "(共用键 = 老值改义; 不进 Scope = 开了不生效, 而设置页是开着的)")
+        let sOff = ComputerSessionScope(read: ["com.apple.Safari"], act: [], type: false)
+        let sOn = ComputerSessionScope(read: ["com.apple.Safari"], act: [], type: true)
+        check(sOff != sOn,
+              "T-TYPE 档位必须参与会话作用域比较 "
+              + "(不进作用域 = 开了不生效, 而设置页是开着的)")
+        // P1: 与 `tap` 仍是两个独立字段（同一作用域内），不是同一个开关。
+        check(ComputerSessionScope(read: [], act: [], type: true)
+                != ComputerSessionScope(read: [], act: [], tap: true),
+              "T-TYPE 与 T-TAP 仍是两个字段 (点一下与写字是两件不同的事)")
 
         // MARK: ⑭ 设置项: 缺省关 + 落库往返
         let fresh = ComputerSettings()

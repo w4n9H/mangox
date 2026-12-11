@@ -22,47 +22,103 @@ import Foundation
 /// 不许捕获 `self` 或局部变量。值在 `serve()` 里 `strdup` 一次(进程活多久就留多久)。
 private var signalCleanupPath: UnsafeMutablePointer<CChar>?
 
+/// 令牌 → 作用域 的那张表，加锁 + 一个**有界**的等待。
+///
+/// ⚠️ 为什么要"等一会儿"（P1, 2026-12-12）：会话是**先被 spawn、再登记**的 —— App 把令牌
+///    写进 pi 的 env，pi 起来之后扩展拿着这个令牌发第一条请求；而登记本身是**另一条连接**上的
+///    一个请求。两条连接谁先到没有保证（P0 之后 `start` 也不再等就绪）。
+///    不等的后果：第一次 `computer_read` 可能回一句"这个会话没登记过"，而模型会把它读成
+///    "工具没开"，然后整轮都不再用它。
+///    代价：最多等 `registrationGraceMs`（1.5 秒），而且只在**真没登记**时才等满。
+///    正常路径下一次就命中（`NSCondition` 一广播就醒）。连接是并发的（#265），
+///    所以这一等只占自己那条连接的线程，不挡别人的 `accept`。
+final class SessionTable {
+    /// 等登记的预算。
+    ///
+    /// ⚠️ 为什么是 1.5 秒而不是"等满 20 秒的超时"：它盖的是"App 侧那条登记请求还在路上"
+    ///    那几十毫秒，不是"等一个可能永远不来的东西"。等久了，真出问题时人看到的是
+    ///    "工具卡 20 秒然后说没开"，比"立刻说没开"更难排查。
+    static let registrationGraceMs = 1500
+
+    private let cond = NSCondition()
+    private var table = ComputerSessionRegistry()
+
+    @discardableResult
+    func open(token: String, scope: ComputerSessionScope) -> Bool {
+        cond.lock()
+        defer { cond.unlock() }
+        let ok = table.open(token: token, scope: scope)
+        // ⚠️ 一定要广播: 可能有别的连接正卡在"这个令牌还没登记"上等它。
+        if ok { cond.broadcast() }
+        return ok
+    }
+
+    func close(token: String) {
+        cond.lock()
+        defer { cond.unlock() }
+        table.close(token: token)
+    }
+
+    /// 取作用域。取不到时**有界地**等一次登记（见类型注释）。
+    ///
+    /// ⚠️ 空令牌**不排队等**：它不会因为时间流逝变成有效，等满一秒半只会让"App 漏了 env"
+    ///    这件事看起来像"启动慢"。
+    /// ⚠️ 等完还是取不到 ⇒ `nil` ⇒ 调用方拒。**永不回落到某个全局作用域**。
+    func scope(token: String, graceMs: Int = SessionTable.registrationGraceMs)
+        -> ComputerSessionScope? {
+        let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        cond.lock()
+        defer { cond.unlock() }
+        if let s = table.scope(for: t) { return s }
+        let deadline = Date().addingTimeInterval(Double(graceMs) / 1000)
+        while table.scope(for: t) == nil {
+            if Date() >= deadline { return nil }
+            cond.wait(until: deadline)
+        }
+        return table.scope(for: t)
+    }
+
+    /// 在册会话数（日志/排查用）。
+    var count: Int {
+        cond.lock()
+        defer { cond.unlock() }
+        return table.count
+    }
+}
+
 final class ComputerServer {
 
     /// 允许连接的**祖先进程**: 本轮 pi 的 pid, 经 env 下发。
     let allowedAncestorPid: pid_t?
 
-    /// 作用域(读面): 允许读的 bundle id。空 = 还没下发 ⇒ **一律拒**(不是"都给")。
-    let allowedBundles: Set<String>
-
-    /// 作用域(操作面): 允许动的 bundle id。**空 = 一律拒** —— 读得到不等于动得。
-    let actBundles: Set<String>
-
-    /// 作用域(图像面): 允许截图的 bundle id 原始串。**空 = 一张都不拍**。
+    /// 会话作用域登记表（P1, 2026-12-12）。**唯一的作用域来源** —— 每条请求按信封里的令牌取。
     ///
-    /// ⚠️ 存**原始串**而不是 `Set`, 判据一律走 `ComputerShotRule.allowed(bundle:raw:)` ——
-    ///    两处各解析一次就会分叉(一边 trim 空格一边不 trim), 而分叉的表现是"设置页勾着、
-    ///    截图被拒", 零红灯。
-    /// ⚠️ 与上两档同理, 只在启动时读一次 env ⇒ 改了名单必须重启 helper 才生效
-    ///    (App 侧 `ComputerHost.Scope` 已经把 `image` 算进比较, 所以会自动重启)。
-    let imageRaw: String
+    /// ⚠️ 这七个字段原来是本类的七个 `let`：`init` 里从 env 读一次就定死，进程一起就再也不能改。
+    ///    那套设计要付的代价是**改设置必须重启 helper**，而重启又意味着"这一轮 pi 手里是旧
+    ///    socket 路径"（历史上真踩过：`ECONNREFUSED` + 设置页明明勾着）。
+    ///    P1 把 helper 变成**全 App 一份常驻**之后，"每会话一份进程"那条隔离理由也消失了：
+    ///    会话之间的区别现在只体现在**令牌**上，作用域跟着令牌走（见 `SessionTable`）。
+    /// ⚠️ 空作用域仍然等于"全都拒"（`isInScope` / `candidatesInScope` 都先看它空不空）——
+    ///    "空不是全都行"这条纪律**没有变**，变的只是"空"从进程属性变成了会话属性。
+    private let sessions = SessionTable()
 
-    /// 全局档: 允许"认不出元素时按坐标点"(第四档, 2026-11-10)。**缺省 = 关**。
+    /// `cache` / `seqCounter` 的锁（P1 #265：连接并发之后，两个连接会同时碰这两个东西）。
     ///
-    /// ⚠️ 与名单同族: 只在启动时读一次 env ⇒ 改了要重启 helper 才生效
-    ///    (App 侧 `ComputerHost.Scope` 把它算进比较, 所以会自动重启)。
-    /// ⚠️ 它是**全局**的, 不是逐 App 的: 这一档的风险是"用真鼠标点", 与"哪个 App"无关 ——
-    ///    逐 App 的是「可操作」那道门(见 `actBundles`)。
-    let tapEnabled: Bool
+    /// ⚠️ 只护**字典本身**，不护"读一次 + 判 seq + 动手"那一段 —— 那一段归 `lock(for:)`
+    ///    （按目标 App 串行）。两把锁的分工不能混：混了就会用一把全局锁把"不同 App 并行"
+    ///    这件事又收回去，等于白改。
+    private let stateLock = NSLock()
 
-    /// 全局档: 允许"往当前焦点里写一段字"(第五档, 2026-11-10)。**缺省 = 关**。
+    /// 按 bundle 的**执行锁**（P1 #265）：同一个 App 的读/动严格串行，不同 App 互不阻塞。
     ///
-    /// ⚠️ 与 `tap` **分成两个键、两个开关**, 理由在 `ComputerTypeRule` 文件头: 同一类动作
-    ///    (模拟输入)不等于同一件风险(点错看得见, 打进去的字可能被下一拍回车发出去)。
-    /// ⚠️ 同族: 只在启动时读一次 env ⇒ 改了要重启 helper(App 侧 `Scope` 算进比较, 会自动重启)。
-    let typeEnabled: Bool
-
-    /// 全局档: 允许"按一串键"（第六档，2026-11-19）。**缺省 = 关**。
-    ///
-    /// ⚠️ 与 `type` 又是两个键、两个开关：`type` 能把一段字**写**进去，这一档能把选中的东西**删**掉。
-    ///    合成一个开关，用户点"允许模拟键盘"就等于同时授权了"允许删内容"。
-    /// ⚠️ 同族：只在启动时读一次 env ⇒ 改了要重启 helper（App 侧 `Scope` 算进比较，会自动重启）。
-    let keysEnabled: Bool
+    /// ⚠️ 为什么必须按 App 串行而不是全局串行：`seq` 的语义是"这份快照说的是此刻的界面"，
+    ///    而两个连接同时读同一个 App 会互相覆盖 `cache[bundle]` ⇒ 后读的那份把前一份的编号
+    ///    变成"旧快照"，模型看到的是"你手上是第 7 份，最新的是第 8 份"，而它什么都没做错。
+    /// ⚠️ 为什么不能全局串行：那正是老毛病（一条 12 秒的慢读把所有会话堵在 `accept` 上）。
+    ///    实测：企业微信 302 节点的读要 854ms、Safari 大页要几秒 —— 全局锁等于把"N 个会话"
+    ///    退化成"排队用一个助手"。
+    private var bundleLocks: [String: NSLock] = [:]
 
     /// 上一次读的快照 + 编号到元素的表。**按 bundle 存**, 不是全局一个:
     /// 读 Safari 不该让 Finder 的编号失效(同时读两个 App 是常态)。
@@ -99,29 +155,12 @@ final class ComputerServer {
 
     init(path: String) {
         self.path = path
-        let env = ProcessInfo.processInfo.environment
-        self.allowedAncestorPid = env[PeerCheck.peerPidEnvKey].flatMap { pid_t($0) }
-        let raw = env[ComputerServer.allowedBundlesEnvKey] ?? ""
-        self.allowedBundles = Set(raw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
-        let actRaw = env[ComputerServer.actBundlesEnvKey] ?? ""
-        self.actBundles = Set(actRaw.split(separator: ",").map(String.init).filter { !$0.isEmpty })
-        // 批 3c: 画面名单。**缺键与空串等价**(都是一张都不拍) —— 但这个键 App 侧恒设,
-        // 所以"缺键"只会出现在手搓 env 的场景里。
-        self.imageRaw = env[ComputerShotRule.envKey] ?? ""
-        // 批 3b: 只有 App 判定"这一档有人在"才下发 "1"。缺省 = 不装(不是"都装")。
-        self.takeoverWanted = env[HumanInputTap.envKey] == "1"
-        // 第四档: 同样"要就写 1, 不要就删掉"。缺键 = 关(不是"都开")。
-        self.tapEnabled = env[ComputerTapRule.envKey] == "1"
-        // 第五档: 同款"要就写 1, 不要就删掉"。
-        self.typeEnabled = env[ComputerTypeRule.envKey] == "1"
-        // 第六档: 同款。
-        self.keysEnabled = env[ComputerKeysRule.envKey] == "1"
+        // ⚠️ 这里**只**读"进程自己是谁"这一类信息（祖先进程 pid）。作用域**不在这里读** ——
+        //    它随令牌来（见 `SessionTable`）。谁还能连上来仍然由 `PeerCheck` 管，
+        //    那一条没有跟着 P1 变：本机同 uid 进程不该能驱动界面。
+        self.allowedAncestorPid = ProcessInfo.processInfo
+            .environment[PeerCheck.peerPidEnvKey].flatMap { pid_t($0) }
     }
-
-    static let allowedBundlesEnvKey = "MANGOX_COMPUTE_ALLOWED_BUNDLES"
-    /// 操作面的名单。⚠️ 与 App 侧 `PiRpcTransport` 里的同名常量**必须是同一个字符串**
-    /// (跨 target 契约, `run.sh` ③l 扫着)。
-    static let actBundlesEnvKey = "MANGOX_COMPUTE_ACT_BUNDLES"
 
     // MARK: - 生命周期
 
@@ -154,24 +193,38 @@ final class ComputerServer {
         chmod(path, 0o600)
 
         installTerminationCleanup()
-        // 批 3b: 人类接管的监听**只在 App 说"这一档有人在"时才装**。
-        // 装不上照常服务 —— 它是一条"让路"的判据, 不是功能前提; 但 act 回执会如实说这一半没有
-        // (见 `takeoverCaveat`)。放进 serve() 而不是 init: 它要起线程 + run loop, 不该在 init 里做。
-        if takeoverWanted {
-            let ok = HumanInputTap.shared.start()
-            print("mangox-compute takeover: \(ok ? "on" : "unavailable")")
-        }
+        // ⚠️ 人类接管的监听**不在这里装**了（P1）：它现在是**逐会话**的事（`session_open` 里
+        //    `scope.takeover` 为真才装），因为 helper 常驻、而 `takeover` 取的是会话档位 ——
+        //    一个全自动会话与一个每步确认的会话共用这一个进程。
+        //    装一次就**不会卸**（事件监听没有"卸掉"这条干净的路），所以它只会被"升上来"：
+        //    装过之后所有会话都有这道判据。方向上是**更保守**的那一侧（人多动了就拒），
+        //    但它确实与"全自动档不需要让路"这个意图不同 —— 写在 `session_open` 的回执里。
         print("mangox-compute listening: \(path)")
         fflush(stdout)
 
         while true {
             let fd = accept(listenFd, nil, nil)
             if fd < 0 {
-                if errno == EINTR { continue }
+                // `EINTR` 只是"被信号打断"，别的错误（EMFILE / ECONNABORTED）重试也没坏处。
                 continue
             }
-            handleConnection(fd)
-            close(fd)
+            // ⚠️ **一条连接一条线程**（P1 #265，2026-12-12）。原来这里是 `handleConnection(fd)`
+            //    同步调用 ⇒ 一次 12 秒的慢读把**所有会话**堵在 `accept` 上：团队模式下
+            //    A 会话在读企业微信，B 会话连"点一下按钮"都要排在它后面。
+            //    隔离粒度从"进程"降到"连接"，进程因此可以只留一份（TCC 只授权一次）。
+            // ⚠️ 用 `Thread` 而不是 `DispatchQueue.async`: 后者是 `@Sendable` 闭包，
+            //    而本类不是 `Sendable` —— 现在（Swift 5 模式）不报，但哪天打开严格并发就是
+            //    一片告警，而告警在本项目是硬门。`Thread` 的闭包没有这条限制。
+            // ⚠️ 线程是**一次性**的（读完这条连接就退），不建池：会话数是个位数，
+            //    而池会引入"陈旧线程持有状态"这一类新问题。
+            let worker = Thread {
+                self.handleConnection(fd)
+                close(fd)
+            }
+            worker.name = "mangox.compute.conn"
+            // 512KB 是实测够用的量（`HumanInputTap` 那条线程同款）：默认 8MB × N 连接太浪费。
+            worker.stackSize = 512 * 1024
+            worker.start()
         }
     }
 
@@ -225,6 +278,13 @@ final class ComputerServer {
             // 不回话、不打日志里的路径: 未知来源连上来时, 沉默就是最好的回执。
             return
         }
+        // ⚠️ 这一条是 **P1 补的第二个判据**（2026-12-11 review）。
+        //    `PeerCheck` 只要求"是 App 或它的后代" —— 而**后代能自己发 `session_open`**:
+        //    模型跑一行 `nc -U $MANGOX_COMPUTE_SOCK` 就能给自己签一份"用户从没勾过"的
+        //    全权作用域（读 1Password、拍它的像素、按它的按钮），完全绕开设置页与审批卡。
+        //    P1 之前不可能: 作用域是 App 写进 env 的, 后代只能用它、不能改它。
+        //    ⇒ 签发/撤销作用域**只认 App 自己那一个进程**；用作用域（read/act/...）仍欢迎后代。
+        let signerIsApp = PeerCheck.peerPid(of: fd) == allowedAncestorPid
 
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
@@ -235,16 +295,69 @@ final class ComputerServer {
             while let idx = buffer.firstIndex(of: 0x0A) {
                 let line = String(decoding: buffer.prefix(upTo: idx), as: UTF8.self)
                 buffer.removeSubrange(...idx)
-                let req = ComputerFraming.decode(line)
                 let response: ComputerResponse
-                if let req {
-                    response = handle(req)
+                if let envelope = ComputerFraming.decode(line) {
+                    response = dispatch(envelope, signerIsApp: signerIsApp)
                 } else {
                     response = .failure("读不懂这一行(协议不匹配)。")
                 }
                 let out = ComputerFraming.encode(response)
                 writeAll(fd: fd, bytes: out)
             }
+        }
+    }
+
+    /// 信封 → 作用域 → 干活的。**这一层是 P1 的安全边界**。
+    ///
+    /// ⚠️ 令牌取不到作用域就**一律拒**，永不回落到某个全局作用域:
+    ///    helper 常驻之后，"哪个进程在跟它说话"已经推不出"它该看到什么"了
+    ///    （同一个 App 的所有会话都从这一条 socket 进来）。唯一的答案在登记表里。
+    /// ⚠️ `session_open` / `session_close` 不走**作用域**检查 —— 它们**就是**在改那张表。
+    ///    但它们走**来源**检查: 只有 App 自己（peer pid == `allowedAncestorPid`）能签发/撤销。
+    private func dispatch(_ envelope: ComputerEnvelope,
+                          signerIsApp: Bool) -> ComputerResponse {
+        switch envelope.request {
+        case .sessionOpen(let scope):
+            guard signerIsApp else {
+                return .failure("作用域只能由 MangoX 自己签发 ⇒ 这次没登记。"
+                                + "(这条请求来自它的子孙进程, 不是它本身。)")
+            }
+            guard sessions.open(token: envelope.session, scope: scope) else {
+                // 两种情况都归这一句：令牌是空的（App 侧漏了 env）或表满了（漏了 close）。
+                // ⚠️ 回执要说清是**哪一半**坏了，否则排查时只能看到"没登记"三个字。
+                let why = envelope.session.trimmingCharacters(in: .whitespaces).isEmpty
+                    ? "没带会话令牌 ⇒ 作用域没登记。"
+                    : "在册会话已满(\(ComputerSessionRegistry.maxSessions) 个) ⇒ 这次不登记，"
+                        + "先看看有没有会话收尾时漏了 session_close。"
+                return .failure(why)
+            }
+            // 接管检查：**装了就不卸**（见 `serve()` 里那段）。装不上照常放行 ——
+            // 它是"让路"的判据，不是功能前提，而 `takeoverCaveat` 会在每份 act 回执里说清。
+            if scope.takeover {
+                _ = HumanInputTap.shared.start()
+            }
+            return .success(text: "作用域已登记（读 \(scope.read.count) 个 / 动 \(scope.act.count) 个 / "
+                            + "截图 \(scope.image.count) 个）。")
+
+        case .sessionClose:
+            // ⚠️ 撤销也认来源: 否则一个后代进程能把**别人的**会话令牌撤掉（等于替人断线,
+            //    而回执里一个字都不会提）。注销是幂等的, 这个 guard 只管"谁有权动这张表"。
+            guard signerIsApp else {
+                return .failure("作用域只能由 MangoX 自己撤销 ⇒ 这条没执行。")
+            }
+            sessions.close(token: envelope.session)
+            return .success(text: "会话已注销。")
+
+        default:
+            guard let scope = sessions.scope(token: envelope.session) else {
+                // ⚠️ 这一句要**告诉对面怎么办**：真没登记时（比如 App 刚起、登记还在路上）
+                //    重发一次是对的；而令牌是空的时候重发一百次也没用。
+                return .failure("这个会话没有登记过电脑操作作用域 ⇒ 什么都不做。"
+                                + (envelope.session.isEmpty
+                                   ? "(这一条请求根本没带令牌。)"
+                                   : "(如果刚开这个会话，稍等一下再试一次同一个调用。)"))
+            }
+            return handle(envelope.request, session: scope)
         }
     }
 
@@ -267,7 +380,7 @@ final class ComputerServer {
 
     // MARK: - 分发
 
-    func handle(_ request: ComputerRequest) -> ComputerResponse {
+    func handle(_ request: ComputerRequest, session: ComputerSessionScope) -> ComputerResponse {
         switch request {
         case .ping:
             // 屏幕录制是**另一份 TCC**(批 3c): 辅助功能给了不等于能截图, 两者互不覆盖。
@@ -275,23 +388,29 @@ final class ComputerServer {
             return .pong(trusted: AXIsProcessTrusted(),
                          screenRecording: ComputerShot.screenRecordingGranted())
 
-        case .read(let app, let includeImage, let scope):
+        case .read(let app, let includeImage, let imageScope, let from):
             guard AXIsProcessTrusted() else {
                 return .failure("辅助功能权限还没授予 ⇒ 读不到界面。请在 系统设置 › 隐私与安全性 › 辅助功能 里勾上 MangoX。")
             }
-            let candidates = candidatesInScope()
+            let candidates = candidatesInScope(session)
             guard !candidates.isEmpty else {
-                return .failure(emptyScopeNote(verb: "读"))
+                return .failure(emptyScopeNote(session, verb: "读"))
             }
-            let target = resolve(query: app, in: candidates)
+            let target = resolve(query: app, in: candidates, session: session)
             guard let t = target else {
                 // ⚠️ 回执**必须带上"能读哪些"**: 模型不知道作用域, 只说"不在作用域内"会让它
                 // 一个个 App 试过去(每次一轮往返, 而且它可能会猜 bundle id)。
-                return .failure(refusal(query: app, available: candidates, verb: "读"))
+                return .failure(refusal(session, query: app, available: candidates, verb: "读"))
             }
-            guard isInScope(pid: t.pid) else {
+            guard isInScope(pid: t.pid, session: session) else {
                 return .failure("「\(t.name)」不在开放名单里 ⇒ 我不读它。")
             }
+            // ⚠️ 同一个 App 的读**严格串行**（P1 #265）：两个会话同时读同一个 App 时，
+            //    后读的那份会把先读的编号变成"旧快照"，而模型什么都没做错。
+            //    读不同 App 的两条连接不受影响（锁按 bundle 分）。
+            let bundleLock = lock(for: t.bundle)
+            bundleLock.lock()
+            defer { bundleLock.unlock() }
             let readStarted = Date()
             guard var trees = AXAdapter.frontWindowTree(pid: t.pid) else {
                 return .failure("读不到「\(t.name)」的窗口树(它可能没有窗口, 或者 AX 树太薄)。")
@@ -356,33 +475,47 @@ final class ComputerServer {
             // （实测 GitHub 仓库页 1598 行，正文在 1000 行开外）⇒ 见 `AXSnapshot.renderLineLimit`。
             // 两处出口必须用**同一个**值，否则「有没有可读控件」这一支会给出另一份行数。
             let lineLimit = AXSnapshot.renderLineLimit(for: t.bundle)
+            // P2: 翻页时那两句「第一次读到的是外壳 / 重读救回来了」只留在**第一页** ——
+            //    第 2 页是同一棵树切出来的一段, 拿这些话去描述它只会让模型以为换了份快照。
+            // ⚠️ 但 `partialNote` **每一页都要留**: 它说的是"这棵树本身没读完"(超时 / 节点上限)。
+            //    少了它, 第 N 页那句「已到末尾」就会替一棵残缺的树担保"你看全了"——
+            //    而那正是最坏的一种谎: 模型据此报告"这个列表就这么多"。
+            let pagePrefix = partialNote + (from > 1 ? "" : rereadNote)
             if AXSnapshot.lacksReadableControls(root: tree) {
-                return finishRead(text: withSeq(partialNote + rereadNote
+                return finishRead(text: withSeq(pagePrefix
                                                 + lackOfControlsNote(app: t.name, nodes: snap.rows.count)
-                                                + "\n\n" + snap.rendered(limit: lineLimit), seq),
+                                                + "\n\n" + snap.rendered(from: from, limit: lineLimit),
+                                                seq),
                                   seq: seq, bundle: t.bundle, pid: t.pid,
-                                  root: tree, includeImage: includeImage, scope: scope)
+                                  root: tree, includeImage: includeImage, scope: imageScope,
+                                  session: session)
             }
-            return finishRead(text: withSeq(partialNote + rereadNote + shellNote
-                                            + snap.rendered(limit: lineLimit), seq), seq: seq,
-                              bundle: t.bundle, pid: t.pid, root: tree,
-                              includeImage: includeImage, scope: scope)
+            return finishRead(text: withSeq(pagePrefix + (from > 1 ? "" : shellNote)
+                                            + snap.rendered(from: from, limit: lineLimit), seq),
+                              seq: seq, bundle: t.bundle, pid: t.pid, root: tree,
+                              includeImage: includeImage, scope: imageScope,
+                              session: session)
 
         case .act(let app, let opRaw, let index, let seq, let text, let direction, let point):
             return handleAct(app: app, opRaw: opRaw, index: index, seq: seq,
-                             text: text, directionRaw: direction, point: point)
+                             text: text, directionRaw: direction, point: point, session: session)
 
         case .open(let app, let url):
-            return handleOpen(app: app, url: url)
+            return handleOpen(app: app, url: url, session: session)
 
         case .tap(let app, let point, let seq):
-            return handleTap(app: app, point: point, seq: seq)
+            return handleTap(app: app, point: point, seq: seq, session: session)
 
         case .type(let app, let text, let submit, let seq):
-            return handleType(app: app, text: text, submit: submit, seq: seq)
+            return handleType(app: app, text: text, submit: submit, seq: seq, session: session)
 
         case .keys(let app, let raw, let seq):
-            return handleKeys(app: app, rawStrokes: raw, seq: seq)
+            return handleKeys(app: app, rawStrokes: raw, seq: seq, session: session)
+
+        case .sessionOpen, .sessionClose:
+            // `dispatch` 已经把这两条拦在前面了（它们改的是登记表本身，不走作用域检查）。
+            // 走到这里说明分发层被改坏了 —— 如实说，别默默当成 ping。
+            return .failure("这一条是登记用的 op，不该走到分发这一层。")
         }
     }
 
@@ -395,9 +528,10 @@ final class ComputerServer {
     ///      "没有屏幕录制权限"要去系统设置, 这两条都不是重试能解的。
     private func finishRead(text: String, seq: Int, bundle: String, pid: pid_t,
                             root: AXNode, includeImage: Bool,
-                            scope: ComputerShotRule.ImageScope) -> ComputerResponse {
+                            scope: ComputerShotRule.ImageScope,
+                            session: ComputerSessionScope) -> ComputerResponse {
         guard includeImage else { return .success(text: text, seq: seq) }
-        guard ComputerShotRule.allowed(bundle: bundle, raw: imageRaw) else {
+        guard ComputerShotRule.allowed(bundle: bundle, raw: session.imageRaw) else {
             return .success(text: text + "\n\n（这个 App 没开「视觉」⇒ 这次没有截图。"
                             + "要图的话请在 设置 › 集成 › 电脑操作 里给它勾上「视觉」, 默认是关的。）",
                             seq: seq)
@@ -437,13 +571,13 @@ final class ComputerServer {
                 ? "与画面 1:1"
                 : "画面是 \(f.w)×\(f.h) 逻辑点(大窗长边封顶 1536 ⇒ 图被等比缩小过)"
             note += "; 画面左上角在屏幕 (\(f.x),\(f.y))。"
-            note += tapEnabled
+            note += session.tap
                 ? (oneToOne ? "要按图上的位置点: 屏幕坐标 = 画面左上角 + 图内像素, 用 computer_tap。"
                             : "要按图上的位置点: 屏幕坐标 = 画面左上角 + 图内像素 × (画面宽 ÷ 图宽), 用 computer_tap。")
                 : "要按图上的位置点, 得先在 设置 › 集成 › 电脑操作 里打开「按坐标点击」那一档。"
             note += "）"
             // 图**真的出成功了**才记这一笔: ⑫ 只认"手里有哪种图", 不是"要过图"。
-            if var c = cache[bundle] { c.imageScope = scope; cache[bundle] = c }
+            setCached(bundle) { c in c.imageScope = scope }
             return .success(text: text + "\n\n" + note,
                             seq: seq,
                             image: ComputerImage(mimeType: "image/png",
@@ -466,13 +600,51 @@ final class ComputerServer {
                           name: String,
                           trees: AXAdapter.Trees,
                           snapshot: AXSnapshot) -> Int {
+        // ⚠️ 窗口号在**锁外面**算（P1 #265）：它要问一次 WindowServer，锁里只该放"改字典"那两行。
+        //    锁里做重活 = 把"不同 App 并行"又收回成串行。
+        let number = Self.windowNumber(pid: pid, frame: snapshot.windowFrame)
+        stateLock.lock()
+        defer { stateLock.unlock() }
         seqCounter += 1
         cache[bundle] = Cached(pid: pid, name: name, seq: seqCounter, snapshot: snapshot,
                                trees: trees,
                                // 窗口号**只在读的时候认一次**: 认它要靠"几何对得上"去窗口表里
                                // 找, 而读的那一刻是唯一确定"这份快照说的是哪个窗口"的时刻。
-                               windowNumber: Self.windowNumber(pid: pid, frame: snapshot.windowFrame))
+                               windowNumber: number)
         return seqCounter
+    }
+
+    /// 取某个 App 的快照缓存（加锁）。
+    ///
+    /// ⚠️ 走这一个口子而不是直接读字典：`cache` 是**所有 App 共用的一本字典**，而连接现在是
+    ///    并发的 —— 直接读会在别人写的时候撞上（Swift 的 Dictionary 不是线程安全的）。
+    ///    而"按 App 串行"那把锁管不到字典本身（不同 bundle 的写者持有的是不同的锁）。
+    private func cached(_ bundle: String) -> Cached? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return cache[bundle]
+    }
+
+    /// 改缓存里**已经有的那一份**（加锁）。没有就什么都不做。
+    private func setCached(_ bundle: String, _ change: (inout Cached) -> Void) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard var c = cache[bundle] else { return }
+        change(&c)
+        cache[bundle] = c
+    }
+
+    /// 按 bundle 的**执行锁**（懒建）。
+    ///
+    /// ⚠️ `lock(for:)` 自己只短暂拿一下 `stateLock` 去取/建那把锁，**返回前就放开**
+    ///    ⇒ 调用方随后锁住的是 bundle 锁，两把锁不会嵌套（嵌套就是死锁的入场券）。
+    private func lock(for bundle: String) -> NSLock {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if let l = bundleLocks[bundle] { return l }
+        let l = NSLock()
+        bundleLocks[bundle] = l
+        return l
     }
 
     /// 把某个 App 的快照**作废**: 换一个新序号并丢掉缓存。
@@ -484,6 +656,8 @@ final class ComputerServer {
     /// ⚠️ 清缓存而不是只换号: 换了号但缓存里还留着旧快照的话, 下一次 `tap` / `type`
     ///    的 `seq == cached.seq` 会拿**新号**去比**旧快照**, 看着像"你已经重读过了"。
     private func invalidateSnapshot(bundle: String) -> Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         seqCounter += 1
         cache[bundle] = nil
         return seqCounter
@@ -547,11 +721,6 @@ final class ComputerServer {
 
     // MARK: - 人类接管 (批 3b)
 
-    /// 这一轮要不要装"人在动键鼠"的监听 —— **由 App 按档位决定**
-    /// (`ApprovalMode.expectsHumanAtKeyboard`), 只经 env 下发一次。
-    /// helper 不自己猜档位: 它连"这一轮有没有人在"都看不见。
-    private let takeoverWanted: Bool
-
     /// 人刚动过键鼠 ⇒ 一句拒绝(`nil` = 可以做)。判据本身在 `ComputerTakeover`(纯函数, 能断言)。
     private func takeoverRefusal() -> String? {
         ComputerTakeover.refusal(lastHumanInputAt: HumanInputTap.shared.lastHumanInputAt,
@@ -566,8 +735,12 @@ final class ComputerServer {
     ///    (界面照常动), 所以每一份回执都带, 不是"提醒一次"。
     /// ⚠️ 键盘那一句同族: 缺「输入监控」权限时 tap 照样装上、鼠标照样看得见, 只有键盘是空的
     ///    ⇒ 不查就写"你一动键鼠我就让路", 是替系统许诺一件它没做到的事。
-    private func takeoverCaveat() -> String? {
-        guard takeoverWanted else { return nil }
+    /// ⚠️ 现在"要不要让路"是**逐会话**的（`scope.takeover`），不再是进程属性（P1）：
+    ///    同一个 helper 既服务"每步确认"的会话也服务"全自动"的会话。监听装上是单向的
+    ///    （见 `serve()` 那段），所以这一句只说"**你这个会话要它，而它现在没有**"——
+    ///    别的会话要不要，与这份回执无关。
+    private func takeoverCaveat(_ session: ComputerSessionScope) -> String? {
+        guard session.takeover else { return nil }
         guard HumanInputTap.shared.isInstalled else {
             return "\n— ⚠️ 接管检测没装上(系统不让建事件监听): 你在键鼠上做什么, 我感知不到。"
                 + "要我停下, 直接说。"
@@ -584,7 +757,8 @@ final class ComputerServer {
     /// ⚠️ 它**不经过** `ComputerActGuard`: 那九条判据的输入是"元素"(角色 / 子动作 / 可写),
     ///    而这一档恰恰没有元素。想"复用一下"就等于用一群拿不到输入的判据去背书 ——
     ///    它们要么恒真(全放行), 要么恒假(全拒), 两种都比没有更糟。
-    private func handleTap(app: String, point: ComputerPoint?, seq: Int) -> ComputerResponse {
+    private func handleTap(app: String, point: ComputerPoint?, seq: Int,
+                           session: ComputerSessionScope) -> ComputerResponse {
         guard AXIsProcessTrusted() else {
             return .failure("辅助功能权限还没授予 ⇒ 动不了界面。"
                             + "请在 系统设置 › 隐私与安全性 › 辅助功能 里勾上 MangoX。")
@@ -593,14 +767,18 @@ final class ComputerServer {
             return .failure("要按坐标点, 得给坐标(屏幕上那个点) ⇒ 没点。"
                             + "坐标是全局屏幕坐标、左上原点: 图里那个位置 + 窗口左上角。")
         }
-        let candidates = candidatesInScope()
+        let candidates = candidatesInScope(session)
         guard !candidates.isEmpty else {
-            return .failure(emptyScopeNote(verb: "点"))
+            return .failure(emptyScopeNote(session, verb: "点"))
         }
-        guard let t = resolve(query: app, in: candidates) else {
-            return .failure(refusal(query: app, available: candidates, verb: "点"))
+        guard let t = resolve(query: app, in: candidates, session: session) else {
+            return .failure(refusal(session, query: app, available: candidates, verb: "点"))
         }
-        guard let cached = cache[t.bundle] else {
+        // ⚠️ 按 App 串行（P1 #265）：这一档动的是**真光标**，两个会话同时点就是两只手抢一只鼠标。
+        let bundleLock = lock(for: t.bundle)
+        bundleLock.lock()
+        defer { bundleLock.unlock() }
+        guard let cached = cached(t.bundle) else {
             return .failure("还没读过「\(t.name)」⇒ 我不知道窗口在哪, 也就判不了 \(point.short) "
                             + "是在点哪儿 ⇒ 没点。先 computer_read 一次。")
         }
@@ -621,8 +799,8 @@ final class ComputerServer {
         let top = Self.topWindow(at: cg)
         let under = AXAdapter.text(at: cg)
         let facts = ComputerTapRule.Facts(
-            tapEnabled: tapEnabled,
-            appActable: actBundles.contains(t.bundle),
+            tapEnabled: session.tap,
+            appActable: session.actSet.contains(t.bundle),
             appName: t.name,
             snapshotPid: cached.pid,
             currentPid: t.pid,
@@ -706,19 +884,25 @@ final class ComputerServer {
     /// ⚠️ 它同样**不经过** `ComputerActGuard`: 这一档没有元素, 那九条判据拿不到输入。
     /// ⚠️ 它**不要坐标、也不判窗口几何**: 键落进的是"当前焦点", 不是某个位置。所以要判的是
     ///    **焦点归谁** —— 同进程 + 前台 + 人没在打字; 窗口挪没挪与它无关。
-    private func handleType(app: String, text: String, submit: Bool, seq: Int) -> ComputerResponse {
+    private func handleType(app: String, text: String, submit: Bool, seq: Int,
+                            session: ComputerSessionScope) -> ComputerResponse {
         guard AXIsProcessTrusted() else {
             return .failure("辅助功能权限还没授予 ⇒ 打不了字。"
                             + "请在 系统设置 › 隐私与安全性 › 辅助功能 里勾上 MangoX。")
         }
-        let candidates = candidatesInScope()
+        let candidates = candidatesInScope(session)
         guard !candidates.isEmpty else {
-            return .failure(emptyScopeNote(verb: "写"))
+            return .failure(emptyScopeNote(session, verb: "写"))
         }
-        guard let t = resolve(query: app, in: candidates) else {
-            return .failure(refusal(query: app, available: candidates, verb: "写"))
+        guard let t = resolve(query: app, in: candidates, session: session) else {
+            return .failure(refusal(session, query: app, available: candidates, verb: "写"))
         }
-        guard let cached = cache[t.bundle] else {
+        // ⚠️ 按 App 串行（P1 #265）：这一档往"当前焦点"里写字，两条连接同时打就是两段字
+        //    混在一起，而回执各自都说"写了 N 个字"。
+        let bundleLock = lock(for: t.bundle)
+        bundleLock.lock()
+        defer { bundleLock.unlock() }
+        guard let cached = cached(t.bundle) else {
             return .failure("还没读过「\(t.name)」⇒ 我不知道此刻焦点该在谁那儿 ⇒ 没写。"
                             + "先 computer_read 一次。")
         }
@@ -741,8 +925,8 @@ final class ComputerServer {
         //    既不假装判过, 也不因为读不到就把整档关死 —— 后者会让微信那条唯一的路消失。
         let focused = AXAdapter.focusedRole(pid: t.pid)
         let facts = ComputerTypeRule.Facts(
-            typeEnabled: typeEnabled,
-            appActable: actBundles.contains(t.bundle),
+            typeEnabled: session.type,
+            appActable: session.actSet.contains(t.bundle),
             appName: t.name,
             snapshotPid: cached.pid,
             currentPid: t.pid,
@@ -880,16 +1064,22 @@ final class ComputerServer {
     ///
     /// ⚠️ 与 `handleType` 同形不同门：不要坐标、不判窗口几何（键落进"当前焦点"），
     ///    但要判**焦点归谁** —— 而且**危险键在焦点读不到时是拒，不是放行**（见 `ComputerKeysRule`）。
-    private func handleKeys(app: String, rawStrokes: [String], seq: Int) -> ComputerResponse {
+    private func handleKeys(app: String, rawStrokes: [String], seq: Int,
+                            session: ComputerSessionScope) -> ComputerResponse {
         guard AXIsProcessTrusted() else {
             return .failure("辅助功能权限还没授予 ⇒ 按不了键。"
                             + "请在 系统设置 › 隐私与安全性 › 辅助功能 里勾上 MangoX。")
         }
-        let candidates = candidatesInScope()
-        guard !candidates.isEmpty else { return .failure(emptyScopeNote(verb: "按")) }
-        guard let t = resolve(query: app, in: candidates) else {
-            return .failure(refusal(query: app, available: candidates, verb: "按"))
+        let candidates = candidatesInScope(session)
+        guard !candidates.isEmpty else { return .failure(emptyScopeNote(session, verb: "按")) }
+        guard let t = resolve(query: app, in: candidates, session: session) else {
+            return .failure(refusal(session, query: app, available: candidates, verb: "按"))
         }
+        // ⚠️ 按 App 串行（P1 #265）：这一档能删内容 —— 两条连接交替按 `⌘A` / `delete`，
+        //    结果取决于谁先到，而两边回执都写着"按了一下"。
+        let bundleLock = lock(for: t.bundle)
+        bundleLock.lock()
+        defer { bundleLock.unlock() }
         // 键名解析放在**取事实之前**：写错了键名不该先付一次读焦点的 AX 往返。
         var strokes: [ComputerKeyStroke] = []
         for raw in rawStrokes {
@@ -906,7 +1096,7 @@ final class ComputerServer {
             }
             strokes.append(s)
         }
-        guard let cached = cache[t.bundle] else {
+        guard let cached = cached(t.bundle) else {
             return .failure("还没读过「\(t.name)」⇒ 我不知道此刻焦点该在谁那儿 ⇒ 没按。"
                             + "先 computer_read 一次。")
         }
@@ -926,8 +1116,8 @@ final class ComputerServer {
         let focused: String? = strokes.contains { $0.safety == .destructive }
             ? AXAdapter.focusedRole(pid: t.pid) : nil
         let facts = ComputerKeysRule.Facts(
-            keysEnabled: keysEnabled,
-            appActable: actBundles.contains(t.bundle),
+            keysEnabled: session.keys,
+            appActable: session.actSet.contains(t.bundle),
             appName: t.name,
             // 0.3.5: 白名单按 bundle 查 —— 不传这个字段，`⌘+字母` 永远命中不到任何一条
             // （`allowed.isEmpty` ⇒ 一律拒），而**编译不会报错**（它有默认值 `nil`）。
@@ -1065,22 +1255,22 @@ final class ComputerServer {
     /// act 的入口: **先让路, 再干活, 最后补一句能力缺口**。
     private func handleAct(app: String, opRaw: String, index: Int, seq: Int,
                            text: String, directionRaw: String,
-                           point: ComputerPoint?) -> ComputerResponse {
+                           point: ComputerPoint?, session: ComputerSessionScope) -> ComputerResponse {
         // ⚠️ 这一步**排在最前**: 人手在键鼠上时, 后面的判据跑不跑都没有意义 ——
         //    而"人刚动过"是会过期的事实, 晚一步判就等于没判。
         if let why = takeoverRefusal() { return .failure(why) }
         let r = performAct(app: app, opRaw: opRaw, index: index, seq: seq,
-                           text: text, directionRaw: directionRaw, point: point)
+                           text: text, directionRaw: directionRaw, point: point, session: session)
         // ⚠️ 只往**成功**的回执上补: 失败回执已经在说"没动", 再叠一句能力缺口会把人带向
         //    "是因为这个才没动" —— 而它不是原因。
-        guard r.ok, let caveat = takeoverCaveat() else { return r }
+        guard r.ok, let caveat = takeoverCaveat(session) else { return r }
         return ComputerResponse(ok: true, text: (r.text ?? "") + caveat,
                                 error: nil, trusted: nil, screenRecording: nil, seq: r.seq)
     }
 
     private func performAct(app: String, opRaw: String, index: Int, seq: Int,
                             text: String, directionRaw: String,
-                            point: ComputerPoint?) -> ComputerResponse {
+                            point: ComputerPoint?, session: ComputerSessionScope) -> ComputerResponse {
         guard AXIsProcessTrusted() else {
             return .failure("辅助功能权限还没授予 ⇒ 动不了界面。请在 系统设置 › 隐私与安全性 › 辅助功能 里勾上 MangoX。")
         }
@@ -1099,16 +1289,22 @@ final class ComputerServer {
         // ⚠️ 方向解析失败**不在 helper 填默认值**: 判据那边要把"没说往哪滚"与"滚不动"分开说
         //    (前者重发一次就好, 后者得换节点或换 App)。空串 ⇒ nil ⇒ 判据里那条 `guard` 拒。
         let direction = ComputerScrollDirection.parse(directionRaw)
-        let candidates = candidatesInScope()
+        let candidates = candidatesInScope(session)
         guard !candidates.isEmpty else {
-            return .failure(emptyScopeNote(verb: "动"))
+            return .failure(emptyScopeNote(session, verb: "动"))
         }
-        guard let t = resolve(query: app, in: candidates) else {
-            return .failure(refusal(query: app, available: candidates, verb: "动"))
+        guard let t = resolve(query: app, in: candidates, session: session) else {
+            return .failure(refusal(session, query: app, available: candidates, verb: "动"))
         }
+        // ⚠️ 按 App 串行（P1 #265）：从"判 seq"到"按下去"这中间，另一个会话的一次读
+        //    就能让这份快照作废 —— 而这里若不加锁，判完再动之间的那段时间是敞开的。
+        //    锁的粒度是 App（不是全局）：读 Safari 与动计算器互不相干。
+        let bundleLock = lock(for: t.bundle)
+        bundleLock.lock()
+        defer { bundleLock.unlock() }
         // ⚠️ 没读过就动 = 没有编号可依据。回执要说清"先读一次", 而不是"内部错误" ——
         //    模型看到后一种只会重试同一个动作。
-        guard let cached = cache[t.bundle] else {
+        guard let cached = cached(t.bundle) else {
             return .failure("还没读过「\(t.name)」⇒ 没有可用的编号, 我什么都不动。先 computer_read 一次。")
         }
         // App 重启过 ⇒ pid 变了 ⇒ 上次那张表指向的元素已经不在了。
@@ -1187,8 +1383,8 @@ final class ComputerServer {
 
         let scope = ComputerActScope(bundle: t.bundle,
                                      appName: t.name,
-                                     readBundles: allowedBundles,
-                                     actBundles: actBundles,
+                                     readBundles: session.readSet,
+                                     actBundles: session.actSet,
                                      requestSeq: seq,
                                      currentSeq: cached.seq,
                                      rowCount: cached.snapshot.rows.count)
@@ -1397,10 +1593,10 @@ final class ComputerServer {
                            headline: String) -> ComputerResponse {
         guard let trees = AXAdapter.frontWindowTree(pid: pid) else {
             // 动作之后窗口没了(点了个"关闭"之类) —— 这**不是**故障, 要说成结果。
-            seqCounter += 1
-            cache[bundle] = nil
+            // ⚠️ 换号 + 清缓存走 `invalidateSnapshot`：它与这里要做的是同一件事，
+            //    而且只有那一处知道要在锁里改（P1 #265）。
             return .success(text: headline + "\n— 之后读不到「\(name)」的窗口了(窗口可能被关掉了)。",
-                            seq: seqCounter)
+                            seq: invalidateSnapshot(bundle: bundle))
         }
         let snap = AXSnapshot.build(root: trees.root,
                                     appName: bundle,
@@ -1432,8 +1628,9 @@ final class ComputerServer {
     ///    要做的事毫无关系 (§04 那条"回执不许比事实说得多"的同族)。
     ///
     /// ⚠️ **为什么"打开"归读面管**: 它不动 App 里的任何东西, 与"在 Dock 上点一下图标"同一件事;
-    ///    进去之后能做什么, 仍然由操作面那道门管(`actBundles`)。两件事两道门。
-    private func handleOpen(app: String, url urlRaw: String) -> ComputerResponse {
+    ///    进去之后能做什么, 仍然由操作面那道门管(`session.actSet`)。两件事两道门。
+    private func handleOpen(app: String, url urlRaw: String,
+                            session: ComputerSessionScope) -> ComputerResponse {
         let q = app.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else {
             // "打开当前前台" 是同义反复。不猜一个填进来 —— 猜错就是"悄悄打开了别人"。
@@ -1455,9 +1652,10 @@ final class ComputerServer {
         case .ok, .empty:
             break
         }
-        let installed = installedInScope()
+        let installed = installedInScope(session)
         // 三条分支的**判据**在 `ComputerTarget.openPlan`(纯函数, 冒烟能断言); 这里只执行。
-        switch ComputerTarget.openPlan(query: q, installed: installed, running: runningApps()) {
+        switch ComputerTarget.openPlan(query: q, installed: installed,
+                                       running: runningApps(session)) {
         case .notInScope:
             let names = installed.map { label(bundle: $0.bundle, running: installed) }
                 .joined(separator: " / ")
@@ -1575,8 +1773,8 @@ final class ComputerServer {
     ///    而且失败回执里会泄出"本机正跑着哪些 App"这类与本次任务无关的信息。
     ///
     /// ⚠️ 取"谁在跑"那一行不许换回 `NSWorkspace.shared.runningApplications` —— 见 `runningApp`。
-    func candidatesInScope() -> [ComputerTarget.Candidate] {
-        ComputerTarget.candidates(inScope: allowedBundles, running: runningApps())
+    func candidatesInScope(_ session: ComputerSessionScope) -> [ComputerTarget.Candidate] {
+        ComputerTarget.candidates(inScope: session.readSet, running: runningApps(session))
     }
 
     /// 某个 bundle **此刻在跑的那个进程**(没有就 nil)。**每次现问系统。**
@@ -1596,8 +1794,13 @@ final class ComputerServer {
     }
 
     /// 名单里**在跑**的那一份(判据只认 bundle/name/pid 三样 ⇒ 交给 `mangox/Models` 的纯函数)。
-    func runningApps() -> [ComputerTarget.Running] {
-        allowedBundles.sorted().compactMap { bundle in
+    func runningApps(_ session: ComputerSessionScope) -> [ComputerTarget.Running] {
+        runningApps(for: session.read.sorted())
+    }
+
+    /// 同上的**指定名单版**（`open` 要的是更宽的那一档，见 `installedInScope`）。
+    private func runningApps(for bundles: [String]) -> [ComputerTarget.Running] {
+        bundles.compactMap { bundle in
             guard let app = runningApp(bundle) else { return nil }
             return ComputerTarget.Running(bundle: bundle,
                                           name: app.localizedName
@@ -1612,8 +1815,8 @@ final class ComputerServer {
     /// ① 名单里 `isActive` 的那个最准 —— 那是系统标的"活动 App"(实测不冻结);
     /// ② 名单里一个都不 active ⇒ 前台是个**没开放**的 App, 这时候要的只是"它是谁",
     ///    从 WindowServer 最前面的普通窗口(layer 0)反查 owner 就够了(不需要屏幕录制权限)。
-    private func frontmost() -> (bundle: String, name: String)? {
-        for c in candidatesInScope() {
+    private func frontmost(_ session: ComputerSessionScope) -> (bundle: String, name: String)? {
+        for c in candidatesInScope(session) {
             if let app = NSRunningApplication.runningApplications(withBundleIdentifier: c.bundle)
                 .first(where: { $0.processIdentifier == c.pid && $0.isActive }) {
                 return (c.bundle, app.localizedName ?? c.name)
@@ -1638,9 +1841,13 @@ final class ComputerServer {
     /// ⚠️ 为什么不能复用 `candidatesInScope()`: 那个只列**正在跑**的, 而这两件事要解决的
     ///    正是"它没在跑"。名单是用户手勾的几个, 逐个问 LaunchServices 不贵。
     /// ⚠️ 勾了但已经卸掉的 bundle **不列进来**(列了也打不开, 只会让模型多试一次)。
-    func installedInScope() -> [ComputerTarget.Candidate] {
-        let running = candidatesInScope()
-        return allowedBundles.sorted().compactMap { bundle in
+    /// ⚠️ 名单用 `readableOrVisible`（碰面）而不是 `read`：打开一个 App 不动它里面的东西,
+    ///    只勾了「视觉」的人也该能打开它（2026-11-10 的结论, 2026-12-11 review 把这里的名字改成
+    ///    与那句话一致的写法）。
+    func installedInScope(_ session: ComputerSessionScope) -> [ComputerTarget.Candidate] {
+        let list = session.readableOrVisible.sorted()
+        let running = candidatesInScope(session)
+        return list.compactMap { bundle in
             if let live = running.first(where: { $0.bundle == bundle }) { return live }
             guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil else {
                 return nil
@@ -1653,9 +1860,10 @@ final class ComputerServer {
 
     /// 空 query = **当前前台**; 其余交给 `ComputerTarget.pick`(纯函数, 冒烟能断言)。
     private func resolve(query: String,
-                         in candidates: [ComputerTarget.Candidate]) -> ComputerTarget.Candidate? {
+                         in candidates: [ComputerTarget.Candidate],
+                         session: ComputerSessionScope) -> ComputerTarget.Candidate? {
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            guard let front = frontmost() else { return nil }
+            guard let front = frontmost(session) else { return nil }
             return candidates.first { $0.bundle == front.bundle }
         }
         return ComputerTarget.pick(query: query, in: candidates)
@@ -1750,11 +1958,11 @@ final class ComputerServer {
     ///    那个 App 当时没在运行, 而回执说的是"没有开放任何 App。(在设置里勾选)" ——
     ///    他勾了。**同一条回执在"事实"和"下一步"两处都错**, 比不说更糟: 人照着它去设置页,
     ///    看到勾选明明是好的, 于是只剩下"这个功能坏了"。
-    private func emptyScopeNote(verb: String) -> String {
-        guard !allowedBundles.isEmpty else {
+    private func emptyScopeNote(_ session: ComputerSessionScope, verb: String) -> String {
+        guard !session.read.isEmpty else {
             return "没有开放任何 App ⇒ 我不\(verb)界面。(在 设置 › 集成 › 电脑操作 里勾选; 改完下一次对话生效)"
         }
-        let names = allowedBundles.sorted().map { label(bundle: $0, running: []) }
+        let names = session.read.sorted().map { label(bundle: $0, running: []) }
             .joined(separator: " / ")
         return "你开放了「\(names)」, 但它们现在都没在运行 ⇒ 没有可\(verb)的窗口。"
             + "先把 App 打开(或者让我用 computer_open 打开), 再\(verb)。"
@@ -1762,19 +1970,20 @@ final class ComputerServer {
 
     /// 选不中时的人话。⚠️ 三种原因要分开说, 它们的下一步完全不同:
     /// ① 名单空(没勾) / ② **勾了但它没在跑**(打开它就行) / ③ 压根不在名单里(只能换目标或问人)。
-    private func refusal(query: String,
+    private func refusal(_ session: ComputerSessionScope,
+                         query: String,
                          available: [ComputerTarget.Candidate],
                          verb: String) -> String {
         let names = available.map { label(bundle: $0.bundle, running: available) }
             .joined(separator: " / ")
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty, let front = frontmost() {
+        if q.isEmpty, let front = frontmost(session) {
             return "当前前台是「\(front.name)」, 它不在开放名单里 ⇒ 我不\(verb)它。能\(verb)的: \(names)"
         }
         // ⚠️ 这一段是给 boss 那次失败补的: "勾了但没在跑"是最常见的一种, 而且它有**唯一一个**
         //    明确的下一步(打开它)。笼统说成"没在跑, 或者不在名单里", 两个都不是 —— 模型只能
         //    换目标或者去问人, 而它本来只差一次启动。
-        if let installed = ComputerTarget.pick(query: q, in: installedInScope()) {
+        if let installed = ComputerTarget.pick(query: q, in: installedInScope(session)) {
             let who = displayName(bundle: installed.bundle, running: available)
             return "「\(who)」在你开放的名单里, 但它现在没在运行 ⇒ 没有可\(verb)的窗口。"
                 + "先把它打开(或者让我用 computer_open 打开它), 再\(verb)。现在有窗口的: \(names)"
@@ -1804,12 +2013,14 @@ final class ComputerServer {
         return ComputerTarget.lastSegment(of: bundle)
     }
 
-    /// 作用域判据的**这一层**: 只认 bundle id 名单。
+    /// 作用域判据的**这一层**: 只认会话的读面名单。
     ///
-    /// ⚠️ 名单为空 ⇒ 拒。理由同 `PeerCheck`: 空不是"全都行", 空是"没下发"。
+    /// ⚠️ 名单为空 ⇒ 拒。理由同 `PeerCheck`: 空不是"全都行", 空是"没开放"。
+    /// ⚠️ 名单现在**逐会话**（`session.read`）—— 同一个进程里，A 会话勾了 Safari 不代表
+    ///    B 会话能读 Safari。P1 之前这条是进程级的，因为一个进程就一个会话。
     /// 真正的"动作面 / 恒拒判据"在 `mangox/Models` 上的纯函数里(能被冒烟断言)。
-    func isInScope(pid: pid_t) -> Bool {
-        guard !allowedBundles.isEmpty else { return false }
-        return candidatesInScope().contains { $0.pid == pid }
+    func isInScope(pid: pid_t, session: ComputerSessionScope) -> Bool {
+        guard !session.read.isEmpty else { return false }
+        return candidatesInScope(session).contains { $0.pid == pid }
     }
 }

@@ -245,16 +245,16 @@ final class PiRpcTransport: AgentTransport {
     /// 协议侧入口。同 `updateWebSearchKey`: key 变更后需重启引擎才生效。
     func updateDeepSeekWebKey(_ key: String?) { deepSeekWebKey = key }
 
-    /// **一个会话一份**(2026-11-12 boss 拍板)。
+    // ⚠️ computer use 的进程**不归这里管**了（P1, 2026-12-12）: 全 App 一份
+    //    （`ComputerHost.shared`），会话收只**撤令牌**、不收进程。
+    //    当年每个 transport 各持一份的理由（`takeover` 按会话档位 ⇒ 共享会被反复重启）
+    //    现在由"作用域随令牌走"结构性地解决了 —— 见 `ComputerHost` 类型注释那段前情。
+    /// 本 transport 的电脑操作**会话令牌**（P1）。`nil` = 这一份没开电脑操作。
     ///
-    /// ⚠️ 别改成 `ComputerHost.shared`: 试过, 不行。`Scope` 里 `takeover` 取自**每会话**的
-    ///    `approvalMode` ⇒ 两个会话档位不同就互相把对方的 helper 重启掉, 而 socket 路径每次
-    ///    spawn 换 UUID ⇒ 先起的那个会话永远连不上(`ECONNREFUSED`)。隔离优先。
-    ///
-    /// ⚠️ 所以这里**必须**在会话结束时 `stop()` —— 原来 `shutdown()` 只拆 pi,
-    ///    helper 一个都不收: 每开一个会话多一个握着辅助功能 + 屏幕录制的子进程
-    ///    (实测有一个跑了 1 小时 33 分), `~/.mangox/` 里的死 socket 越攒越多。
-    private let computerHost = ComputerHost()
+    /// ⚠️ 它是**这一份 transport 的**（不是会话 id）：侧问 / ephemeral 轮可能没有会话 id。
+    ///    `shutdown()` 凭它撤登记 —— 撤不掉的话，helper 里那条作用域会活到 App 退出
+    ///    （而它是**授权**，留着比丢了危险）。
+    private var computerSessionId: String?
 
     /// P21 批 3: 生图的一问一答 socket 服务 —— 与 `computerHost` 同一条纪律：
     /// **一个会话一份**，会话结束必须 `stop()`（否则 `~/.mangox/imagegen-*.sock` 会越攒越多，
@@ -2560,6 +2560,12 @@ final class PiRpcTransport: AgentTransport {
         import { connect } from "node:net";
 
         const SOCK_ENV = "MANGOX_COMPUTE_SOCK";
+        // 🔺 2026-12-12（P1）: 作用域不再从 env 读 —— 只带一个**会话令牌**，帮忙的进程拿它
+        //    去查"这个会话能看什么"。七个个体的 env 键（读面/操作面/图像面/四个开关）已撤掉:
+        //    它们是"进程启动那一刻定死"的，而助手现在全 App 一份、会话之间共用它。
+        //    ⚠️ 令牌必须随**每一条**请求发（见 ask 里那行 stamp），不是只在开头握手一次:
+        //    助手是无状态的，它按请求里的令牌取作用域。
+        const SESSION_ENV = "MANGOX_COMPUTE_SESSION";
 
         // ⚠️ **必须大于 helper 自己的 `AXAdapter.readTimeout`(12 秒)**, 否则那道闸永远看不见:
         //    助手保证"最迟 12 秒交卷, 哪怕只读到一部分", 而这边 10 秒就 destroy 了 socket ——
@@ -2595,9 +2601,28 @@ final class PiRpcTransport: AgentTransport {
         // Framing is one JSON object per line (ComputerFraming on the Swift side): a request
         // is one line, a reply is one line. No length prefix -- one round trip carries exactly
         // one message, and newline framing stays readable in `nc` when things go wrong.
-        function ask(sockPath, payload) {
+        //
+        // ⚠️ 2026-12-11: App 侧 `ComputerHost.start` 现在**起完进程就返回**，不再在主线程上
+        //    等到"真的有人在听"（团队模式下 N 个会话会把那段等待串成 N 倍，见那边的注释）。
+        //    代价是这里拿到的路径可能是"刚预约、还没 bind" ⇒ 连接自己带短重连。
+        //    预算: 8 次 × 80ms ≈ 0.64 秒；实测暖启 20~28ms 开始监听、**冷启 488ms** —— 冷启那一档
+        //    必须留出余量（6 次 ×80ms = 480ms 刚好差一点，别把"第一次装完还冷着"判成连不上）。
+        //    ⚠️ **只对连接重试**。连上之后的大限归 `TIMEOUT_MS` 管：那是慢读，重试只会让模型
+        //    等两遍，还会把"只读到一部分"这种**真实回执**变成一个故障。
+        const CONNECT_RETRIES = 8;
+        const CONNECT_RETRY_MS = 80;
+
+        function ask(sockPath, payload, attempt) {
+            const tries = attempt || 0;
+            // ⚠️ 令牌**在这里盖**，不在六个调用点各写一遍：漏一个的表现是"那个工具永远回
+            //    未登记"，而它与"工具没开"长得一模一样。`Object.assign` 不改变入参（payload
+            //    里本来没有 session 这个键）。
+            const framed = Object.assign({
+                session: (process.env[SESSION_ENV] || ""),
+            }, payload);
             return new Promise(function (resolve, reject) {
                 const socket = connect(sockPath);
+                let connected = false;
                 // ⚠️ 攒**字节**、拿到完整行才解码。socket 的 chunk 边界与字符边界无关,
                 //    每来一块就 `String(chunk)` 会把跨块的汉字劈成两半, 两半各自解成
                 //    U+FFFD ⇒ 回执里凭空多出替换字符, 而**整条链路零报错**。
@@ -2615,9 +2640,24 @@ final class PiRpcTransport: AgentTransport {
                 const timer = setTimeout(function () {
                     fail("no reply from the window reader within " + TIMEOUT_MS + "ms");
                 }, TIMEOUT_MS);
-                socket.on("error", function (error) { fail(String(error)); });
+                // 连不上且有预算 ⇒ 换**一个新的** socket 再试（同一个 socket 不能重连）。
+                // 只在"还没连上"这段生效: `connected` 之后再出错是链路故障，按真故障报。
+                socket.on("error", function (error) {
+                    if (settled) return;
+                    if (!connected && tries < CONNECT_RETRIES) {
+                        settled = true;
+                        clearTimeout(timer);
+                        socket.destroy();
+                        setTimeout(function () {
+                            resolve(ask(sockPath, payload, tries + 1));
+                        }, CONNECT_RETRY_MS);
+                        return;
+                    }
+                    fail(String(error));
+                });
                 socket.on("connect", function () {
-                    socket.write(JSON.stringify(payload) + "\n");
+                    connected = true;
+                    socket.write(JSON.stringify(framed) + "\n");
                 });
                 socket.on("data", function (chunk) {
                     if (settled) return;
@@ -2655,9 +2695,12 @@ final class PiRpcTransport: AgentTransport {
                     "Numbers are valid for this outline only. Once anything changes they are stale, and an old",
                     "number is refused rather than approximated: read again, never reuse or guess one.",
                     "",
-                    "A long window is cut off and the outline's last line says how many rows are missing --",
-                    "scroll with computer_act, then read again. Values in password fields arrive masked; a",
-                    "masked value is one you were never given.",
+                    "A long window is cut off and the outline's last line says how many rows are missing",
+                    "plus the exact argument to see the rest: `read(from: N)`. That is a second page of",
+                    "the SAME outline -- row numbers keep counting from where the snapshot starts, so a",
+                    "number you saw on page 1 still means the same control on page 2. Only scroll with",
+                    "computer_act when the thing you want is not in the snapshot at all. Values in",
+                    "password fields arrive masked; a masked value is one you were never given.",
                     "",
                     "`includeImage` adds a screenshot of that same window, if the user turned vision on for",
                     "the app. A picture carries no row numbers, so it never replaces a read: ask for one when",
@@ -2696,10 +2739,22 @@ final class PiRpcTransport: AgentTransport {
                             + " = the window's own surface only (visible even when covered or"
                             + " off-screen, but same-app floating panels are left out).",
                     })),
+                    from: Type.Optional(Type.Number({
+                        description: "Row number to start this page at. Omit for the first page;"
+                            + " the outline's last line hands you the exact value for the next"
+                            + " one. Numbers are not re-based, so they stay usable by"
+                            + " computer_act.",
+                    })),
                 }, { additionalProperties: false }),
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_read is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         // Second gate -- the first is MangoX not mounting this extension at
                         // all. Reaching here means mount and env disagree, so say so rather
@@ -2715,6 +2770,12 @@ final class PiRpcTransport: AgentTransport {
                             includeImage: params.includeImage === true,
                             imageScope: params.imageScope === undefined
                                 ? "" : String(params.imageScope),
+                            // ⚠️ 缺省也**显式发 1**（helper 那边缺键同样当 1）: 少一个"有时有、
+                            //    有时没有"的键，线上抓一次就看到 `from:1`，不用猜这次是不是第一页。
+                            //    0 / 负数由 helper 夹到 1 —— 那是"这一页不存在"的正确回执，
+                            //    不是一条解码错（解码错会让模型重试同一个参数）。
+                            from: params.from === undefined
+                                ? 1 : Math.max(1, Math.floor(Number(params.from))),
                         });
                     } catch (error) {
                         // A transport failure is a failure, not an answer.
@@ -2824,6 +2885,12 @@ final class PiRpcTransport: AgentTransport {
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_act is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         return ok("computer_act is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
@@ -2893,6 +2960,12 @@ final class PiRpcTransport: AgentTransport {
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_tap is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         return ok("computer_tap is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
@@ -2957,6 +3030,12 @@ final class PiRpcTransport: AgentTransport {
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_type is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         return ok("computer_type is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
@@ -3037,6 +3116,12 @@ final class PiRpcTransport: AgentTransport {
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_keys is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         return ok("computer_keys is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
@@ -3096,6 +3181,12 @@ final class PiRpcTransport: AgentTransport {
 
                 async execute(_toolCallId, params) {
                     const sock = process.env[SOCK_ENV];
+                    // ⚠️ P1: 令牌与 socket 路径**同生同死**。只有路径没有令牌 = 这个会话没登记，
+                    //    每一条请求都会被拒；在这里就说成"未启用"，别让模型去一个个试。
+                    if (sock && !process.env[SESSION_ENV]) {
+                        return ok("computer_open is not enabled in this session: no "
+                            + SESSION_ENV + " was provided.");
+                    }
                     if (!sock) {
                         return ok("computer_open is not enabled in this session: no "
                             + SOCK_ENV + " was provided.");
@@ -3784,10 +3875,15 @@ final class PiRpcTransport: AgentTransport {
     /// transcript 已由 pi 按行持久化到 --session 文件, 强杀不丢已产出内容。
     func shutdown() {
         teardownProcess()
-        // ⚠️ 会话没了 ⇒ 助手必须一起收(2026-11-11/12)。原来这里只拆 pi, **助手一个都不收**:
-        //    每开一个会话多一个握着辅助功能 + 屏幕录制的子进程, 直到 App 退出。
-        //    `stop()` 是幂等的(没起过就是空操作), 所以不必先判断"这次到底借过没有"。
-        computerHost.stop()
+        // ⚠️ P1（2026-12-12）: 会话没了只**撤令牌**, 不收进程。
+        //    进程是全 App 一份的（`ComputerHost.shared`），收它等于关一个窗口就把别人的助手
+        //    也关了。幂等 —— 没登记过就是一次空发的注销。
+        //    ⚠️ 令牌必须在这里清: `spawnProcess` 每轮都会重新登记，留着旧值会让"上一轮的令牌"
+        //    在下一轮被误当成自己的撤掉。
+        if let token = computerSessionId {
+            ComputerHost.shared.unregister(session: token)
+            computerSessionId = nil
+        }
         // P21: socket 服务同理 —— 它只持有 fd 与一个文件，没有子进程要管，
         // 但死 socket 的危害一样（同 `ComputerHost.stop` 那条注释）。
         imageServer?.stop()
@@ -3998,17 +4094,41 @@ final class PiRpcTransport: AgentTransport {
         // 接管检测(2026-11-02): 原来是"档位对了就装", 而 `interactive` 是默认档 ⇒ 用户什么都
         // 还没要, 系统先弹「MangoX 想监听你的键盘输入」。现在是三段与门(档位 ∧ 显式开关 ∧ 已有
         // 权限), 判据与 `granted` 的取法全在 `ComputerSettings.shouldInstallTakeover` 里。
-        // 只读分析面删掉之后，这里不再有"某些轮次连 start 都不调"这一支 —— 起不起只看作用域
-        // （`ComputerHost.start` 对空名单自己返回 nil），判据仍然只有一处。
-        let computerSock: String? = computerHost.start(
-            allowedBundles: computerBundles,
-            actBundles: computerActBundles,
-            imageBundles: ComputerSettings.shared.activeImageBundles,
-            takeover: ComputerSettings.shared.shouldInstallTakeover(
-                        expectsHuman: approvalMode.expectsHumanAtKeyboard),
-            tap: ComputerSettings.shared.tapEnabled,
-            type: ComputerSettings.shared.typeEnabled,
-            keys: ComputerSettings.shared.keysEnabled)
+        //
+        // 🔺 P1（2026-12-12）: 它**不再进 env** —— 它是**每会话**的（跟着档位走），而 helper
+        //    现在全 App 一份。它随令牌一起下发（`session_open` 的 `scope.takeover`）。
+        // ⚠️ 判据仍然只有一处：`start` 对空名单自己返回 nil 那条已经挪到下面这个 `if` 上
+        //    （P1 把"空名单"从进程级挪到了会话级 —— 见 `ComputerHost.start` 的注释）。
+        let computerTakeover = ComputerSettings.shared.shouldInstallTakeover(
+            expectsHuman: approvalMode.expectsHumanAtKeyboard)
+        // ⚠️ P1: 进程**全 App 一份**，起起来之后就不关（会话收只撤令牌）。所以这里必须
+        //    先判"这一档到底开没开"：空名单还去起进程 = 白占一条辅助功能授权，
+        //    而 helper 侧对未登记的令牌本来就是一律拒（双保险，不是二选一）。
+        let computerSock: String? = computerBundles.isEmpty
+            ? nil : ComputerHost.shared.start()
+        // 本会话的令牌 + 作用域（P1）。令牌取自 transport 的实例 id：
+        // ⚠️ 不能取"会话 id"——侧问 / ephemeral 轮可能没有会话 id（`imageOwnerId` 已经
+        //    因为同一个理由用了 `desiredSessionId ?? transportInstanceId`）。
+        let computerSession = computerSock != nil ? Self.computerSessionToken(imageOwnerId) : nil
+        // `computerSession` 只有在 `computerSock != nil` 时才非 nil（见上面那一行）⇒ 这里只判令牌。
+        if let token = computerSession {
+            // ⚠️ `read:` 收的是 `activeAllowedBundles`（可读 ∪ 视觉）**不要**改成 `activeBundles`。
+            //    review 时看着像"读面装了并集"，但它确实是**碰面**：只勾视觉的 App（微信 AX 恒空）
+            //    靠它才能建立快照去 `tap`，`open` 也查它。收窄成纯读面 = 那几个 App 连点一下都做不到。
+            //    名字与判据的关系写在 `ComputerSessionScope.read` 的注释里。
+            ComputerHost.shared.register(session: token, scope: ComputerSessionScope(
+                read: computerBundles,
+                act: computerActBundles,
+                image: ComputerSettings.shared.activeImageBundles,
+                takeover: computerTakeover,
+                tap: ComputerSettings.shared.tapEnabled,
+                type: ComputerSettings.shared.typeEnabled,
+                keys: ComputerSettings.shared.keysEnabled))
+            // ⚠️ 令牌是**这一份 transport 的**，`shutdown()` 要凭它撤（见那边的注释）。
+            computerSessionId = token
+        } else {
+            computerSessionId = nil
+        }
         let computerExtPath = computerSock != nil ? Self.ensureComputerExtensionFile() : nil
         // P21 批 3: 生图 —— 与 computer 同属**第三类**：挂载听**设置里那两个开关**
         // （`imageEnabled` ∧ 有 key），与 `approvalMode` 无关。
@@ -4216,19 +4336,16 @@ final class PiRpcTransport: AgentTransport {
                                                  inherited: ProcessInfo.processInfo.environment) {
             p.environment = env
         }
-        // P18 批 1/2b: computer 的五个 env 键。⚠️ 同上面那条守卫 —— `p.environment` 此时可能还是
-        // nil(没人给过), 那时 `p.environment?[k] = v` 是**静默空操作** ⇒ 必须整体赋值。
+        // P18 批 1/2b → P1（2026-12-12）: computer 只剩**两个** env 键（socket 路径 + 会话令牌）。
+        // ⚠️ 同上面那条守卫 —— `p.environment` 此时可能还是 nil(没人给过), 那时
+        //    `p.environment?[k] = v` 是**静默空操作** ⇒ 必须整体赋值。
         // 判据不写成 `if let sock = computerSock`: 那会漏掉"父进程里残留了同名变量"这一半。
+        // ⚠️ 作用域那七个键（`ALLOWED_BUNDLES` / `ACT_BUNDLES` / `IMAGE_BUNDLES` /
+        //    `TAKEOVER` / `TAP` / `TYPE` / `KEYS`）**已整体撤掉**：helper 不再读 env，
+        //    留着它们只是"下一个读代码的人以为作用域还在 env 里定"。
         if let env = ComputerHost.environment(existing: p.environment,
                                               socketPath: computerSock,
-                                              allowedBundles: computerBundles,
-                                              actBundles: computerActBundles,
-                                              imageBundles: ComputerSettings.shared.activeImageBundles,
-                                              takeover: ComputerSettings.shared.shouldInstallTakeover(
-                                                  expectsHuman: approvalMode.expectsHumanAtKeyboard),
-                                              tap: ComputerSettings.shared.tapEnabled,
-                                              type: ComputerSettings.shared.typeEnabled,
-                                              keys: ComputerSettings.shared.keysEnabled,
+                                              session: computerSessionId,
                                               peerPid: ProcessInfo.processInfo.processIdentifier,
                                               inherited: ProcessInfo.processInfo.environment) {
             p.environment = env
@@ -4255,8 +4372,12 @@ final class PiRpcTransport: AgentTransport {
             // 诊断日志: 拉不起来这件事原来是**完全静默**的（`send` 那边只 `guard process != nil`），
             // 而 UI 上已把 `runningTurns` 置了位 ⇒ 表现是"生成中…"常亮、什么都不来。
             Log.process("spawn-failed", ["err": String(describing: error).prefix(120).description])
-            // ⚠️ pi 没起来 ⇒ 这次起的助手也没人要了, 当场收掉(同 `shutdown`)。
-            computerHost.stop()
+            // ⚠️ pi 没起来 ⇒ 这一轮刚登记的令牌没人要了, 当场撤掉（P1）。
+            //    ⚠️ **不碰进程**：它是全 App 一份，别的会话可能正在用。
+            if let token = computerSessionId {
+                ComputerHost.shared.unregister(session: token)
+                computerSessionId = nil
+            }
             return
         }
         process = p
@@ -5694,6 +5815,14 @@ final class PiRpcTransport: AgentTransport {
     /// --no-session 回合) 退到 transport 实例 id —— 这类会话本来就没有 UI, 不必回收。
     private let transportInstanceId = UUID()
     private var imageOwnerId: UUID { desiredSessionId ?? transportInstanceId }
+
+    /// 电脑操作的**会话令牌**（P1, 2026-12-12）。同一份依据：有会话绑定用会话 id，
+    /// 无绑定退到 transport 实例 id。
+    ///
+    /// ⚠️ 为什么不直接用 `imageOwnerId.uuidString`: 那个值会出现在生图的落盘路径里，
+    ///    两处共用一个串就等于让"两件事的账"长得一样 —— 排查时看不出这条令牌是谁的。
+    ///    前缀 `s-` 是给日志用的（`~/.mangox/log` 里 `session_open` 失败会带前 8 位）。
+    private static func computerSessionToken(_ owner: UUID) -> String { "s-" + owner.uuidString }
 
     /// base64 图片块 → 落盘 → 返回本机路径。落盘失败返回 nil (**不猜、不留半张**)。
     private func persistToolImages(_ images: [(data: String, mimeType: String)],

@@ -212,33 +212,22 @@ extension SmokeMain {
         check(!ComputerTapRule.contains(a, ComputerPoint(x: 10, y: 5)),
               "T-TAP contains: x = x+w ⇒ 不在")
 
-        // MARK: ⑯ 管道: 开关必须进 env, 而且必须进 Scope 的比较
-        //  后半条是**那次真踩过的坑**的判据: helper 只在启动时读 env, 所以"改了开关但不重启"
-        //  等于没改 —— 而设置页是开着的, 回执却说"这一档关着"。
-        let e = ComputerHost.environment(existing: nil, socketPath: "/tmp/x.sock",
-                                         allowedBundles: ["com.tencent.xinWeChat"],
-                                         actBundles: ["com.tencent.xinWeChat"],
-                                         imageBundles: ["com.tencent.xinWeChat"],
-                                         takeover: false, tap: true,
-                                         peerPid: 1, inherited: [:])
-        check(e?[ComputerTapRule.envKey] == "1",
-              "T-TAP 开了档 ⇒ env 里写 \"1\" (helper 只认这一个值)")
-        let e2 = ComputerHost.environment(existing: nil, socketPath: "/tmp/x.sock",
-                                          allowedBundles: ["com.tencent.xinWeChat"],
-                                          tap: false, peerPid: 1, inherited: [:])
-        check(e2?[ComputerTapRule.envKey] == nil,
-              "T-TAP 关着 ⇒ 这个键**整个删掉** (留着会让下次排查看到一条假线索: 像是开过的)")
-        let e3 = ComputerHost.environment(existing: nil, socketPath: nil,
-                                          allowedBundles: [], tap: true,
-                                          peerPid: 1, inherited: [ComputerTapRule.envKey: "1"])
-        check(e3 == nil || e3?[ComputerTapRule.envKey] == nil,
-              "T-TAP 没有 socket(不挂扩展) ⇒ 连这个键一起清掉")
-        check(ComputerHost.Scope(read: ["x"], act: [], tap: true)
-                != ComputerHost.Scope(read: ["x"], act: [], tap: false),
-              "T-TAP 开关变了 ⇒ Scope 必须跟着变 (否则助手不会重启, 还在按旧档位办)")
-        check(ComputerHost.Scope(read: ["x"], act: [], tap: true)
-                == ComputerHost.Scope(read: ["x"], act: [], tap: true),
-              "T-TAP Scope 相等性不能恒真 (上面那条的反例方向)")
+        // MARK: ⑯ 管道: 开关**不再进 env**, 而是进会话作用域（P1, 2026-12-12）
+        //  旧判据是"开关进 env, 且进 Scope 比较"—— 那套的前提是"helper 只在启动时读一次 env,
+        //  所以不重启就等于没改"。P1 把这句前提消掉了：作用域随令牌下发（`session_open`），
+        //  改一次就是一次登记，进程不用重启。所以现在要钉的是**另外两件事**：
+        //   ① 这个开关**必须真在 scope 里**（少了它 = 用户开了档、助手照旧拒）；
+        //   ② env 里**不许**再有它（留着 = 下一个读代码的人以为作用域还在 env 里定）。
+        check(ComputerSessionScope(read: ["x"], act: [], tap: true)
+                != ComputerSessionScope(read: ["x"], act: [], tap: false),
+              "T-TAP 开关变了 ⇒ 会话作用域必须跟着变 (否则登记下去的还是旧档位)")
+        check(ComputerSessionScope(read: ["x"], act: [], tap: true)
+                == ComputerSessionScope(read: ["x"], act: [], tap: true),
+              "T-TAP 作用域相等性不能恒真 (上面那条的反例方向)")
+        let eTap = ComputerHost.environment(existing: ["A": "1"], socketPath: "/tmp/x.sock",
+                                            session: "s-1", peerPid: 1, inherited: [:])
+        check(eTap?["MANGOX_COMPUTE_TAP"] == nil && eTap?["MANGOX_COMPUTE_TAKEOVER"] == nil,
+              "T-TAP 作用域那七个 env 键必须**一个都不在** (P1: 作用域随令牌走, env 只剩 SOCK/SESSION)")
 
         // MARK: ⑰ tap 是一个**独立 op**, 不是 act 的一个分支
         //  并进 act 就等于给那九条判据开"有时候没有元素"的第二语义 —— 判据的输入一变,

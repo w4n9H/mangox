@@ -23,7 +23,12 @@ enum ComputerRequest: Decodable {
     ///    两件事结构上互相补不上 ⇒ 交给模型按当下的处境选, 缺省 `.screen`（眼见即所得）。
     ///    ⚠️ 认不出的值落回 `.screen` 而不是报错: 见 `ComputerShotRule.ImageScope.parse`
     ///    （这个方向偏保守的那一侧, 理由写在那儿）。
-    case read(app: String, includeImage: Bool, scope: ComputerShotRule.ImageScope)
+    ///
+    /// 🔺 P2（2026-12-11）加 `from`: **长窗口的第二页**。缺省 1 = 第一页（老行为一字不变）。
+    ///    取值就是行编号（`AXSnapshot.Row.number`）—— 回执末行给出的 `read(from: 121)` 可以
+    ///    原样照抄。⚠️ 它**不给编号加偏移**: 第 2 页第一行的编号仍然是 #121, 否则模型拿
+    ///    "第 2 页的第 1 行"去 `act` 会打到别处, 而回执里一个错字都没有。
+    case read(app: String, includeImage: Bool, scope: ComputerShotRule.ImageScope, from: Int)
     /// 动一下界面(批 2b)。
     ///
     /// ⚠️ `op` 收的是**原始字符串**, 不是 `ComputerAction`: 认不出来的 op 要能带着原字
@@ -84,8 +89,32 @@ enum ComputerRequest: Decodable {
     ///    语义就是"让系统用这个 App 打开这个地址"。空串 = 老行为(只打开/切前台)。
     case open(app: String, url: String)
 
+    /// 登记一个会话的作用域（P1, 2026-12-12）。**同一令牌再发一次 = 更新**。
+    ///
+    /// ⚠️ 为什么作用域要从 env 挪到这个 op: helper 从"每会话一份进程"变成**全 App 一份**
+    ///    常驻之后，七个作用域字段就不再是"进程的属性"了 —— N 个会话共用一条 socket，
+    ///    唯一能分开它们的东西是**请求信封里的令牌**。留在 env 里 ⇒ 只有第一个会话有作用域，
+    ///    而且改一次设置就得重启进程（那正是 P1 要消掉的代价）。
+    ///
+    /// ⚠️ 它**不带 `app` 之类的参数**，也不改变任何 op 的语义：它是"这个令牌能看什么"，
+    ///    而不是"这一条请求能做什么"。所以它是信封的一半，不是动作的一种。
+    case sessionOpen(scope: ComputerSessionScope)
+    /// 注销。会话收尾时发 —— 不发也不会立刻出事（进程会一直记着这条令牌），
+    /// 但那等于让授权活过一个已经结束的会话（见 `ComputerSessionRegistry.maxSessions`）。
+    case sessionClose
+
     private enum CodingKeys: String, CodingKey {
         case op, app, includeImage, index, seq, text, direction, point, url
+        /// 会话令牌（P1, 2026-12-12）。⚠️ 它是**信封**字段，与 `op` 平级。
+        ///
+        /// ⚠️ 只有 `session_open` / `session_close` 读它 —— 其余 op 的令牌由 `ComputerEnvelope`
+        ///    统一取（见那边）。放在同一组 `CodingKeys` 里是因为 JSON keyed container 只认
+        ///    `CodingKeys` 里有的键，两处各写一组只会多一处会漂的东西。
+        case session
+        /// `session_open` 的作用域本体。⚠️ 不复用 `read` / `act`：那两个字已经是 op 名
+        ///    （`op:"read"`），拿它们当字段名就是 `{"op":"session_open","read":[…]}` ——
+        ///    读代码的人分不清那个 `read` 是"读这个 op" 还是"读面名单"。
+        case scope
         /// 截图口径（`screen` / `window`, 2026-11-19）。⚠️ 线上键名是 `imageScope`
         /// 而**不是** `scope`: 与 `includeImage` 同一个前缀, 两端各写一次时要能一眼对上
         /// ——`strokes` 那次漂移（扩展发 `strokes`、这里读 `keys`）就是这么来的。
@@ -103,6 +132,10 @@ enum ComputerRequest: Decodable {
         ///    而漂了之后 helper 看到的是**空数组**, 回执说「没给要按的键」。
         ///    2026-11-19 实测正是这样（扩展发 `strokes`、这里读 `keys`）⇒ 一次都没按成。
         case strokes
+        /// 分页起点（P2）。⚠️ 不复用 `index`: 那个是**动作目标**（第几号元素，`act` 用），
+        ///    而这里是**读的窗口起点**。两个语义塞进一个键, 一条把 `index` 当 `from` 发的
+        ///    请求会被静默当成"从第 3 项开始读"而不是报错。
+        case from
     }
 
     init(from decoder: Decoder) throws {
@@ -114,7 +147,11 @@ enum ComputerRequest: Decodable {
             self = .read(app: try c.decodeIfPresent(String.self, forKey: .app) ?? "",
                          includeImage: try c.decodeIfPresent(Bool.self, forKey: .includeImage) ?? false,
                          scope: ComputerShotRule.ImageScope.parse(
-                            try c.decodeIfPresent(String.self, forKey: .imageScope)))
+                            try c.decodeIfPresent(String.self, forKey: .imageScope)),
+                         // ⚠️ `from` **在解码层夹到 ≥ 1**: 0 / 负数只可能是扩展那边算错了
+                         //    (比如 `last + 1` 少加了 1), 而那件事的正确回执是"给你第一页",
+                         //    不是一句 `dataCorrupted` —— 模型会把后者当成故障重试同一个参数。
+                         from: max(1, try c.decodeIfPresent(Int.self, forKey: .from) ?? 1))
         case "act":
             self = .act(app: try c.decodeIfPresent(String.self, forKey: .app) ?? "",
                         op: try c.decodeIfPresent(String.self, forKey: .action) ?? "",
@@ -152,6 +189,17 @@ enum ComputerRequest: Decodable {
             // 解码层拒掉的话, 模型看到的是"参数坏了", 而真实答案是"这个 scheme 不行"。
             self = .open(app: try c.decodeIfPresent(String.self, forKey: .app) ?? "",
                          url: try c.decodeIfPresent(String.self, forKey: .url) ?? "")
+        case "session_open":
+            // ⚠️ 这里与上面几条**反过来**：缺 `scope` 就在解码层抛，不走"交给 server 拒"。
+            //    那几条是给**模型**看的（一句机器话会让它重试），而这条的两端都是我们自己的
+            //    代码 —— 缺字段只可能是两端协议漂了，越早炸越好（同 `point: 3` 那条）。
+            guard let s = try c.decodeIfPresent(ComputerSessionScope.self, forKey: .scope) else {
+                throw DecodingError.dataCorruptedError(forKey: .scope, in: c,
+                                                       debugDescription: "session_open 缺 scope")
+            }
+            self = .sessionOpen(scope: s)
+        case "session_close":
+            self = .sessionClose
         default:
             // 不认识的 op 要说清楚, 不能默默当成 ping —— 否则扩展侧改名之后会读到"一切正常"。
             throw DecodingError.dataCorruptedError(forKey: .op, in: c,
@@ -222,6 +270,36 @@ struct ComputerResponse: Encodable {
     }
 }
 
+/// 一帧请求 = **会话令牌** + op 本体（P1, 2026-12-12）。
+///
+/// ⚠️ 令牌是**信封**，不是 op 的关联值：每一个 op 都要它，而它不改变任何 op 的语义。
+///    塞进每个 case 的关联值 ⇒ 六处签名全要跟着改，而且"没带令牌"与"带了空令牌"会
+///    分叉成两种形状 —— 前者在哪一层拒、拒成什么样，取决于哪个 op 先被改坏。
+///    做成信封之后只有一处判断（`ComputerServer.dispatch`），未登记的令牌一律拒。
+struct ComputerEnvelope {
+    /// 会话令牌。空串 = **没带** ⇒ 调用方一律拒（空不是"默认会话"）。
+    let session: String
+    let request: ComputerRequest
+
+    private enum Keys: String, CodingKey { case session }
+
+    init(session: String, request: ComputerRequest) {
+        self.session = session
+        self.request = request
+    }
+}
+
+extension ComputerEnvelope: Decodable {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        // 缺键与空串同义：都当"没带令牌"。⚠️ 不给默认令牌 —— 那等于给"忘带"开一条静默后门。
+        self.session = try c.decodeIfPresent(String.self, forKey: .session) ?? ""
+        // 同一个 decoder 再解一遍 op 本体：`ComputerRequest` 的 `CodingKeys` 里没有 `session`，
+        // 多出来的键在 keyed container 里本来就被忽略。
+        self.request = try ComputerRequest(from: decoder)
+    }
+}
+
 /// 一行的读写。**帧 = 一行 JSON + \n** —— 不用长度前缀, 因为一次往返只有一条消息,
 /// 而且换行分隔在 `nc`/日志里肉眼可读(排查 socket 问题时这点很值钱)。
 enum ComputerFraming {
@@ -231,8 +309,9 @@ enum ComputerFraming {
         return data
     }
 
-    static func decode(_ line: String) -> ComputerRequest? {
+    /// 解一帧。⚠️ 返回的是**信封**（令牌 + op），不是裸 op —— 见 `ComputerEnvelope`。
+    static func decode(_ line: String) -> ComputerEnvelope? {
         guard let d = line.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(ComputerRequest.self, from: d)
+        return try? JSONDecoder().decode(ComputerEnvelope.self, from: d)
     }
 }

@@ -21,10 +21,6 @@ final class HumanInputTap {
 
     static let shared = HumanInputTap()
 
-    /// env 键: 只有 App 判定"这一档有人在"时才下发(`ApprovalMode.expectsHumanAtKeyboard`)。
-    /// ⚠️ 跨 target 契约串, `run.sh` ③j 钉着两侧。
-    static let envKey = "MANGOX_COMPUTE_TAKEOVER"
-
     /// 算作"人在接管"的事件。**不含 `mouseMoved`** —— 见文件头 ③。
     static let interest: CGEventMask = {
         let types: [CGEventType] = [
